@@ -1,0 +1,419 @@
+import React, { useState } from "react";
+import {
+  Check,
+  KeyRound,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Wind,
+  X,
+} from "lucide-react";
+import type {
+  ActivePopover,
+  GitHubSnapshot,
+  QuickNote,
+  SystemMetrics,
+  WeatherSnapshot,
+} from "../../types/dock";
+
+interface DockWidgetPopoverProps {
+  activePopover: Exclude<ActivePopover, null>;
+  system: SystemMetrics;
+  weather: WeatherSnapshot;
+  github: GitHubSnapshot;
+  weatherCity: string;
+  githubUsername: string;
+  notes: QuickNote[];
+  pomodoroSeconds: number;
+  pomodoroRunning: boolean;
+  onUpdateCity: (city: string) => void;
+  onUpdateGitHubUser: (username: string) => void;
+  onSaveGitHubToken: (token: string) => void;
+  onRefreshIntegrations: () => void;
+  onAddNote: (text: string) => void;
+  onToggleNote: (id: string) => void;
+  onDeleteNote: (id: string) => void;
+  onTogglePomodoro: () => void;
+  onResetPomodoro: (minutes: number) => void;
+  onClose: () => void;
+}
+
+function formatTimer(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
+  activePopover,
+  system,
+  weather,
+  github,
+  weatherCity,
+  githubUsername,
+  notes,
+  pomodoroSeconds,
+  pomodoroRunning,
+  onUpdateCity,
+  onUpdateGitHubUser,
+  onSaveGitHubToken,
+  onRefreshIntegrations,
+  onAddNote,
+  onToggleNote,
+  onDeleteNote,
+  onTogglePomodoro,
+  onResetPomodoro,
+  onClose,
+}) => {
+  const [noteInput, setNoteInput] = useState("");
+  const [cityDraft, setCityDraft] = useState(weatherCity);
+  const [ghUserDraft, setGhUserDraft] = useState(githubUsername);
+  const [ghTokenDraft, setGhTokenDraft] = useState("");
+
+  const titleMap: Record<Exclude<ActivePopover, null>, string> = {
+    system: "System Telemetry",
+    weather: "Weather",
+    github: "GitHub Activity",
+    calendar: "Calendar",
+    notes: "Quick Notes",
+    pomodoro: "Focus Timer",
+  };
+
+  return (
+    <div
+      className="widget-popover"
+      role="dialog"
+      aria-label={titleMap[activePopover]}
+    >
+      <div className="settings-header">
+        <span className="settings-title">{titleMap[activePopover]}</span>
+        <div className="settings-header-actions">
+          {(activePopover === "weather" || activePopover === "github") && (
+            <button
+              type="button"
+              className="settings-icon-btn"
+              onClick={onRefreshIntegrations}
+              title="Refresh"
+            >
+              <RefreshCw size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="settings-icon-btn"
+            onClick={onClose}
+            title="Close"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+
+      {activePopover === "system" && (
+        <div className="popover-system-grid">
+          <div className="popover-stat-card">
+            <div className="popover-stat-head">
+              <span>CPU Usage</span>
+              <span className="widget-mono-val">
+                {system.cpuPercent.toFixed(1)}%
+              </span>
+            </div>
+            <div className="popover-bar-track">
+              <div
+                className="popover-bar-fill fill-cyan"
+                style={{ width: `${Math.min(100, system.cpuPercent)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="popover-stat-card">
+            <div className="popover-stat-head">
+              <span>Memory</span>
+              <span className="widget-mono-val">
+                {system.ramUsedGb.toFixed(1)} / {system.ramTotalGb.toFixed(1)} GB
+                ({Math.round(system.ramPercent)}%)
+              </span>
+            </div>
+            <div className="popover-bar-track">
+              <div
+                className="popover-bar-fill fill-purple"
+                style={{ width: `${Math.min(100, system.ramPercent)}%` }}
+              />
+            </div>
+          </div>
+
+          {system.batteryPercent !== null && (
+            <div className="popover-stat-card">
+              <div className="popover-stat-head">
+                <span>
+                  Battery {system.isCharging ? "(Charging)" : "(On Battery)"}
+                </span>
+                <span className="widget-mono-val">{system.batteryPercent}%</span>
+              </div>
+              <div className="popover-bar-track">
+                <div
+                  className="popover-bar-fill fill-green"
+                  style={{ width: `${system.batteryPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activePopover === "weather" && (
+        <div className="popover-weather">
+          <div className="weather-hero">
+            <div>
+              <div className="weather-temp">
+                {weather.status === "ready"
+                  ? `${Math.round(weather.temperatureC)}°C`
+                  : "--°C"}
+              </div>
+              <div className="weather-cond">
+                {weather.city} · {weather.condition}
+              </div>
+            </div>
+            {weather.status === "ready" && (
+              <div className="weather-meta">
+                <span>Feels {Math.round(weather.apparentC)}°C</span>
+                <span className="weather-wind">
+                  <Wind size={11} /> {Math.round(weather.windKmh)} km/h
+                </span>
+              </div>
+            )}
+          </div>
+
+          {weather.errorMessage && (
+            <div className="popover-error">{weather.errorMessage}</div>
+          )}
+
+          <form
+            className="notes-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onUpdateCity(cityDraft.trim() || "Istanbul");
+            }}
+          >
+            <input
+              type="text"
+              value={cityDraft}
+              onChange={(e) => setCityDraft(e.target.value)}
+              placeholder="City (e.g. Istanbul, London)"
+              className="notes-input"
+            />
+            <button type="submit" className="pomodoro-sec-btn">
+              Set
+            </button>
+          </form>
+        </div>
+      )}
+
+      {activePopover === "github" && (
+        <div className="popover-github">
+          <form
+            className="notes-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onUpdateGitHubUser(ghUserDraft.trim());
+            }}
+          >
+            <input
+              type="text"
+              value={ghUserDraft}
+              onChange={(e) => setGhUserDraft(e.target.value)}
+              placeholder="GitHub username"
+              className="notes-input"
+            />
+            <button type="submit" className="pomodoro-sec-btn">
+              Save
+            </button>
+          </form>
+
+          <form
+            className="notes-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSaveGitHubToken(ghTokenDraft);
+              setGhTokenDraft("");
+            }}
+          >
+            <input
+              type="password"
+              value={ghTokenDraft}
+              onChange={(e) => setGhTokenDraft(e.target.value)}
+              placeholder={
+                github.hasToken
+                  ? "PAT stored in Windows Vault (leave blank to clear)"
+                  : "Optional PAT (stored in Windows Vault)"
+              }
+              className="notes-input"
+            />
+            <button
+              type="submit"
+              className="pomodoro-sec-btn"
+              title="Store in Windows Credential Manager"
+            >
+              <KeyRound size={12} />
+            </button>
+          </form>
+
+          {github.errorMessage && (
+            <div className="popover-error">{github.errorMessage}</div>
+          )}
+
+          <div className="notes-list">
+            {github.status === "unconfigured" ? (
+              <span className="notes-empty">
+                Enter a GitHub username to view recent activity.
+              </span>
+            ) : github.events.length === 0 ? (
+              <span className="notes-empty">No recent public events.</span>
+            ) : (
+              github.events.map((ev) => (
+                <div key={ev.id} className="note-row">
+                  <span className="gh-event-badge">{ev.eventType}</span>
+                  <span className="note-text">{ev.repoName}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activePopover === "calendar" && <CalendarView />}
+
+      {activePopover === "pomodoro" && (
+        <div className="popover-pomodoro">
+          <div className="pomodoro-readout">{formatTimer(pomodoroSeconds)}</div>
+          <div className="pomodoro-actions">
+            <button
+              type="button"
+              className="pomodoro-primary-btn"
+              onClick={onTogglePomodoro}
+            >
+              {pomodoroRunning ? <Pause size={14} /> : <Play size={14} />}
+              <span>{pomodoroRunning ? "Pause" : "Start"}</span>
+            </button>
+            <button
+              type="button"
+              className="pomodoro-sec-btn"
+              onClick={() => onResetPomodoro(25)}
+            >
+              <RotateCcw size={13} />
+              <span>25m</span>
+            </button>
+            <button
+              type="button"
+              className="pomodoro-sec-btn"
+              onClick={() => onResetPomodoro(5)}
+            >
+              <span>5m Break</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activePopover === "notes" && (
+        <div className="popover-notes">
+          <form
+            className="notes-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!noteInput.trim()) return;
+              onAddNote(noteInput);
+              setNoteInput("");
+            }}
+          >
+            <input
+              type="text"
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              placeholder="Add a quick note..."
+              className="notes-input"
+            />
+            <button type="submit" className="notes-add-btn" aria-label="Add Note">
+              <Plus size={14} />
+            </button>
+          </form>
+
+          <div className="notes-list">
+            {notes.length === 0 ? (
+              <span className="notes-empty">No notes yet.</span>
+            ) : (
+              notes.map((n) => (
+                <div key={n.id} className={`note-row ${n.done ? "is-done" : ""}`}>
+                  <button
+                    type="button"
+                    className="note-check-btn"
+                    onClick={() => onToggleNote(n.id)}
+                    aria-label="Toggle Note"
+                  >
+                    {n.done && <Check size={11} />}
+                  </button>
+                  <span className="note-text">{n.text}</span>
+                  <button
+                    type="button"
+                    className="note-del-btn"
+                    onClick={() => onDeleteNote(n.id)}
+                    aria-label="Delete Note"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const CalendarView: React.FC = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const today = now.getDate();
+
+  const monthLabel = now.toLocaleDateString([], {
+    month: "long",
+    year: "numeric",
+  });
+
+  const firstDay = new Date(year, month, 1).getDay();
+  const mondayOffset = (firstDay + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const cells: Array<number | null> = [];
+  for (let i = 0; i < mondayOffset; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+
+  return (
+    <div className="popover-calendar">
+      <div className="calendar-month-label">{monthLabel}</div>
+      <div className="calendar-grid">
+        {weekdays.map((wd) => (
+          <span key={wd} className="calendar-weekday">
+            {wd}
+          </span>
+        ))}
+        {cells.map((day, idx) => (
+          <span
+            key={idx}
+            className={`calendar-day ${day === today ? "is-today" : ""} ${
+              day === null ? "is-empty" : ""
+            }`}
+          >
+            {day ?? ""}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};

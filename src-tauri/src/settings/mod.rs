@@ -1,0 +1,269 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tracing::{info, warn};
+use windows::core::PCWSTR;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    KEY_SET_VALUE, REG_SZ,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedApp {
+    pub app_key: String,
+    pub app_name: String,
+    pub exe_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockSettings {
+    pub icon_size: u32,
+    pub max_width: u32,
+    pub bottom_margin: i32,
+    pub monitor_index: usize,
+    pub transparent_mode: bool,
+    pub hide_on_fullscreen: bool,
+    #[serde(default)]
+    pub auto_hide: bool,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default = "default_position")]
+    pub position: String,
+    #[serde(default = "default_layout_style")]
+    pub layout_style: String,
+    #[serde(default = "default_true")]
+    pub show_start_button: bool,
+    #[serde(default = "default_true")]
+    pub show_on_all_monitors: bool,
+    #[serde(default = "default_true")]
+    pub reserve_workspace: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default = "default_weather_city")]
+    pub weather_city: String,
+    #[serde(default)]
+    pub github_username: String,
+    #[serde(default = "default_enabled_widgets")]
+    pub enabled_widgets: Vec<String>,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedApp>,
+}
+
+fn default_weather_city() -> String {
+    "Istanbul".to_string()
+}
+
+fn default_enabled_widgets() -> Vec<String> {
+    vec![
+        "system".to_string(),
+        "weather".to_string(),
+        "media".to_string(),
+        "pomodoro".to_string(),
+        "notes".to_string(),
+    ]
+}
+
+fn default_theme() -> String {
+    "dark-glass".to_string()
+}
+
+fn default_mode() -> String {
+    "standard".to_string()
+}
+
+fn default_position() -> String {
+    "bottom".to_string()
+}
+
+fn default_layout_style() -> String {
+    "pill".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            icon_size: 44,
+            max_width: 1450,
+            bottom_margin: 10,
+            monitor_index: 0,
+            transparent_mode: true,
+            hide_on_fullscreen: true,
+            auto_hide: false,
+            mode: default_mode(),
+            position: default_position(),
+            layout_style: default_layout_style(),
+            show_start_button: true,
+            show_on_all_monitors: true,
+            reserve_workspace: true,
+            theme: default_theme(),
+            start_with_windows: false,
+            weather_city: default_weather_city(),
+            github_username: String::new(),
+            enabled_widgets: default_enabled_widgets(),
+            pinned_apps: Vec::new(),
+        }
+    }
+}
+
+impl DockSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.icon_size = self.icon_size.clamp(32, 64);
+        self.max_width = self.max_width.clamp(360, 1800);
+        self.bottom_margin = self.bottom_margin.clamp(0, 80);
+        if !matches!(
+            self.theme.as_str(),
+            "dark-glass"
+                | "midnight-glass"
+                | "ios-glass"
+                | "light-glass"
+                | "emerald-tint"
+                | "solid-dark"
+        ) {
+            self.theme = default_theme();
+        }
+        if !matches!(self.mode.as_str(), "standard" | "replacement") {
+            self.mode = default_mode();
+        }
+        if !matches!(self.position.as_str(), "bottom" | "top") {
+            self.position = default_position();
+        }
+        if !matches!(self.layout_style.as_str(), "pill" | "full-width") {
+            self.layout_style = default_layout_style();
+        }
+        self
+    }
+}
+
+pub fn settings_file_path(app_data_dir: &PathBuf) -> PathBuf {
+    app_data_dir.join("dock_settings.json")
+}
+
+pub fn default_pinned_apps() -> Vec<PinnedApp> {
+    let candidates = [
+        ("File Explorer", r"C:\Windows\explorer.exe"),
+        ("Microsoft Edge", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+        ("Notepad", r"C:\Windows\System32\notepad.exe"),
+        ("PowerShell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+    ];
+
+    candidates
+        .iter()
+        .filter(|(_, path)| Path::new(path).exists())
+        .map(|(name, path)| PinnedApp {
+            app_key: crate::windows::enumeration::canonical_app_key(path),
+            app_name: (*name).to_string(),
+            exe_path: (*path).to_string(),
+        })
+        .collect()
+}
+
+pub fn load_settings(app_data_dir: &PathBuf) -> DockSettings {
+    let path = settings_file_path(app_data_dir);
+    if !path.exists() {
+        return DockSettings {
+            pinned_apps: default_pinned_apps(),
+            ..DockSettings::default()
+        };
+    }
+    match fs::read_to_string(&path) {
+        Ok(contents) => match serde_json::from_str::<DockSettings>(&contents) {
+            Ok(settings) => {
+                info!(path = %path.display(), "Loaded dock settings");
+                settings.sanitized()
+            }
+            Err(err) => {
+                warn!(error = %err, "Failed to parse dock settings, using defaults");
+                DockSettings::default()
+            }
+        },
+        Err(err) => {
+            warn!(error = %err, "Failed to read dock settings, using defaults");
+            DockSettings::default()
+        }
+    }
+}
+
+pub fn save_settings(app_data_dir: &PathBuf, settings: &DockSettings) -> Result<(), String> {
+    fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    let path = settings_file_path(app_data_dir);
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("Failed to write settings file: {e}"))?;
+    info!(path = %path.display(), "Saved dock settings");
+    Ok(())
+}
+
+pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "WindowsDock\0".encode_utf16().collect();
+
+    // SAFETY: Opens HKCU Run key with KEY_SET_VALUE and sets/deletes a REG_SZ entry for this user only.
+    unsafe {
+        let mut hkey = HKEY::default();
+        let status = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        );
+        if status.is_err() {
+            return Err(format!("Failed to open Run registry key: {:?}", status));
+        }
+
+        let result = if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Cannot resolve current exe: {e}"))?;
+            let quoted = format!("\"{}\"", exe.display());
+            let mut wide: Vec<u16> = quoted.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes = std::slice::from_raw_parts(
+                wide.as_mut_ptr() as *const u8,
+                wide.len() * std::mem::size_of::<u16>(),
+            );
+            RegSetValueExW(hkey, PCWSTR(value_name.as_ptr()), 0, REG_SZ, Some(bytes))
+        } else {
+            RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()))
+        };
+
+        let _ = RegCloseKey(hkey);
+
+        if enabled && result.is_err() {
+            return Err(format!("Failed to set autostart registry value: {:?}", result));
+        }
+    }
+    info!(enabled, "Updated Windows autostart registration");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_out_of_range_settings() {
+        let s = DockSettings {
+            icon_size: 10,
+            max_width: 9999,
+            bottom_margin: -50,
+            theme: "invalid-theme".to_string(),
+            ..DockSettings::default()
+        }
+        .sanitized();
+
+        assert_eq!(s.icon_size, 32);
+        assert_eq!(s.max_width, 1800);
+        assert_eq!(s.bottom_margin, 0);
+        assert_eq!(s.theme, "dark-glass");
+    }
+}
