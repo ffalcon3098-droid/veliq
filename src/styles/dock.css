@@ -1163,3 +1163,210 @@ body,
   color: #86efac;
   flex-shrink: 0;
 }
+
+/* AI Agent Center Pill & Popover */
+.widget-pill-agents.is-working {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.widget-pill-agents.is-needs-approval {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(251, 191, 36, 0.14);
+}
+
+.agent-pill-alert {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.agent-center-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-analytics-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.agent-metric-chip {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-metric-k {
+  font-size: 9px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.agent-metric-v {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 3px;
+  border-radius: 8px;
+}
+
+.agent-tab-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.agent-tab-btn.is-active {
+  background: rgba(56, 189, 248, 0.18);
+  color: #f8fafc;
+}
+
+.agent-list,
+.agent-tasks-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.agent-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 18px 10px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.agent-session-card,
+.agent-hook-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-session-card.status-needs_approval {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.agent-session-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.agent-provider-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.agent-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+
+.agent-status-pill.status-working {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.agent-status-pill.status-needs_approval {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+}
+
+.agent-status-pill.status-done {
+  background: rgba(74, 222, 128, 0.18);
+  color: #86efac;
+}
+
+.agent-status-pill.status-error {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fca5a5;
+}
+
+.agent-session-project {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.agent-confidence-tag {
+  margin-left: auto;
+  font-size: 10px;
+  color: #64748b;
+}
+
+.agent-session-task {
+  font-size: 11px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-session-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.agent-task-proj {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.agent-hook-path {
+  font-size: 9.5px;
+  color: #64748b;
+  word-break: break-all;
+}
+
+.is-danger-subtle {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}

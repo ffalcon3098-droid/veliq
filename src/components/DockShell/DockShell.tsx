@@ -18,6 +18,7 @@ export const DockShell: React.FC = () => {
     notes,
     pomodoroSeconds,
     pomodoroRunning,
+    agentSnapshot,
     statusMessage,
     activateAppGroup,
     openContextMenu,
@@ -97,6 +98,10 @@ export const DockShell: React.FC = () => {
     telemetry.system.batteryPercent,
     telemetry.weather.status,
     telemetry.github.events.length,
+    agentSnapshot.analytics.workingCount,
+    agentSnapshot.analytics.needsApprovalCount,
+    agentSnapshot.analytics.doneCount,
+    agentSnapshot.sessions.length,
     syncContentWidth,
   ]);
 
@@ -169,6 +174,7 @@ export const DockShell: React.FC = () => {
             <DockDivider />
             <DockWidgetStrip
               enabledWidgets={settings.enabledWidgets}
+              agentAnalytics={agentSnapshot.analytics}
               system={telemetry.system}
               weather={telemetry.weather}
               github={telemetry.github}

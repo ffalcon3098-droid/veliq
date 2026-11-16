@@ -15,6 +15,8 @@ export const DockPanelHost: React.FC = () => {
     activePopover,
     telemetry,
     notes,
+    agentSnapshot,
+    hookStatuses,
     pomodoroSeconds,
     pomodoroRunning,
     closePanel,
@@ -28,6 +30,13 @@ export const DockPanelHost: React.FC = () => {
     deleteNote,
     setPomodoroRunning,
     resetPomodoro,
+    installAgentHook,
+    uninstallAgentHook,
+    addAgentTask,
+    toggleAgentTask,
+    deleteAgentTask,
+    dismissAgentSession,
+    focusAgentWorkspace,
     refreshIntegrations,
     setGitHubToken,
     openTaskbarSettings,
@@ -64,6 +73,8 @@ export const DockPanelHost: React.FC = () => {
       {activePopover && (
         <DockWidgetPopover
           activePopover={activePopover}
+          agentSnapshot={agentSnapshot}
+          hookStatuses={hookStatuses}
           system={telemetry.system}
           weather={telemetry.weather}
           github={telemetry.github}
@@ -72,6 +83,13 @@ export const DockPanelHost: React.FC = () => {
           notes={notes}
           pomodoroSeconds={pomodoroSeconds}
           pomodoroRunning={pomodoroRunning}
+          onFocusAgentWorkspace={focusAgentWorkspace}
+          onDismissAgentSession={dismissAgentSession}
+          onAddAgentTask={addAgentTask}
+          onToggleAgentTask={toggleAgentTask}
+          onDeleteAgentTask={deleteAgentTask}
+          onInstallAgentHook={installAgentHook}
+          onUninstallAgentHook={uninstallAgentHook}
           onUpdateCity={async (city) => {
             await updateSettings({ ...settings, weatherCity: city });
             await refreshIntegrations();

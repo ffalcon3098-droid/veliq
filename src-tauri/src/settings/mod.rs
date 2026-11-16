@@ -59,6 +59,7 @@ fn default_weather_city() -> String {
 
 fn default_enabled_widgets() -> Vec<String> {
     vec![
+        "agents".to_string(),
         "system".to_string(),
         "weather".to_string(),
         "media".to_string(),
@@ -167,6 +168,25 @@ pub fn default_pinned_apps() -> Vec<PinnedApp> {
 
 pub fn load_settings(app_data_dir: &PathBuf) -> DockSettings {
     let path = settings_file_path(app_data_dir);
+    let mut migrated_from_legacy = false;
+    if !path.exists() {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let legacy_dir = PathBuf::from(appdata).join("com.lumabar.windows-dock-poc");
+            let legacy_settings = legacy_dir.join("dock_settings.json");
+            if legacy_settings.exists() {
+                let _ = fs::create_dir_all(app_data_dir);
+                if fs::copy(&legacy_settings, &path).is_ok() {
+                    migrated_from_legacy = true;
+                    let legacy_notes = legacy_dir.join("notes.json");
+                    let target_notes = app_data_dir.join("notes.json");
+                    if legacy_notes.exists() && !target_notes.exists() {
+                        let _ = fs::copy(&legacy_notes, &target_notes);
+                    }
+                    info!(from = %legacy_settings.display(), to = %path.display(), "Migrated settings to veliq.");
+                }
+            }
+        }
+    }
     if !path.exists() {
         return DockSettings {
             pinned_apps: default_pinned_apps(),
@@ -175,7 +195,11 @@ pub fn load_settings(app_data_dir: &PathBuf) -> DockSettings {
     }
     match fs::read_to_string(&path) {
         Ok(contents) => match serde_json::from_str::<DockSettings>(&contents) {
-            Ok(settings) => {
+            Ok(mut settings) => {
+                if migrated_from_legacy && !settings.enabled_widgets.iter().any(|w| w == "agents") {
+                    settings.enabled_widgets.insert(0, "agents".to_string());
+                    let _ = save_settings(app_data_dir, &settings);
+                }
                 info!(path = %path.display(), "Loaded dock settings");
                 settings.sanitized()
             }

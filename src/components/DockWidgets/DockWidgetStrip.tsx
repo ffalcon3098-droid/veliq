@@ -2,6 +2,7 @@ import React from "react";
 import {
   Battery,
   BatteryCharging,
+  Bot,
   Cloud,
   CloudRain,
   Cpu,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import type {
   ActivePopover,
+  AgentAnalyticsSummary,
   GitHubSnapshot,
   SystemMetrics,
   WeatherSnapshot,
@@ -23,6 +25,7 @@ import type {
 
 interface DockWidgetStripProps {
   enabledWidgets: string[];
+  agentAnalytics: AgentAnalyticsSummary;
   system: SystemMetrics;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
@@ -49,6 +52,7 @@ function WeatherGlyph({ code }: { code: number }) {
 
 export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   enabledWidgets,
+  agentAnalytics,
   system,
   weather,
   github,
@@ -61,6 +65,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
 }) => {
   if (enabledWidgets.length === 0) return null;
 
+  const showAgents = enabledWidgets.includes("agents");
   const showSystem = enabledWidgets.includes("system");
   const showWeather = enabledWidgets.includes("weather");
   const showGitHub = enabledWidgets.includes("github");
@@ -68,8 +73,62 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   const showPomodoro = enabledWidgets.includes("pomodoro");
   const showNotes = enabledWidgets.includes("notes");
 
+  const totalAgents =
+    agentAnalytics.workingCount +
+    agentAnalytics.needsApprovalCount +
+    agentAnalytics.doneCount +
+    agentAnalytics.errorCount +
+    agentAnalytics.idleCount;
+
   return (
     <div className="dock-widget-strip">
+      {showAgents && (
+        <button
+          type="button"
+          className={`widget-pill widget-pill-agents ${
+            activePopover === "agents" ? "is-active" : ""
+          } ${
+            agentAnalytics.needsApprovalCount > 0
+              ? "is-needs-approval"
+              : agentAnalytics.workingCount > 0
+              ? "is-working"
+              : ""
+          }`}
+          onClick={() =>
+            onTogglePopover(activePopover === "agents" ? null : "agents")
+          }
+          title="AI Agent Center"
+        >
+          <Bot
+            size={14}
+            className={
+              agentAnalytics.needsApprovalCount > 0
+                ? "widget-accent-amber"
+                : "widget-accent-cyan"
+            }
+          />
+          {agentAnalytics.needsApprovalCount > 0 ? (
+            <span className="agent-pill-alert">
+              {agentAnalytics.needsApprovalCount} needs you
+              {agentAnalytics.workingCount > 0
+                ? ` · ${agentAnalytics.workingCount}W`
+                : ""}
+            </span>
+          ) : agentAnalytics.workingCount > 0 ? (
+            <span className="widget-mono-val">
+              {agentAnalytics.workingCount} working
+            </span>
+          ) : agentAnalytics.doneCount > 0 ? (
+            <span className="widget-mono-val">
+              {agentAnalytics.doneCount} done
+            </span>
+          ) : (
+            <span className="widget-mono-val">
+              {totalAgents > 0 ? `${totalAgents} idle` : "Agents"}
+            </span>
+          )}
+        </button>
+      )}
       {showSystem && (
         <button
           type="button"

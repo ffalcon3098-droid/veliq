@@ -1,3 +1,4 @@
+mod agents;
 mod commands;
 mod dock;
 mod events;
@@ -7,9 +8,10 @@ mod settings;
 mod widgets;
 mod windows;
 
+use agents::AgentStore;
 use commands::{cleanup_main_runtime, AppState};
 use dock::controller::SharedDockState;
-use events::{emit_widgets_updated, emit_windows_updated};
+use events::{emit_agents_updated, emit_widgets_updated, emit_windows_updated};
 use integrations::github::fetch_github_activity;
 use integrations::weather::fetch_weather;
 use settings::load_settings;
@@ -56,7 +58,7 @@ impl Write for DualLogWriter {
 
 fn init_logging() {
     if let Ok(appdata) = std::env::var("APPDATA") {
-        let dir = std::path::PathBuf::from(appdata).join("com.lumabar.windows-dock-poc");
+        let dir = std::path::PathBuf::from(appdata).join("com.veliq.dock");
         let _ = fs::create_dir_all(&dir);
         let log_path = dir.join("dock.log");
         if let Ok(meta) = fs::metadata(&log_path) {
@@ -83,7 +85,7 @@ fn init_logging() {
 pub fn run() {
     init_logging();
 
-    info!("Starting Windows Dock PoC");
+    info!("Starting veliq.");
 
     let cursor_shutdown = Arc::new(AtomicBool::new(false));
     let cursor_shutdown_exit = Arc::clone(&cursor_shutdown);
@@ -99,9 +101,13 @@ pub fn run() {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("windows-dock-poc"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("veliq"));
 
             let loaded_settings = load_settings(&app_data_dir);
+            let agent_store = Arc::new(
+                AgentStore::open(&app_data_dir)
+                    .expect("Failed to open veliq SQLite database"),
+            );
             let registry = WindowRegistry::new();
             let exclude_pid = std::process::id();
 
@@ -113,6 +119,7 @@ pub fn run() {
                 dock_state: Mutex::new(SharedDockState::new()),
                 settings: RwLock::new(loaded_settings),
                 telemetry: RwLock::new(WidgetTelemetrySnapshot::default()),
+                agent_store: Arc::clone(&agent_store),
                 app_data_dir,
                 exclude_pid,
                 tracker: Mutex::new(None),
@@ -225,10 +232,25 @@ pub fn run() {
                             emit_widgets_updated(&widget_app, &snap);
                         }
 
+                        // Every ~30s (20 ticks), age out stale/abandoned agent sessions cleanly
+                        if tick % 20 == 19 {
+                            if let Ok(true) = widget_state.agent_store.sweep_stale_sessions(600, 21_600) {
+                                if let Ok(agent_snap) = widget_state.agent_store.snapshot() {
+                                    emit_agents_updated(&widget_app, &agent_snap);
+                                }
+                            }
+                        }
+
                         tick = tick.wrapping_add(1);
                         thread::sleep(Duration::from_millis(1500));
                     }
                 });
+
+            let pipe_app = app.handle().clone();
+            let pipe_stop = Arc::clone(&cursor_shutdown);
+            agents::pipe::start_pipe_server(Arc::clone(&agent_store), pipe_stop, move |snap| {
+                emit_agents_updated(&pipe_app, &snap);
+            });
 
             setup_tray(app)?;
 
@@ -259,6 +281,16 @@ pub fn run() {
             commands::refresh_integrations,
             commands::set_github_token,
             commands::refresh_windows,
+            commands::get_agent_center_snapshot,
+            commands::get_agent_hooks_status,
+            commands::install_agent_hook,
+            commands::uninstall_agent_hook,
+            commands::add_agent_task,
+            commands::toggle_agent_task,
+            commands::delete_agent_task,
+            commands::dismiss_agent_session,
+            commands::focus_agent_workspace,
+            commands::record_focus_session,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())

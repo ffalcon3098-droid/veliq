@@ -2,11 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActivationResult,
+  AgentCenterSnapshot,
   DockSettings,
   DockSnapshot,
   MonitorInfo,
   PanelState,
   PinnedApp,
+  ProviderHookStatus,
   QuickNote,
   TaskbarStateInfo,
   WidgetTelemetrySnapshot,
@@ -16,6 +18,7 @@ const EVENT_WINDOWS_UPDATED = "dock://windows-updated";
 const EVENT_SETTINGS_UPDATED = "dock://settings-updated";
 const EVENT_WIDGETS_UPDATED = "dock://widgets-updated";
 const EVENT_PANEL_CHANGED = "dock://panel-changed";
+const EVENT_AGENTS_UPDATED = "dock://agents-updated";
 
 export const dockBridge = {
   getSnapshot(): Promise<DockSnapshot> {
@@ -130,6 +133,68 @@ export const dockBridge = {
     return invoke<DockSnapshot>("refresh_windows");
   },
 
+  getAgentCenterSnapshot(): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("get_agent_center_snapshot");
+  },
+
+  getAgentHooksStatus(): Promise<ProviderHookStatus[]> {
+    return invoke<ProviderHookStatus[]>("get_agent_hooks_status");
+  },
+
+  installAgentHook(provider: string): Promise<ProviderHookStatus[]> {
+    return invoke<ProviderHookStatus[]>("install_agent_hook", { provider });
+  },
+
+  uninstallAgentHook(provider: string): Promise<ProviderHookStatus[]> {
+    return invoke<ProviderHookStatus[]>("uninstall_agent_hook", { provider });
+  },
+
+  addAgentTask(
+    workspacePath: string,
+    title: string
+  ): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("add_agent_task", {
+      workspacePath,
+      title,
+    });
+  },
+
+  toggleAgentTask(taskId: string): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("toggle_agent_task", { taskId });
+  },
+
+  deleteAgentTask(taskId: string): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("delete_agent_task", { taskId });
+  },
+
+  dismissAgentSession(sessionId: string): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("dismiss_agent_session", { sessionId });
+  },
+
+  focusAgentWorkspace(
+    workspacePath: string | null | undefined,
+    provider: string
+  ): Promise<ActivationResult> {
+    return invoke<ActivationResult>("focus_agent_workspace", {
+      workspacePath: workspacePath ?? null,
+      provider,
+    });
+  },
+
+  recordFocusSession(
+    projectId: string | null,
+    presetMinutes: number,
+    durationSecs: number,
+    completed: boolean
+  ): Promise<void> {
+    return invoke<void>("record_focus_session", {
+      projectId,
+      presetMinutes,
+      durationSecs,
+      completed,
+    });
+  },
+
   quitApp(): Promise<void> {
     return invoke<void>("quit_app");
   },
@@ -160,6 +225,14 @@ export const dockBridge = {
 
   onPanelChanged(handler: (panel: PanelState) => void): Promise<UnlistenFn> {
     return listen<PanelState>(EVENT_PANEL_CHANGED, (event) => {
+      handler(event.payload);
+    });
+  },
+
+  onAgentsUpdated(
+    handler: (snapshot: AgentCenterSnapshot) => void
+  ): Promise<UnlistenFn> {
+    return listen<AgentCenterSnapshot>(EVENT_AGENTS_UPDATED, (event) => {
       handler(event.payload);
     });
   },

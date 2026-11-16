@@ -135,6 +135,7 @@ export interface QuickNote {
 }
 
 export type ActivePopover =
+  | "agents"
   | "system"
   | "weather"
   | "github"
@@ -142,6 +143,73 @@ export type ActivePopover =
   | "notes"
   | "pomodoro"
   | null;
+
+export type AgentStatus =
+  | "working"
+  | "needs_approval"
+  | "done"
+  | "error"
+  | "idle"
+  | "disconnected";
+
+export type StatusConfidence = "confirmed" | "inferred";
+
+export interface AgentSession {
+  id: string;
+  provider: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  workspacePath?: string | null;
+  status: AgentStatus;
+  statusConfidence: StatusConfidence;
+  currentTask?: string | null;
+  startedAt: string;
+  lastEventAt: string;
+}
+
+export interface AgentProject {
+  id: string;
+  name: string;
+  workspacePath: string;
+  lastActiveAt: string;
+}
+
+export interface AgentTask {
+  id: string;
+  projectId: string;
+  title: string;
+  done: boolean;
+  sourceProvider?: string | null;
+  createdAt: string;
+  completedAt?: string | null;
+}
+
+export interface AgentAnalyticsSummary {
+  workingCount: number;
+  needsApprovalCount: number;
+  doneCount: number;
+  errorCount: number;
+  idleCount: number;
+  userFocusSecondsToday: number;
+  agentWorkSecondsToday: number;
+}
+
+export interface ProviderHookStatus {
+  provider: string;
+  displayName: string;
+  configPath: string;
+  configExists: boolean;
+  installed: boolean;
+  supportsApproval: boolean;
+  notes: string;
+}
+
+export interface AgentCenterSnapshot {
+  sessions: AgentSession[];
+  projects: AgentProject[];
+  tasks: AgentTask[];
+  analytics: AgentAnalyticsSummary;
+}
 
 export interface PanelState {
   kind: "none" | "settings" | "popover" | "context";

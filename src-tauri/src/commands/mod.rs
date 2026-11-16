@@ -1,6 +1,11 @@
+use crate::agents::{
+    hooks::{inspect_all_hooks, install_provider_hook, uninstall_provider_hook},
+    AgentCenterSnapshot, AgentStore, ProviderHookStatus,
+};
 use crate::dock::controller::{MainThreadDockRuntime, PanelState, SharedDockState};
 use crate::events::{
-    emit_panel_changed, emit_settings_updated, emit_widgets_updated, emit_windows_updated,
+    emit_agents_updated, emit_panel_changed, emit_settings_updated, emit_widgets_updated,
+    emit_windows_updated,
 };
 use crate::integrations::github::{fetch_github_activity, GITHUB_SECRET_KEY};
 use crate::integrations::weather::fetch_weather;
@@ -37,6 +42,7 @@ pub struct AppState {
     pub dock_state: Mutex<SharedDockState>,
     pub settings: RwLock<DockSettings>,
     pub telemetry: RwLock<WidgetTelemetrySnapshot>,
+    pub agent_store: Arc<AgentStore>,
     pub app_data_dir: PathBuf,
     pub exclude_pid: u32,
     pub tracker: Mutex<Option<WindowTracker>>,
@@ -556,6 +562,183 @@ pub async fn set_github_token(
         };
         emit_widgets_updated(&app, &snap);
     });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_agent_center_snapshot(
+    state: State<'_, Arc<AppState>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    tauri::async_runtime::spawn_blocking(move || store.snapshot())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_agent_hooks_status() -> Result<Vec<ProviderHookStatus>, String> {
+    tauri::async_runtime::spawn_blocking(inspect_all_hooks)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn install_agent_hook(provider: String) -> Result<Vec<ProviderHookStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || install_provider_hook(&provider))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn uninstall_agent_hook(provider: String) -> Result<Vec<ProviderHookStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || uninstall_provider_hook(&provider))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn add_agent_task(
+    workspace_path: String,
+    title: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        store.add_task(&workspace_path, &title, None)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn toggle_agent_task(
+    task_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || store.toggle_task(&task_id))
+        .await
+        .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn delete_agent_task(
+    task_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || store.delete_task(&task_id))
+        .await
+        .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn dismiss_agent_session(
+    session_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || store.dismiss_session(&session_id))
+        .await
+        .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn focus_agent_workspace(
+    workspace_path: Option<String>,
+    provider: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ActivationResult, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let project_hint = workspace_path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_lowercase());
+        let prov = provider.to_lowercase();
+
+        let target_hwnd = {
+            let reg = state_arc.registry.read().expect("Registry lock poisoned");
+            // Prefer matching window whose title contains the workspace folder name
+            reg.windows
+                .iter()
+                .find(|w| {
+                    project_hint
+                        .as_ref()
+                        .map(|hint| w.title.to_lowercase().contains(hint))
+                        .unwrap_or(false)
+                })
+                // Otherwise fall back to matching IDE / terminal app key for the provider
+                .or_else(|| {
+                    reg.windows.iter().find(|w| {
+                        let ak = w.app_key.to_lowercase();
+                        let tl = w.title.to_lowercase();
+                        match prov.as_str() {
+                            "cursor" => ak.contains("cursor") || tl.contains("cursor"),
+                            "antigravity" => {
+                                ak.contains("antigravity") || tl.contains("antigravity")
+                            }
+                            "claude-code" | "codex" | "gemini-cli" => {
+                                ak.contains("windowsterminal")
+                                    || ak.contains("powershell")
+                                    || ak.contains("code")
+                            }
+                            _ => false,
+                        }
+                    })
+                })
+                .map(|w| w.hwnd)
+        };
+
+        if let Some(hwnd) = target_hwnd {
+            Ok(activation::activate_window(hwnd))
+        } else {
+            Ok(ActivationResult {
+                success: false,
+                restored: false,
+                foreground_granted: false,
+                message: "Matching IDE or terminal window not found".to_string(),
+            })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn record_focus_session(
+    project_id: Option<String>,
+    preset_minutes: u32,
+    duration_secs: i64,
+    completed: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        store.record_user_focus_span(
+            project_id.as_deref(),
+            preset_minutes,
+            duration_secs,
+            completed,
+        )?;
+        store.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
     Ok(())
 }
 

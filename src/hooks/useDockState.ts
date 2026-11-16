@@ -3,15 +3,32 @@ import { dockBridge } from "../bridge/dockBridge";
 import type {
   ActivationResult,
   ActivePopover,
+  AgentCenterSnapshot,
   AppGroup,
   DockSettings,
   DockSnapshot,
   MonitorInfo,
   PanelState,
+  ProviderHookStatus,
   QuickNote,
   TaskbarStateInfo,
   WidgetTelemetrySnapshot,
 } from "../types/dock";
+
+const EMPTY_AGENTS: AgentCenterSnapshot = {
+  sessions: [],
+  projects: [],
+  tasks: [],
+  analytics: {
+    workingCount: 0,
+    needsApprovalCount: 0,
+    doneCount: 0,
+    errorCount: 0,
+    idleCount: 0,
+    userFocusSecondsToday: 0,
+    agentWorkSecondsToday: 0,
+  },
+};
 
 const DEFAULT_SETTINGS: DockSettings = {
   iconSize: 44,
@@ -31,7 +48,7 @@ const DEFAULT_SETTINGS: DockSettings = {
   startWithWindows: false,
   weatherCity: "Istanbul",
   githubUsername: "",
-  enabledWidgets: ["system", "weather", "media", "pomodoro", "notes"],
+  enabledWidgets: ["agents", "system", "weather", "media", "pomodoro", "notes"],
   pinnedApps: [],
 };
 
@@ -84,7 +101,11 @@ export function useDockState() {
     },
   });
   const [notes, setNotes] = useState<QuickNote[]>([]);
+  const [agentSnapshot, setAgentSnapshot] =
+    useState<AgentCenterSnapshot>(EMPTY_AGENTS);
+  const [hookStatuses, setHookStatuses] = useState<ProviderHookStatus[]>([]);
   const [pomodoroSeconds, setPomodoroSeconds] = useState(25 * 60);
+  const [pomodoroPresetMins, setPomodoroPresetMins] = useState(25);
   const [pomodoroRunning, setPomodoroRunning] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
@@ -95,13 +116,21 @@ export function useDockState() {
       setPomodoroSeconds((prev) => {
         if (prev <= 1) {
           setPomodoroRunning(false);
+          dockBridge
+            .recordFocusSession(
+              null,
+              pomodoroPresetMins,
+              pomodoroPresetMins * 60,
+              true
+            )
+            .catch(() => {});
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [pomodoroRunning]);
+  }, [pomodoroRunning, pomodoroPresetMins]);
 
   useEffect(() => {
     let mounted = true;
@@ -117,6 +146,8 @@ export function useDockState() {
           initialTelemetry,
           initialNotes,
           initialPanel,
+          initialAgents,
+          initialHooks,
         ] = await Promise.all([
           dockBridge.getSnapshot(),
           dockBridge.getSettings(),
@@ -125,6 +156,8 @@ export function useDockState() {
           dockBridge.getWidgetTelemetry(),
           dockBridge.getNotes(),
           dockBridge.getPanelState(),
+          dockBridge.getAgentCenterSnapshot().catch(() => EMPTY_AGENTS),
+          dockBridge.getAgentHooksStatus().catch(() => []),
         ]);
 
         if (!mounted) return;
@@ -135,6 +168,8 @@ export function useDockState() {
         setTelemetry(initialTelemetry);
         setNotes(initialNotes);
         setPanelState(initialPanel);
+        setAgentSnapshot(initialAgents);
+        setHookStatuses(initialHooks);
 
         const unlistenWin = await dockBridge.onWindowsUpdated((next) => {
           if (mounted) setSnapshot(next);
@@ -148,11 +183,15 @@ export function useDockState() {
         const unlistenPanel = await dockBridge.onPanelChanged((next) => {
           if (mounted) setPanelState(next);
         });
+        const unlistenAgents = await dockBridge.onAgentsUpdated((next) => {
+          if (mounted) setAgentSnapshot(next);
+        });
         unlistenFns.push(
           unlistenWin,
           unlistenSettings,
           unlistenWidgets,
-          unlistenPanel
+          unlistenPanel,
+          unlistenAgents
         );
       } catch (err) {
         if (mounted) {
@@ -425,8 +464,78 @@ export function useDockState() {
 
   const resetPomodoro = useCallback((minutes: number) => {
     setPomodoroRunning(false);
+    setPomodoroPresetMins(minutes);
     setPomodoroSeconds(minutes * 60);
   }, []);
+
+  const installAgentHook = useCallback(
+    async (provider: string) => {
+      try {
+        const nextHooks = await dockBridge.installAgentHook(provider);
+        setHookStatuses(nextHooks);
+        showTransientStatus(`Hook installed for ${provider}`);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to install hook"
+        );
+      }
+    },
+    [showTransientStatus]
+  );
+
+  const uninstallAgentHook = useCallback(
+    async (provider: string) => {
+      try {
+        const nextHooks = await dockBridge.uninstallAgentHook(provider);
+        setHookStatuses(nextHooks);
+        showTransientStatus(`Hook removed for ${provider}`);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to remove hook"
+        );
+      }
+    },
+    [showTransientStatus]
+  );
+
+  const addAgentTask = useCallback(
+    async (workspacePath: string, title: string) => {
+      try {
+        const snap = await dockBridge.addAgentTask(workspacePath, title);
+        setAgentSnapshot(snap);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to add task"
+        );
+      }
+    },
+    [showTransientStatus]
+  );
+
+  const toggleAgentTask = useCallback(async (taskId: string) => {
+    const snap = await dockBridge.toggleAgentTask(taskId);
+    setAgentSnapshot(snap);
+  }, []);
+
+  const deleteAgentTask = useCallback(async (taskId: string) => {
+    const snap = await dockBridge.deleteAgentTask(taskId);
+    setAgentSnapshot(snap);
+  }, []);
+
+  const dismissAgentSession = useCallback(async (sessionId: string) => {
+    const snap = await dockBridge.dismissAgentSession(sessionId);
+    setAgentSnapshot(snap);
+  }, []);
+
+  const focusAgentWorkspace = useCallback(
+    async (workspacePath: string | null | undefined, provider: string) => {
+      const res = await dockBridge.focusAgentWorkspace(workspacePath, provider);
+      if (!res.success) {
+        showTransientStatus(res.message);
+      }
+    },
+    [showTransientStatus]
+  );
 
   const openTaskbarSettings = useCallback(async () => {
     try {
@@ -497,6 +606,8 @@ export function useDockState() {
     activePopover,
     telemetry,
     notes,
+    agentSnapshot,
+    hookStatuses,
     pomodoroSeconds,
     pomodoroRunning,
     statusMessage,
@@ -517,6 +628,13 @@ export function useDockState() {
     deleteNote,
     setPomodoroRunning,
     resetPomodoro,
+    installAgentHook,
+    uninstallAgentHook,
+    addAgentTask,
+    toggleAgentTask,
+    deleteAgentTask,
+    dismissAgentSession,
+    focusAgentWorkspace,
     refreshIntegrations,
     setGitHubToken,
     openTaskbarSettings,

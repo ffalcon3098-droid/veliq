@@ -13,14 +13,19 @@ import {
 } from "lucide-react";
 import type {
   ActivePopover,
+  AgentCenterSnapshot,
   GitHubSnapshot,
+  ProviderHookStatus,
   QuickNote,
   SystemMetrics,
   WeatherSnapshot,
 } from "../../types/dock";
+import { AgentCenterPopover } from "./AgentCenterPopover";
 
 interface DockWidgetPopoverProps {
   activePopover: Exclude<ActivePopover, null>;
+  agentSnapshot: AgentCenterSnapshot;
+  hookStatuses: ProviderHookStatus[];
   system: SystemMetrics;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
@@ -29,6 +34,16 @@ interface DockWidgetPopoverProps {
   notes: QuickNote[];
   pomodoroSeconds: number;
   pomodoroRunning: boolean;
+  onFocusAgentWorkspace: (
+    workspacePath: string | null | undefined,
+    provider: string
+  ) => void;
+  onDismissAgentSession: (sessionId: string) => void;
+  onAddAgentTask: (workspacePath: string, title: string) => void;
+  onToggleAgentTask: (taskId: string) => void;
+  onDeleteAgentTask: (taskId: string) => void;
+  onInstallAgentHook: (provider: string) => void;
+  onUninstallAgentHook: (provider: string) => void;
   onUpdateCity: (city: string) => void;
   onUpdateGitHubUser: (username: string) => void;
   onSaveGitHubToken: (token: string) => void;
@@ -49,6 +64,8 @@ function formatTimer(totalSec: number): string {
 
 export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   activePopover,
+  agentSnapshot,
+  hookStatuses,
   system,
   weather,
   github,
@@ -57,6 +74,13 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   notes,
   pomodoroSeconds,
   pomodoroRunning,
+  onFocusAgentWorkspace,
+  onDismissAgentSession,
+  onAddAgentTask,
+  onToggleAgentTask,
+  onDeleteAgentTask,
+  onInstallAgentHook,
+  onUninstallAgentHook,
   onUpdateCity,
   onUpdateGitHubUser,
   onSaveGitHubToken,
@@ -74,6 +98,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   const [ghTokenDraft, setGhTokenDraft] = useState("");
 
   const titleMap: Record<Exclude<ActivePopover, null>, string> = {
+    agents: "AI Agent Center",
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
@@ -111,6 +136,20 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           </button>
         </div>
       </div>
+
+      {activePopover === "agents" && (
+        <AgentCenterPopover
+          agentSnapshot={agentSnapshot}
+          hookStatuses={hookStatuses}
+          onFocusWorkspace={onFocusAgentWorkspace}
+          onDismissSession={onDismissAgentSession}
+          onAddTask={onAddAgentTask}
+          onToggleTask={onToggleAgentTask}
+          onDeleteTask={onDeleteAgentTask}
+          onInstallHook={onInstallAgentHook}
+          onUninstallHook={onUninstallAgentHook}
+        />
+      )}
 
       {activePopover === "system" && (
         <div className="popover-system-grid">

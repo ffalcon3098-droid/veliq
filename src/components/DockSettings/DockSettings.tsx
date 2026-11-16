@@ -17,6 +17,7 @@ import type {
   MonitorInfo,
   TaskbarStateInfo,
 } from "../../types/dock";
+import { WIDGET_REGISTRY } from "../../widgets/registry";
 
 interface DockSettingsProps {
   settings: DockSettingsType;
@@ -89,7 +90,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   return (
     <div className="settings-panel" role="dialog" aria-label="Dock Settings">
       <div className="settings-header">
-        <span className="settings-title">Dock Settings</span>
+        <span className="settings-title">veliq. Settings</span>
         <div className="settings-header-actions">
           <button
             type="button"
@@ -344,54 +345,16 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
         <div className="settings-mode-box">
           <span className="settings-section-label">Dock Widgets</span>
-          <label className="settings-toggle">
-            <span>System Telemetry (CPU / RAM)</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("system")}
-              onChange={() => toggleWidget("system")}
-            />
-          </label>
-          <label className="settings-toggle">
-            <span>Weather (Open-Meteo)</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("weather")}
-              onChange={() => toggleWidget("weather")}
-            />
-          </label>
-          <label className="settings-toggle">
-            <span>GitHub Activity</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("github")}
-              onChange={() => toggleWidget("github")}
-            />
-          </label>
-          <label className="settings-toggle">
-            <span>Media Controls</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("media")}
-              onChange={() => toggleWidget("media")}
-            />
-          </label>
-          <label className="settings-toggle">
-            <span>Pomodoro Focus Timer</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("pomodoro")}
-              onChange={() => toggleWidget("pomodoro")}
-            />
-          </label>
-          <label className="settings-toggle">
-            <span>Quick Notes</span>
-            <input
-              type="checkbox"
-              checked={settings.enabledWidgets.includes("notes")}
-              onChange={() => toggleWidget("notes")}
-            />
-          </label>
+          {WIDGET_REGISTRY.map((w) => (
+            <label key={w.id} className="settings-toggle" title={w.description}>
+              <span>{w.label}</span>
+              <input
+                type="checkbox"
+                checked={settings.enabledWidgets.includes(w.id)}
+                onChange={() => toggleWidget(w.id)}
+              />
+            </label>
+          ))}
         </div>
 
         <label className="settings-toggle">
@@ -406,7 +369,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
       <div className="settings-footer">
         <button type="button" className="settings-quit-btn" onClick={onQuit}>
-          <Power size={13} /> Quit Dock
+          <Power size={13} /> Quit veliq.
         </button>
       </div>
     </div>
