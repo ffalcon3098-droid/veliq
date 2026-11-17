@@ -1,12 +1,10 @@
 import React from "react";
 import {
-  Battery,
-  BatteryCharging,
+  Bluetooth,
   Bot,
   Cloud,
   CloudRain,
   Container,
-  Cpu,
   FileWarning,
   GitBranch,
   Layers,
@@ -17,14 +15,17 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  StickyNote,
   Sun,
   TerminalSquare,
   Timer,
+  Wifi,
+  WifiOff,
+  Zap,
 } from "lucide-react";
 import type {
   ActivePopover,
   AgentAnalyticsSummary,
+  AgentSession,
   DockerSnapshot,
   GitHubSnapshot,
   GitWorkspaceStatus,
@@ -38,6 +39,7 @@ import { partitionEnabledWidgets } from "../../widgets/registry";
 interface DockWidgetStripProps {
   enabledWidgets: string[];
   agentAnalytics: AgentAnalyticsSummary;
+  agentSessions?: AgentSession[];
   system: SystemMetrics;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
@@ -51,6 +53,7 @@ interface DockWidgetStripProps {
   vibeActive: boolean;
   vibeSeconds: number;
   openNotesCount: number;
+  latestNoteText?: string | null;
   onOpenAgentCenter: () => void;
   onTogglePopover: (popover: ActivePopover) => void;
   onMediaControl: (action: "play_pause" | "next" | "prev") => void;
@@ -60,6 +63,50 @@ function formatTimer(totalSec: number): string {
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function providerShortName(provider: string): string {
+  switch (provider.toLowerCase()) {
+    case "claude-code":
+      return "Claude";
+    case "antigravity":
+      return "Antigravity";
+    case "grok":
+      return "Grok";
+    case "cursor":
+      return "Cursor";
+    case "gemini-cli":
+      return "Gemini";
+    case "codex":
+      return "Codex";
+    default:
+      return provider;
+  }
+}
+
+function pickPrimaryAgent(sessions: AgentSession[]): AgentSession | null {
+  if (sessions.length === 0) return null;
+  const priority = (status: AgentSession["status"]): number => {
+    switch (status) {
+      case "needs_approval":
+        return 0;
+      case "working":
+        return 1;
+      case "error":
+        return 2;
+      case "idle":
+        return 3;
+      case "done":
+        return 4;
+      default:
+        return 5;
+    }
+  };
+  return [...sessions].sort((a, b) => {
+    const diff = priority(a.status) - priority(b.status);
+    if (diff !== 0) return diff;
+    return Date.parse(b.lastEventAt) - Date.parse(a.lastEventAt);
+  })[0];
 }
 
 function WeatherGlyph({ code }: { code: number }) {
@@ -72,6 +119,7 @@ function WeatherGlyph({ code }: { code: number }) {
 export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   enabledWidgets,
   agentAnalytics,
+  agentSessions = [],
   system,
   weather,
   github,
@@ -85,6 +133,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   vibeActive,
   vibeSeconds,
   openNotesCount,
+  latestNoteText,
   onOpenAgentCenter,
   onTogglePopover,
   onMediaControl,
@@ -100,6 +149,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   const showEyedropper = inlineIds.includes("eyedropper");
   const showLogs = inlineIds.includes("logs");
   const showDocker = inlineIds.includes("docker");
+  const showControls = inlineIds.includes("controls");
   const showSystem = inlineIds.includes("system");
   const showWeather = inlineIds.includes("weather");
   const showGitHub = inlineIds.includes("github");
@@ -107,12 +157,42 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   const showPomodoro = inlineIds.includes("pomodoro");
   const showNotes = inlineIds.includes("notes");
 
-  const totalAgents =
+  const totalAgents = Math.max(
+    agentSessions.length,
     agentAnalytics.workingCount +
-    agentAnalytics.needsApprovalCount +
-    agentAnalytics.doneCount +
-    agentAnalytics.errorCount +
-    agentAnalytics.idleCount;
+      agentAnalytics.needsApprovalCount +
+      agentAnalytics.doneCount +
+      agentAnalytics.errorCount +
+      agentAnalytics.idleCount
+  );
+  const primaryAgent = pickPrimaryAgent(agentSessions);
+  const uniqueProviders = Array.from(
+    new Set(agentSessions.map((s) => providerShortName(s.provider)))
+  );
+  const agentTileTitle =
+    agentAnalytics.needsApprovalCount > 0
+      ? `${agentAnalytics.needsApprovalCount} needs you`
+      : agentAnalytics.workingCount > 0
+      ? `${agentAnalytics.workingCount} Working`
+      : uniqueProviders.length > 1
+      ? uniqueProviders.slice(0, 2).join(" · ")
+      : primaryAgent
+      ? providerShortName(primaryAgent.provider)
+      : "Agents";
+  const agentTileSub =
+    agentAnalytics.needsApprovalCount > 0
+      ? primaryAgent?.currentTask ?? "Tap to review"
+      : primaryAgent?.currentTask ??
+        primaryAgent?.projectName ??
+        (totalAgents > 0 ? `${totalAgents} live` : "No active CLI");
+  const ramPctClamped = Math.max(0, Math.min(100, system.ramPercent));
+  const ringCircumference = 62.83;
+  const ringOffset = ringCircumference * (1 - ramPctClamped / 100);
+  const batPctClamped =
+    system.batteryPercent !== null
+      ? Math.max(0, Math.min(100, system.batteryPercent))
+      : 0;
+  const batRingOffset = ringCircumference * (1 - batPctClamped / 100);
 
   return (
     <div className="dock-widget-strip">
@@ -126,37 +206,48 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               ? "is-needs-approval"
               : agentAnalytics.workingCount > 0
               ? "is-working"
+              : totalAgents > 0
+              ? "is-live-idle"
               : ""
           }`}
           onClick={onOpenAgentCenter}
           title="Open veliq. Agent Center (Ctrl+Alt+A)"
         >
-          <Bot
-            size={14}
-            className={
-              agentAnalytics.needsApprovalCount > 0
-                ? "widget-accent-amber"
-                : "widget-accent-cyan"
-            }
-          />
-          {agentAnalytics.needsApprovalCount > 0 ? (
-            <span className="agent-pill-alert">
-              {agentAnalytics.needsApprovalCount} needs you
-              {agentAnalytics.workingCount > 0
-                ? ` · ${agentAnalytics.workingCount}W`
-                : ""}
-            </span>
-          ) : agentAnalytics.workingCount > 0 ? (
-            <span className="widget-mono-val">
-              {agentAnalytics.workingCount} working
-            </span>
-          ) : agentAnalytics.doneCount > 0 ? (
-            <span className="widget-mono-val">
-              {agentAnalytics.doneCount} done
+          {primaryAgent ? (
+            <span
+              className={`agent-provider-orb provider-${primaryAgent.provider.toLowerCase()}`}
+            >
+              {providerShortName(primaryAgent.provider).charAt(0).toUpperCase()}
             </span>
           ) : (
-            <span className="widget-mono-val">
-              {totalAgents > 0 ? `${totalAgents} idle` : "Agents"}
+            <Bot size={14} className="widget-accent-cyan" />
+          )}
+          <div className="widget-tile-col">
+            <span
+              className={
+                agentAnalytics.needsApprovalCount > 0
+                  ? "agent-pill-alert"
+                  : "widget-tile-title"
+              }
+            >
+              {agentTileTitle}
+            </span>
+            <span className="widget-tile-sub">{agentTileSub}</span>
+          </div>
+          {totalAgents > 0 && (
+            <span className="agent-tile-progress" aria-hidden="true">
+              <span
+                className={`agent-tile-progress-fill ${
+                  agentAnalytics.workingCount > 0 ? "is-working" : ""
+                }`}
+                style={{
+                  width:
+                    agentAnalytics.workingCount > 0 ||
+                    agentAnalytics.needsApprovalCount > 0
+                      ? "78%"
+                      : "45%",
+                }}
+              />
             </span>
           )}
         </button>
@@ -283,40 +374,98 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           )}
         </button>
       )}
+      {showControls && (
+        <button
+          type="button"
+          className={`widget-pill widget-controls-pill ${
+            activePopover === "controls" ? "is-active" : ""
+          }`}
+          onClick={() =>
+            onTogglePopover(activePopover === "controls" ? null : "controls")
+          }
+          title={`${system.isLaptop ? "Laptop" : "Desktop"} · Wi-Fi: ${
+            system.wifiConnected ? system.wifiSsid ?? "Connected" : "Off"
+          } · BT: ${system.bluetoothEnabled ? "On" : "Off"}`}
+        >
+          <span
+            className={`control-orb ${system.wifiConnected ? "is-on" : ""}`}
+            aria-label="Wi-Fi"
+          >
+            {system.wifiConnected ? <Wifi size={12} /> : <WifiOff size={12} />}
+          </span>
+          <span
+            className={`control-orb ${system.bluetoothEnabled ? "is-on" : ""}`}
+            aria-label="Bluetooth"
+          >
+            <Bluetooth size={12} />
+          </span>
+        </button>
+      )}
       {showSystem && (
         <button
           type="button"
-          className={`widget-pill ${
+          className={`widget-pill widget-pill-system ${
             activePopover === "system" ? "is-active" : ""
           }`}
           onClick={() =>
             onTogglePopover(activePopover === "system" ? null : "system")
           }
-          title="System Telemetry (CPU / RAM)"
+          title={`${system.isLaptop ? "Laptop" : "Desktop"} · RAM ${system.ramUsedGb.toFixed(1)}/${system.ramTotalGb.toFixed(1)} GB · CPU ${Math.round(system.cpuPercent)}%`}
         >
-          <Cpu size={13} className="widget-accent-cyan" />
+          <span className="widget-ring-wrap" aria-hidden="true">
+            <svg className="widget-ring-svg" viewBox="0 0 26 26">
+              <circle className="widget-ring-track" cx="13" cy="13" r="10" />
+              <circle
+                className="widget-ring-fill"
+                cx="13"
+                cy="13"
+                r="10"
+                stroke={ramPctClamped >= 70 ? "#fb923c" : "#38bdf8"}
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+              />
+            </svg>
+            <span className="widget-ring-val">{Math.round(ramPctClamped)}</span>
+          </span>
           <div className="widget-metrics-col">
+            <span className="widget-metric-line">
+              <span className="widget-metric-label">RAM</span>
+              <span className="widget-metric-val">
+                {system.ramUsedGb.toFixed(0)}G
+              </span>
+            </span>
             <span className="widget-metric-line">
               <span className="widget-metric-label">CPU</span>
               <span className="widget-metric-val">
                 {Math.round(system.cpuPercent)}%
               </span>
             </span>
-            <span className="widget-metric-line">
-              <span className="widget-metric-label">RAM</span>
-              <span className="widget-metric-val">
-                {Math.round(system.ramPercent)}%
-              </span>
-            </span>
           </div>
-          {system.batteryPercent !== null && (
-            <span className="widget-battery-chip">
-              {system.isCharging ? (
-                <BatteryCharging size={12} className="widget-accent-green" />
-              ) : (
-                <Battery size={12} className="widget-accent-green" />
-              )}
-              <span>{system.batteryPercent}%</span>
+          {system.isLaptop && system.batteryPercent !== null && (
+            <span
+              className="widget-ring-wrap battery-ring-wrap"
+              title={`Battery ${system.batteryPercent}%${
+                system.isCharging ? " (Charging)" : ""
+              }`}
+            >
+              <svg className="widget-ring-svg" viewBox="0 0 26 26">
+                <circle className="widget-ring-track" cx="13" cy="13" r="10" />
+                <circle
+                  className="widget-ring-fill"
+                  cx="13"
+                  cy="13"
+                  r="10"
+                  stroke={batPctClamped <= 20 ? "#f87171" : "#4ade80"}
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={batRingOffset}
+                />
+              </svg>
+              <span className="widget-ring-val battery-ring-val">
+                {system.isCharging ? (
+                  <Zap size={8} className="battery-zap-icon" />
+                ) : null}
+                {system.batteryPercent}
+              </span>
             </span>
           )}
         </button>
@@ -412,7 +561,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       {showNotes && (
         <button
           type="button"
-          className={`widget-pill ${
+          className={`widget-pill widget-pill-notes ${
             activePopover === "notes" ? "is-active" : ""
           }`}
           onClick={() =>
@@ -420,10 +569,21 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           }
           title="Quick Notes"
         >
-          <StickyNote size={13} className="widget-accent-purple" />
-          {openNotesCount > 0 && (
-            <span className="widget-count-badge">{openNotesCount}</span>
-          )}
+          <span className="widget-notes-badge" aria-hidden="true">
+            <span className="widget-notes-badge-top" />
+            <span className="widget-notes-badge-lines">
+              <span />
+              <span />
+            </span>
+          </span>
+          <div className="widget-tile-col">
+            <span className="widget-tile-title">
+              To-Do{openNotesCount > 0 ? ` (${openNotesCount})` : ""}
+            </span>
+            <span className="widget-tile-sub">
+              {latestNoteText || (openNotesCount > 0 ? `${openNotesCount} open` : "Add task...")}
+            </span>
+          </div>
         </button>
       )}
       {overflowDefs.length > 0 && (

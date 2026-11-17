@@ -105,6 +105,10 @@ export function useDockState() {
       ramPercent: 0,
       batteryPercent: null,
       isCharging: false,
+      isLaptop: false,
+      wifiConnected: false,
+      wifiSsid: null,
+      bluetoothEnabled: false,
     },
     weather: {
       city: "Istanbul",
@@ -255,6 +259,25 @@ export function useDockState() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [pomodoroRunning, isPrimaryDockHost]);
+
+  useEffect(() => {
+    const onErr = (ev: ErrorEvent) => {
+      dockBridge
+        .logUiError(`window.error: ${ev.message} (${ev.filename}:${ev.lineno})`)
+        .catch(() => {});
+    };
+    const onRej = (ev: PromiseRejectionEvent) => {
+      const msg =
+        ev.reason instanceof Error ? ev.reason.message : String(ev.reason);
+      dockBridge.logUiError(`unhandledrejection: ${msg}`).catch(() => {});
+    };
+    window.addEventListener("error", onErr);
+    window.addEventListener("unhandledrejection", onRej);
+    return () => {
+      window.removeEventListener("error", onErr);
+      window.removeEventListener("unhandledrejection", onRej);
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -486,21 +509,28 @@ export function useDockState() {
         return;
       }
 
-      const activeIdx = group.windows.findIndex((w) => w.isActive);
-      let target = group.windows[0];
+      try {
+        const activeIdx = group.windows.findIndex((w) => w.isActive);
+        let target = group.windows[0];
 
-      if (activeIdx >= 0 && group.windows.length > 1) {
-        target = group.windows[(activeIdx + 1) % group.windows.length];
-      } else if (activeIdx >= 0 && group.windows.length === 1) {
-        await dockBridge.minimizeWindow(group.windows[0].hwnd);
-        return;
-      }
+        if (activeIdx >= 0 && group.windows.length > 1) {
+          target = group.windows[(activeIdx + 1) % group.windows.length];
+        } else if (activeIdx >= 0 && group.windows.length === 1) {
+          await dockBridge.minimizeWindow(group.windows[0].hwnd);
+          return;
+        }
 
-      const result: ActivationResult = await dockBridge.activateWindow(
-        target.hwnd
-      );
-      if (!result.foregroundGranted && result.message) {
-        showTransientStatus(result.message);
+        const result: ActivationResult = await dockBridge.activateWindow(
+          target.hwnd
+        );
+        if (!result.foregroundGranted && result.message) {
+          showTransientStatus(result.message);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to switch window";
+        dockBridge.logUiError(`activateAppGroup: ${msg}`).catch(() => {});
+        showTransientStatus(msg);
       }
     },
     [showTransientStatus]
@@ -611,28 +641,43 @@ export function useDockState() {
 
   const setSettingsOpen = useCallback(
     async (open: boolean) => {
-      if (open) {
-        const [m, tb] = await Promise.all([
-          dockBridge.getMonitors(),
-          dockBridge.getTaskbarState(),
-        ]);
-        setMonitors(m);
-        setTaskbarState(tb);
-        await dockBridge.openPanel("settings");
-      } else {
-        await dockBridge.openPanel("none");
+      try {
+        if (open) {
+          const [m, tb] = await Promise.all([
+            dockBridge.getMonitors(),
+            dockBridge.getTaskbarState(),
+          ]);
+          setMonitors(m);
+          setTaskbarState(tb);
+          await dockBridge.openPanel("settings");
+        } else {
+          await dockBridge.openPanel("none");
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to toggle settings";
+        dockBridge.logUiError(`setSettingsOpen: ${msg}`).catch(() => {});
+        showTransientStatus(msg);
       }
     },
-    []
+    [showTransientStatus]
   );
 
-  const setActivePopover = useCallback(async (popover: ActivePopover) => {
-    if (popover === null) {
-      await dockBridge.openPanel("none");
-    } else {
-      await dockBridge.openPanel("popover", popover);
-    }
-  }, []);
+  const setActivePopover = useCallback(
+    async (popover: ActivePopover) => {
+      try {
+        if (popover === null) {
+          await dockBridge.openPanel("none");
+        } else {
+          await dockBridge.openPanel("popover", popover);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to toggle widget";
+        dockBridge.logUiError(`setActivePopover: ${msg}`).catch(() => {});
+        showTransientStatus(msg);
+      }
+    },
+    [showTransientStatus]
+  );
 
   const mediaControl = useCallback(
     async (action: "play_pause" | "next" | "prev") => {
@@ -795,9 +840,19 @@ export function useDockState() {
     [showTransientStatus]
   );
 
-  const toggleAgentCenter = useCallback(async (open?: boolean) => {
-    return dockBridge.toggleAgentCenter(open);
-  }, []);
+  const toggleAgentCenter = useCallback(
+    async (open?: boolean) => {
+      try {
+        return await dockBridge.toggleAgentCenter(open);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to toggle Agent Center";
+        dockBridge.logUiError(`toggleAgentCenter: ${msg}`).catch(() => {});
+        showTransientStatus(msg);
+        return false;
+      }
+    },
+    [showTransientStatus]
+  );
 
   const broadcastVibe = useCallback(
     (nextActive: boolean, nextSecs: number, nextAmbient: AmbientPreset, nextVol: number) => {

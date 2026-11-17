@@ -634,6 +634,7 @@ async fn handle_focus_session(
                     match prov.as_str() {
                         "cursor" => ak.contains("cursor"),
                         "antigravity" => ak.contains("antigravity"),
+                        "grok" => ak.contains("grok") || ak.contains("windowsterminal") || ak.contains("powershell"),
                         _ => ak.contains("windowsterminal") || ak.contains("powershell") || ak.contains("code"),
                     }
                 })

@@ -53,8 +53,15 @@ impl WindowTracker {
             .name("dock-window-reconciler".to_string())
             .spawn(move || {
                 info!("Window reconciler thread started");
+                let mut last_scan = std::time::Instant::now();
                 while !worker_shutdown.load(Ordering::Relaxed) {
-                    match rx.recv_timeout(Duration::from_secs(5)) {
+                    let suppressing = SUPPRESS_NATIVE_TASKBAR.load(Ordering::Relaxed);
+                    let wait_timeout = if suppressing {
+                        Duration::from_millis(120)
+                    } else {
+                        Duration::from_secs(5)
+                    };
+                    match rx.recv_timeout(wait_timeout) {
                         Ok(()) => {
                             // Coalesce rapid bursts of WinEvents (140ms debounce window)
                             thread::sleep(Duration::from_millis(140));
@@ -62,17 +69,23 @@ impl WindowTracker {
                             if worker_shutdown.load(Ordering::Relaxed) {
                                 break;
                             }
+                            TaskbarIntegrationController::enforce_taskbar_hidden_fast();
                             if Self::refresh_registry(&worker_registry, exclude_pid) {
                                 on_update();
                             }
+                            last_scan = std::time::Instant::now();
                         }
                         Err(RecvTimeoutError::Timeout) => {
                             if worker_shutdown.load(Ordering::Relaxed) {
                                 break;
                             }
-                            // Low-frequency reconciliation pass; only emit if state drifted
-                            if Self::refresh_registry(&worker_registry, exclude_pid) {
-                                on_update();
+                            TaskbarIntegrationController::enforce_taskbar_hidden_fast();
+                            if !suppressing || last_scan.elapsed() >= Duration::from_secs(5) {
+                                // Low-frequency reconciliation pass; only emit if state drifted
+                                if Self::refresh_registry(&worker_registry, exclude_pid) {
+                                    on_update();
+                                }
+                                last_scan = std::time::Instant::now();
                             }
                         }
                         Err(RecvTimeoutError::Disconnected) => break,

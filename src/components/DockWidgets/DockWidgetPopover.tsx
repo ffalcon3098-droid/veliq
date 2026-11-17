@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bluetooth,
   Check,
   Copy,
   KeyRound,
+  Laptop,
+  Monitor,
   Pause,
   Pipette,
   Play,
@@ -11,9 +14,12 @@ import {
   RotateCcw,
   Square,
   Trash2,
+  Wifi,
   Wind,
   X,
+  Zap,
 } from "lucide-react";
+import { dockBridge } from "../../bridge/dockBridge";
 import type { AmbientPreset } from "../../audio/ambientEngine";
 import type {
   ActivePopover,
@@ -183,11 +189,12 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     logs: "Live Log Tailer",
     docker: "Docker Containers",
     hub: "Vibe Widget Hub",
+    controls: "Connectivity & Power",
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
     calendar: "Calendar",
-    notes: "Quick Notes",
+    notes: "Quick To-Do & Notes",
     pomodoro: "Focus Timer",
   };
 
@@ -321,7 +328,8 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
               ports.ports.map((p) => (
                 <div key={`${p.port}-${p.pid}`} className="agent-port-row">
                   <div className="agent-port-info">
-                    <strong>:{p.port}</strong>
+                    <span className="port-live-dot" aria-hidden="true" />
+                    <span className="port-badge">:{p.port}</span>
                     <span>{p.processName}</span>
                   </div>
                   <div className="agent-action-btns">
@@ -562,36 +570,171 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       )}
 
-      {activePopover === "system" && (
-        <div className="popover-system-grid">
-          <div className="popover-stat-card">
-            <div className="popover-stat-head">
-              <span>CPU Usage</span>
-              <span className="widget-mono-val">
-                {system.cpuPercent.toFixed(1)}%
-              </span>
-            </div>
-            <div className="popover-bar-track">
-              <div
-                className="popover-bar-fill fill-cyan"
-                style={{ width: `${Math.min(100, system.cpuPercent)}%` }}
-              />
-            </div>
+      {activePopover === "controls" && (
+        <div className="popover-body">
+          <div className="agent-session-top">
+            <span className="controls-device-pill">
+              {system.isLaptop ? <Laptop size={12} /> : <Monitor size={12} />}
+              {system.isLaptop ? "Laptop Mode" : "Desktop PC"}
+            </span>
+            <span className="settings-hint">Auto-detected</span>
           </div>
 
-          <div className="popover-stat-card">
-            <div className="popover-stat-head">
-              <span>Memory</span>
-              <span className="widget-mono-val">
-                {system.ramUsedGb.toFixed(1)} / {system.ramTotalGb.toFixed(1)} GB
-                ({Math.round(system.ramPercent)}%)
+          <div className="agent-port-row">
+            <div className="agent-port-info">
+              <span
+                className={`control-orb ${system.wifiConnected ? "is-on" : ""}`}
+              >
+                <Wifi size={12} />
               </span>
+              <div className="widget-tile-col">
+                <span className="widget-tile-title">Wi-Fi</span>
+                <span className="widget-tile-sub">
+                  {system.wifiConnected
+                    ? system.wifiSsid ?? "Connected"
+                    : "Disconnected"}
+                </span>
+              </div>
             </div>
-            <div className="popover-bar-track">
-              <div
-                className="popover-bar-fill fill-purple"
-                style={{ width: `${Math.min(100, system.ramPercent)}%` }}
-              />
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={() => dockBridge.openWindowsQuickPanel("wifi")}
+            >
+              Settings
+            </button>
+          </div>
+
+          <div className="agent-port-row">
+            <div className="agent-port-info">
+              <span
+                className={`control-orb ${
+                  system.bluetoothEnabled ? "is-on" : ""
+                }`}
+              >
+                <Bluetooth size={12} />
+              </span>
+              <div className="widget-tile-col">
+                <span className="widget-tile-title">Bluetooth</span>
+                <span className="widget-tile-sub">
+                  {system.bluetoothEnabled ? "Radio Active" : "Off"}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={() => dockBridge.openWindowsQuickPanel("bluetooth")}
+            >
+              Settings
+            </button>
+          </div>
+
+          {system.isLaptop && system.batteryPercent !== null ? (
+            <div className="agent-port-row">
+              <div className="agent-port-info">
+                <span className="control-orb is-on">
+                  <Zap size={12} className="widget-accent-green" />
+                </span>
+                <div className="widget-tile-col">
+                  <span className="widget-tile-title">
+                    Battery {system.batteryPercent}%
+                  </span>
+                  <span className="widget-tile-sub">
+                    {system.isCharging ? "Plugged in · Charging" : "On Battery"}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() => dockBridge.openWindowsQuickPanel("power")}
+              >
+                Power
+              </button>
+            </div>
+          ) : (
+            <div className="agent-port-row">
+              <div className="agent-port-info">
+                <span className="control-orb">
+                  <Monitor size={12} />
+                </span>
+                <div className="widget-tile-col">
+                  <span className="widget-tile-title">Desktop Power</span>
+                  <span className="widget-tile-sub">
+                    AC Workstation (No Battery)
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() => dockBridge.openWindowsQuickPanel("power")}
+              >
+                Power
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activePopover === "system" && (
+        <div className="popover-system-grid">
+          <div className="popover-rings-row">
+            <div className="popover-ring-card">
+              <div className="popover-ring-wrap">
+                <svg className="popover-ring-svg" viewBox="0 0 46 46">
+                  <circle className="widget-ring-track" cx="23" cy="23" r="18" />
+                  <circle
+                    className="widget-ring-fill"
+                    cx="23"
+                    cy="23"
+                    r="18"
+                    stroke="#38bdf8"
+                    strokeDasharray={113.1}
+                    strokeDashoffset={
+                      113.1 * (1 - Math.max(0, Math.min(100, system.cpuPercent)) / 100)
+                    }
+                  />
+                </svg>
+                <span className="popover-ring-pct">
+                  {Math.round(system.cpuPercent)}%
+                </span>
+              </div>
+              <div className="popover-ring-meta">
+                <span className="popover-ring-title">CPU</span>
+                <span className="popover-ring-sub">
+                  {system.cpuPercent.toFixed(1)}% load
+                </span>
+              </div>
+            </div>
+
+            <div className="popover-ring-card">
+              <div className="popover-ring-wrap">
+                <svg className="popover-ring-svg" viewBox="0 0 46 46">
+                  <circle className="widget-ring-track" cx="23" cy="23" r="18" />
+                  <circle
+                    className="widget-ring-fill"
+                    cx="23"
+                    cy="23"
+                    r="18"
+                    stroke={system.ramPercent >= 70 ? "#fb923c" : "#a855f7"}
+                    strokeDasharray={113.1}
+                    strokeDashoffset={
+                      113.1 * (1 - Math.max(0, Math.min(100, system.ramPercent)) / 100)
+                    }
+                  />
+                </svg>
+                <span className="popover-ring-pct">
+                  {Math.round(system.ramPercent)}%
+                </span>
+              </div>
+              <div className="popover-ring-meta">
+                <span className="popover-ring-title">Memory</span>
+                <span className="popover-ring-sub">
+                  {system.ramUsedGb.toFixed(1)}/{system.ramTotalGb.toFixed(1)}G
+                </span>
+              </div>
             </div>
           </div>
 
@@ -790,6 +933,12 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
       {activePopover === "notes" && (
         <div className="popover-notes">
+          <div className="agent-session-top">
+            <span className="settings-hint">
+              {notes.filter((n) => !n.done).length} active ·{" "}
+              {notes.filter((n) => n.done).length} done
+            </span>
+          </div>
           <form
             className="notes-input-row"
             onSubmit={(e) => {

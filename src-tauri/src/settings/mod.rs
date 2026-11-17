@@ -94,6 +94,7 @@ fn default_weather_city() -> String {
 fn default_enabled_widgets() -> Vec<String> {
     vec![
         "agents".to_string(),
+        "controls".to_string(),
         "system".to_string(),
         "weather".to_string(),
         "media".to_string(),
@@ -178,7 +179,7 @@ impl DockSettings {
         if !matches!(self.mode.as_str(), "standard" | "replacement") {
             self.mode = default_mode();
         }
-        if !matches!(self.position.as_str(), "bottom" | "top") {
+        if !matches!(self.position.as_str(), "bottom" | "top" | "left" | "right") {
             self.position = default_position();
         }
         if !matches!(self.layout_style.as_str(), "pill" | "full-width") {

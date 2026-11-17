@@ -66,6 +66,8 @@ function providerDisplay(provider: string): string {
       return "Claude Code";
     case "antigravity":
       return "Antigravity";
+    case "grok":
+      return "Grok";
     case "cursor":
       return "Cursor";
     case "gemini-cli":

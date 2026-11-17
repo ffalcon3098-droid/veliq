@@ -67,6 +67,8 @@ function providerLabel(provider: string): string {
       return "Claude Code";
     case "antigravity":
       return "Antigravity";
+    case "grok":
+      return "Grok";
     case "cursor":
       return "Cursor";
     case "gemini-cli":
@@ -424,6 +426,24 @@ export const AgentCenterWindow: React.FC = () => {
                 )}
               </div>
             ))}
+            {hookStatuses.some((h) => !h.installed) && (
+              <div className="agent-hook-banner">
+                <span>
+                  Passive discovery is active. Install provider hooks for instant
+                  tool-approval alerts.
+                </span>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() => {
+                    setTab("focus");
+                    setShowHooks(true);
+                  }}
+                >
+                  <Plug size={11} /> Setup
+                </button>
+              </div>
+            )}
             {filteredSessions.length === 0 ? (
               <div className="agent-empty">
                 <Sparkles size={20} className="widget-accent-cyan" />
@@ -447,7 +467,9 @@ export const AgentCenterWindow: React.FC = () => {
                 >
                   <div className="agent-session-top">
                     <div className="agent-provider-row">
-                      <span className="agent-provider-badge">
+                      <span
+                        className={`agent-provider-orb provider-${s.provider.toLowerCase()}`}
+                      >
                         {providerInitial(s.provider)}
                       </span>
                       <div className="agent-provider-meta">
@@ -476,7 +498,10 @@ export const AgentCenterWindow: React.FC = () => {
 
                   <div className="agent-session-actions">
                     <span className="agent-confidence-tag">
-                      {s.statusConfidence} · {formatAge(s.lastEventAt)} ago
+                      {s.statusConfidence === "confirmed"
+                        ? "Hook Verified"
+                        : "Live Process"}{" "}
+                      · {formatAge(s.lastEventAt)} ago
                     </span>
                     <div className="agent-action-btns">
                       <button

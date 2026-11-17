@@ -429,6 +429,9 @@ impl AgentStore {
             .collect();
 
         for (id, status_str, last_iso) in rows {
+            if id.starts_with("disc-") {
+                continue;
+            }
             let status = AgentStatus::from_str_lossy(&status_str);
             let Some(last_epoch) = iso_utc_to_epoch_secs(&last_iso) else {
                 continue;
@@ -461,6 +464,123 @@ impl AgentStore {
             }
         }
 
+        Ok(changed)
+    }
+
+    /// Reconciles live OS-discovered AI sessions (`disc-*`) without ever overwriting hook-confirmed sessions.
+    pub fn sync_discovered_sessions(
+        &self,
+        discovered: &[crate::agents::discovery::DiscoveredSession],
+    ) -> Result<bool, String> {
+        let mut conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        let mut confirmed_providers = std::collections::HashSet::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT DISTINCT LOWER(provider) FROM agent_sessions
+                     WHERE id NOT LIKE 'disc-%'
+                       AND status IN ('working', 'needs_approval', 'idle', 'done')",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for p in rows.flatten() {
+                confirmed_providers.insert(p);
+            }
+        }
+
+        let mut desired: std::collections::HashMap<String, &crate::agents::discovery::DiscoveredSession> =
+            std::collections::HashMap::new();
+        for item in discovered {
+            if !confirmed_providers.contains(&item.provider.to_ascii_lowercase()) {
+                desired.insert(item.id.clone(), item);
+            }
+        }
+
+        let mut existing_disc: std::collections::HashMap<String, (String, Option<String>, Option<String>)> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, status, current_task, workspace_path
+                     FROM agent_sessions WHERE id LIKE 'disc-%'",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        (
+                            r.get::<_, String>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                        ),
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for (k, v) in rows.flatten() {
+                existing_disc.insert(k, v);
+            }
+        }
+
+        let mut changed = false;
+        for old_id in existing_disc.keys() {
+            if !desired.contains_key(old_id) {
+                tx.execute("DELETE FROM agent_sessions WHERE id = ?1", params![old_id])
+                    .map_err(|e| e.to_string())?;
+                changed = true;
+            }
+        }
+
+        for (id, item) in &desired {
+            let next_status = item.status.as_str();
+            let same = existing_disc
+                .get(id)
+                .map(|(st, task, ws)| {
+                    st == next_status
+                        && task.as_deref() == Some(item.task_title.as_str())
+                        && ws.as_deref() == item.workspace_path.as_deref()
+                })
+                .unwrap_or(false);
+            if same {
+                continue;
+            }
+
+            let pid = if let Some(ws) = item.workspace_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(upsert_project(&tx, None, ws, &item.timestamp)?)
+            } else {
+                None
+            };
+
+            tx.execute(
+                "INSERT INTO agent_sessions
+                    (id, provider, project_id, workspace_path, status, status_confidence, current_task, started_at, last_event_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'inferred', ?6, ?7, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                    project_id = excluded.project_id,
+                    workspace_path = excluded.workspace_path,
+                    status = excluded.status,
+                    status_confidence = 'inferred',
+                    current_task = excluded.current_task,
+                    last_event_at = excluded.last_event_at",
+                params![
+                    item.id,
+                    item.provider,
+                    pid,
+                    item.workspace_path,
+                    next_status,
+                    item.task_title,
+                    item.timestamp
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(changed)
     }
 

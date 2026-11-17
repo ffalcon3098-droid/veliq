@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod discovery;
 pub mod hooks;
 pub mod model;
 pub mod pipe;

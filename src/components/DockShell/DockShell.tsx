@@ -6,7 +6,7 @@ import { DockStartButton } from "../DockStartButton/DockStartButton";
 import { DockUtilityArea } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
 
-const VIEWPORT_HORIZ_PADDING = 56;
+const VIEWPORT_HORIZ_PADDING = 64;
 
 export const DockShell: React.FC = () => {
   const {
@@ -43,7 +43,33 @@ export const DockShell: React.FC = () => {
     if (!el || !initialized) return;
 
     const measureAndSync = () => {
-      const naturalHeight = Math.ceil(el.offsetHeight || 68);
+      const isVertical =
+        settings.position === "left" || settings.position === "right";
+      const naturalHeight = Math.ceil(Math.max(el.scrollHeight, el.offsetHeight) || 54);
+      const naturalWidth = Math.ceil(Math.max(el.scrollWidth, el.offsetWidth) || 320);
+
+      if (isVertical) {
+        const vertBarW = Math.ceil(el.offsetWidth || 50);
+        const screenH = window.screen?.availHeight || window.screen?.height || 1080;
+        const availH = Math.max(300, screenH - 40);
+        const vScale =
+          naturalHeight > availH
+            ? Math.max(0.55, Number((availH / naturalHeight).toFixed(4)))
+            : 1;
+        setFitScale((prev) => (Math.abs(prev - vScale) > 0.005 ? vScale : prev));
+        const targetW = Math.ceil(vertBarW * vScale) + 16;
+        const targetH =
+          settings.layoutStyle === "full-width"
+            ? Math.ceil(window.innerHeight)
+            : Math.ceil(naturalHeight * vScale) + 32;
+        const key = `vert:${settings.position}:${targetW}:${targetH}:${Math.round(window.innerHeight)}`;
+        if (lastReportedRef.current !== key) {
+          lastReportedRef.current = key;
+          syncContentWidth(targetW, targetH);
+        }
+        return;
+      }
+
       if (settings.layoutStyle === "full-width") {
         setFitScale(1);
         const key = `full:${Math.round(window.innerWidth)}:${naturalHeight}`;
@@ -54,7 +80,6 @@ export const DockShell: React.FC = () => {
         return;
       }
 
-      const naturalWidth = Math.ceil(el.scrollWidth);
       if (naturalWidth <= 0) return;
 
       const availBarWidth = Math.max(240, window.innerWidth - VIEWPORT_HORIZ_PADDING);
@@ -96,6 +121,7 @@ export const DockShell: React.FC = () => {
     snapshot.apps.length,
     settings.iconSize,
     settings.showStartButton,
+    settings.position,
     settings.layoutStyle,
     settings.enabledWidgets.length,
     telemetry.system.batteryPercent,
@@ -123,13 +149,21 @@ export const DockShell: React.FC = () => {
   const themeClass = !useGlass ? "theme-solid-dark" : `theme-${settings.theme}`;
 
   const positionClass =
-    settings.position === "top" ? "dock-position-top" : "dock-position-bottom";
+    settings.position === "top"
+      ? "dock-position-top"
+      : settings.position === "left"
+      ? "dock-position-left"
+      : settings.position === "right"
+      ? "dock-position-right"
+      : "dock-position-bottom";
   const layoutClass =
     settings.layoutStyle === "full-width"
       ? "dock-layout-full"
       : "dock-layout-pill";
 
-  const openNotesCount = notes.filter((n) => !n.done).length;
+  const openNotes = notes.filter((n) => !n.done);
+  const openNotesCount = openNotes.length;
+  const latestNoteText = openNotes[0]?.text ?? notes[0]?.text ?? null;
 
   const edgePad =
     settings.layoutStyle === "full-width"
@@ -156,7 +190,13 @@ export const DockShell: React.FC = () => {
             ? {
                 transform: `scale(${fitScale})`,
                 transformOrigin:
-                  settings.position === "top" ? "center top" : "center bottom",
+                  settings.position === "left"
+                    ? "left center"
+                    : settings.position === "right"
+                    ? "right center"
+                    : settings.position === "top"
+                    ? "center top"
+                    : "center bottom",
               }
             : undefined
         }
@@ -185,6 +225,7 @@ export const DockShell: React.FC = () => {
             <DockWidgetStrip
               enabledWidgets={settings.enabledWidgets}
               agentAnalytics={agentSnapshot.analytics}
+              agentSessions={agentSnapshot.sessions}
               system={telemetry.system}
               weather={telemetry.weather}
               github={telemetry.github}
@@ -198,6 +239,7 @@ export const DockShell: React.FC = () => {
               vibeActive={vibeActive}
               vibeSeconds={vibeSeconds}
               openNotesCount={openNotesCount}
+              latestNoteText={latestNoteText}
               onOpenAgentCenter={() => toggleAgentCenter()}
               onTogglePopover={setActivePopover}
               onMediaControl={mediaControl}

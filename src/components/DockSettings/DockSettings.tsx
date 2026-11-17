@@ -201,7 +201,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               }`}
               onClick={() => updateField("position", "bottom" as DockPosition)}
             >
-              Bottom Edge
+              Bottom
             </button>
             <button
               type="button"
@@ -210,7 +210,25 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               }`}
               onClick={() => updateField("position", "top" as DockPosition)}
             >
-              Top Edge
+              Top
+            </button>
+            <button
+              type="button"
+              className={`mode-pill ${
+                settings.position === "left" ? "is-selected" : ""
+              }`}
+              onClick={() => updateField("position", "left" as DockPosition)}
+            >
+              Left
+            </button>
+            <button
+              type="button"
+              className={`mode-pill ${
+                settings.position === "right" ? "is-selected" : ""
+              }`}
+              onClick={() => updateField("position", "right" as DockPosition)}
+            >
+              Right
             </button>
           </div>
           <div className="settings-mode-pills">

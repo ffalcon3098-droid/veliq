@@ -33,7 +33,7 @@ export type DockTheme =
   | "emerald-tint"
   | "solid-dark";
 export type DockMode = "standard" | "replacement";
-export type DockPosition = "bottom" | "top";
+export type DockPosition = "bottom" | "top" | "left" | "right";
 export type DockLayoutStyle = "pill" | "full-width";
 
 export interface MonitorInfo {
@@ -206,6 +206,10 @@ export interface SystemMetrics {
   ramPercent: number;
   batteryPercent: number | null;
   isCharging: boolean;
+  isLaptop: boolean;
+  wifiConnected: boolean;
+  wifiSsid?: string | null;
+  bluetoothEnabled: boolean;
 }
 
 export interface WidgetTelemetrySnapshot {
@@ -235,6 +239,7 @@ export type ActivePopover =
   | "logs"
   | "docker"
   | "hub"
+  | "controls"
   | "system"
   | "weather"
   | "github"

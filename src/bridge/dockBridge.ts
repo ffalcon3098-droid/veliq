@@ -85,6 +85,12 @@ export const dockBridge = {
     return invoke<void>("open_windows_taskbar_settings");
   },
 
+  openWindowsQuickPanel(
+    target: "wifi" | "bluetooth" | "power" | "focus" | "sound"
+  ): Promise<void> {
+    return invoke<void>("open_windows_quick_panel", { target });
+  },
+
   setDockContentWidth(
     width: number,
     barHeight?: number,
@@ -213,6 +219,10 @@ export const dockBridge = {
 
   toggleAgentCenter(open?: boolean): Promise<boolean> {
     return invoke<boolean>("toggle_agent_center", { open: open ?? null });
+  },
+
+  logUiError(message: string): Promise<void> {
+    return invoke<void>("log_ui_error", { message });
   },
 
   killDevPort(pid: number): Promise<string> {

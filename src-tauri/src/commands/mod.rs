@@ -189,6 +189,7 @@ pub async fn minimize_window(
     let state_arc = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let ok = activation::minimize_window(hwnd);
+        tracing::info!(hwnd, ok, "Minimized window from dock");
         if let Ok(guard) = state_arc.tracker.lock() {
             if let Some(tracker) = guard.as_ref() {
                 tracker.trigger_refresh();
@@ -345,11 +346,23 @@ pub async fn update_settings(
     let comp_arc = Arc::clone(companion.inner());
     let app_for_comp = app.clone();
     let saved = tauri::async_runtime::spawn_blocking(move || {
-        let (prev_autostart, prev_pinned) = {
+        let (prev_autostart, prev_pinned, prev_pos, prev_layout) = {
             let s = state_arc.settings.read().expect("Settings read lock poisoned");
-            (s.start_with_windows, s.pinned_apps.clone())
+            (
+                s.start_with_windows,
+                s.pinned_apps.clone(),
+                s.position.clone(),
+                s.layout_style.clone(),
+            )
         };
         let sanitized = new_settings.sanitized();
+
+        if sanitized.position != prev_pos || sanitized.layout_style != prev_layout {
+            if let Ok(mut ds) = state_arc.dock_state.lock() {
+                ds.content_logical_widths.clear();
+                ds.content_logical_heights.clear();
+            }
+        }
 
         if sanitized.start_with_windows != prev_autostart {
             apply_windows_autostart(sanitized.start_with_windows)?;
@@ -382,6 +395,7 @@ pub fn open_panel(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) {
+    tracing::info!(kind = %kind, popover = ?popover_id, source = %window.label(), "open_panel invoked");
     let next_panel = {
         let mut ds = state
             .dock_state
@@ -392,11 +406,38 @@ pub fn open_panel(
         } else {
             window.label().to_string()
         };
-        let next = PanelState {
-            kind,
-            popover_id,
-            context_app_key,
-            source_label: source,
+        let is_toggle_bounce = kind != "none"
+            && ds
+                .panel_closed_at
+                .as_ref()
+                .map(|(t, prev_kind, prev_pop)| {
+                    t.elapsed() < std::time::Duration::from_millis(180)
+                        && prev_kind == &kind
+                        && prev_pop == &popover_id
+                })
+                .unwrap_or(false);
+
+        let next = if is_toggle_bounce {
+            ds.panel_closed_at = None;
+            PanelState {
+                kind: "none".to_string(),
+                popover_id: None,
+                context_app_key: None,
+                source_label: source,
+            }
+        } else {
+            PanelState {
+                kind,
+                popover_id,
+                context_app_key,
+                source_label: source,
+            }
+        };
+        ds.panel_opened_at = if next.kind == "none" {
+            None
+        } else {
+            ds.panel_closed_at = None;
+            Some(std::time::Instant::now())
         };
         ds.panel_state = next.clone();
         next
@@ -530,6 +571,15 @@ pub async fn open_windows_taskbar_settings() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(TaskbarIntegrationController::open_windows_taskbar_settings)
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_windows_quick_panel(target: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        TaskbarIntegrationController::open_windows_quick_panel(&target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -722,6 +772,12 @@ pub async fn focus_agent_workspace(
                             "antigravity" => {
                                 ak.contains("antigravity") || tl.contains("antigravity")
                             }
+                            "grok" => {
+                                ak.contains("grok")
+                                    || tl.contains("grok")
+                                    || ak.contains("windowsterminal")
+                                    || ak.contains("powershell")
+                            }
                             "claude-code" | "codex" | "gemini-cli" => {
                                 ak.contains("windowsterminal")
                                     || ak.contains("powershell")
@@ -777,6 +833,7 @@ pub async fn record_focus_session(
 #[tauri::command]
 pub fn toggle_agent_center(
     open: Option<bool>,
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> bool {
@@ -787,6 +844,9 @@ pub fn toggle_agent_center(
             .expect("SharedDockState lock poisoned");
         let target = open.unwrap_or(!ds.agent_center_open);
         ds.agent_center_open = target;
+        if window.label() != "agent-center" && window.label() != "dock-panel" {
+            ds.agent_center_source_label = window.label().to_string();
+        }
         // Close dock-panel popover if opening Edge Panel to prevent overlapping popups
         if target && ds.panel_state.kind != "none" {
             ds.panel_state = PanelState {
@@ -798,6 +858,7 @@ pub fn toggle_agent_center(
         }
         target
     };
+    tracing::info!(open = next, source = %window.label(), "toggle_agent_center invoked");
     state.sync_dock_window(&app);
     next
 }
@@ -1268,6 +1329,11 @@ pub async fn get_qa_attachment_data_url(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn log_ui_error(window: tauri::WebviewWindow, message: String) {
+    tracing::warn!(window = %window.label(), error = %message, "Frontend UI error");
 }
 
 #[tauri::command]

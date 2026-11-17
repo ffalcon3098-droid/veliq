@@ -73,6 +73,14 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     priority: 28,
   },
   {
+    id: "controls",
+    label: "Connectivity & Power",
+    description: "Wi-Fi, Bluetooth & smart Laptop battery / Desktop status",
+    defaultEnabled: true,
+    hasPopover: true,
+    priority: 29,
+  },
+  {
     id: "system",
     label: "System Telemetry (CPU / RAM)",
     description: "Live CPU, memory, and battery readouts",

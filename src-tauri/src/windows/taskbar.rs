@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS,
-    ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
+    SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE,
+    ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetClassNameW, IsWindow, IsWindowVisible, SetWindowPos, ShowWindow,
@@ -31,7 +32,7 @@ pub struct TaskbarStateInfo {
     pub appbar_registered: bool,
 }
 
-type AppBarSpec = (i32, i32, i32, i32, i32, bool);
+type AppBarSpec = (i32, i32, i32, i32, i32, i32);
 
 #[derive(Debug, Default)]
 pub struct TaskbarIntegrationController {
@@ -83,11 +84,29 @@ impl TaskbarIntegrationController {
         }
     }
 
-    /// Immediately hides a taskbar HWND asynchronously without blocking Explorer's message pump.
+    /// Cloaks or uncloaks a window at the DWM compositor level so Windows cannot flash it on hover.
+    pub fn set_window_cloaked(hwnd: HWND, cloak: bool) {
+        if hwnd.0.is_null() {
+            return;
+        }
+        let val: u32 = if cloak { 1 } else { 0 };
+        // SAFETY: `DwmSetWindowAttribute(DWMWA_CLOAK)` takes a 4-byte `BOOL`/`u32` pointer.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAK,
+                (&val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
+    /// Immediately hides and DWM-cloaks a taskbar HWND asynchronously without blocking Explorer's message pump.
     pub fn hide_taskbar_hwnd_now(hwnd: HWND) {
         if hwnd.0.is_null() {
             return;
         }
+        Self::set_window_cloaked(hwnd, true);
         // SAFETY: Both `ShowWindowAsync` and `SetWindowPos(..., SWP_ASYNCWINDOWPOS)` are thread-safe and non-blocking.
         unsafe {
             let _ = ShowWindowAsync(hwnd, SW_HIDE);
@@ -152,12 +171,18 @@ impl TaskbarIntegrationController {
             // SAFETY: Checks visibility of valid taskbar HWND and posts non-blocking hide/show.
             unsafe {
                 let vis = IsWindowVisible(hwnd).as_bool();
-                if hide && vis {
-                    Self::hide_taskbar_hwnd_now(hwnd);
-                    changed = true;
-                } else if !hide && !vis && self.native_taskbar_hidden {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
-                    changed = true;
+                if hide {
+                    Self::set_window_cloaked(hwnd, true);
+                    if vis {
+                        Self::hide_taskbar_hwnd_now(hwnd);
+                        changed = true;
+                    }
+                } else {
+                    Self::set_window_cloaked(hwnd, false);
+                    if !vis && self.native_taskbar_hidden {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        changed = true;
+                    }
                 }
             }
         }
@@ -179,9 +204,25 @@ impl TaskbarIntegrationController {
     }
 
     pub fn open_windows_taskbar_settings() -> Result<(), String> {
-        let uri: Vec<u16> = "ms-settings:taskbar\0".encode_utf16().collect();
+        Self::open_windows_settings_uri("ms-settings:taskbar")
+    }
+
+    pub fn open_windows_quick_panel(target: &str) -> Result<(), String> {
+        let uri = match target {
+            "wifi" => "ms-settings:network-wifi",
+            "bluetooth" => "ms-settings:bluetooth",
+            "power" => "ms-settings:powersleep",
+            "focus" => "ms-settings:quiethours",
+            "sound" => "ms-settings:sound",
+            _ => return Err(format!("Unsupported quick panel target: {target}")),
+        };
+        Self::open_windows_settings_uri(uri)
+    }
+
+    fn open_windows_settings_uri(uri_str: &str) -> Result<(), String> {
+        let uri: Vec<u16> = format!("{uri_str}\0").encode_utf16().collect();
         let verb: Vec<u16> = "open\0".encode_utf16().collect();
-        // SAFETY: Opens the official Windows Settings Taskbar page via `ShellExecuteW`.
+        // SAFETY: Opens an official `ms-settings:` URI via `ShellExecuteW`.
         let res = unsafe {
             ShellExecuteW(
                 HWND(std::ptr::null_mut()),
@@ -193,35 +234,41 @@ impl TaskbarIntegrationController {
             )
         };
         if (res.0 as isize) <= 32 {
-            return Err("Failed to open Windows Taskbar Settings.".to_string());
+            return Err(format!("Failed to open {uri_str}."));
         }
-        info!("Opened ms-settings:taskbar");
+        info!(uri = uri_str, "Opened Windows settings page");
         Ok(())
     }
 
-    /// Registers or updates an AppBar for `hwnd_val` at the top or bottom of `monitor`,
-    /// reserving `reserved_height_px` so maximized windows on that monitor never overlap the dock.
+    /// Registers or updates an AppBar for `hwnd_val` on any edge (`"top"`, `"bottom"`, `"left"`, `"right"`)
+    /// of `monitor`, reserving `reserved_px` so maximized windows never overlap the dock.
     pub fn ensure_appbar_reserved(
         &mut self,
         hwnd_val: isize,
         monitor: &MonitorInfo,
-        reserved_height_px: i32,
-        is_top: bool,
+        reserved_px: i32,
+        edge: &str,
     ) {
         let hwnd = HWND(hwnd_val as *mut _);
         if hwnd.0.is_null() {
             return;
         }
 
-        let spec: AppBarSpec = (
+        let edge_code: i32 = match edge {
+            "top" => ABE_TOP as i32,
+            "left" => ABE_LEFT as i32,
+            "right" => ABE_RIGHT as i32,
+            _ => ABE_BOTTOM as i32,
+        };
+        let spec_key: AppBarSpec = (
             monitor.x,
             monitor.y,
             monitor.width,
             monitor.height,
-            reserved_height_px,
-            is_top,
+            reserved_px,
+            edge_code,
         );
-        if self.registered_appbars.get(&hwnd_val) == Some(&spec) {
+        if self.registered_appbars.get(&hwnd_val) == Some(&spec_key) {
             return;
         }
 
@@ -231,7 +278,7 @@ impl TaskbarIntegrationController {
             abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
             abd.hWnd = hwnd;
             abd.uCallbackMessage = APPBAR_CALLBACK_MSG;
-            abd.uEdge = if is_top { ABE_TOP } else { ABE_BOTTOM };
+            abd.uEdge = edge_code as u32;
 
             if !self.registered_appbars.contains_key(&hwnd_val) {
                 if let Some(last_fail) = self.appbar_failed_at {
@@ -250,34 +297,46 @@ impl TaskbarIntegrationController {
                 self.appbar_failed_at = None;
                 info!(
                     hwnd = hwnd_val,
-                    is_top, "Registered Windows AppBar for workspace reservation"
+                    edge, "Registered Windows AppBar for workspace reservation"
                 );
             }
 
-            abd.rc = if is_top {
-                RECT {
+            abd.rc = match edge {
+                "top" => RECT {
                     left: monitor.x,
                     right: monitor.x + monitor.width,
                     top: monitor.y,
-                    bottom: monitor.y + reserved_height_px,
-                }
-            } else {
-                RECT {
+                    bottom: monitor.y + reserved_px,
+                },
+                "left" => RECT {
+                    left: monitor.x,
+                    right: monitor.x + reserved_px,
+                    top: monitor.y,
+                    bottom: monitor.y + monitor.height,
+                },
+                "right" => RECT {
+                    left: monitor.x + monitor.width - reserved_px,
+                    right: monitor.x + monitor.width,
+                    top: monitor.y,
+                    bottom: monitor.y + monitor.height,
+                },
+                _ => RECT {
                     left: monitor.x,
                     right: monitor.x + monitor.width,
-                    top: monitor.y + monitor.height - reserved_height_px,
+                    top: monitor.y + monitor.height - reserved_px,
                     bottom: monitor.y + monitor.height,
-                }
+                },
             };
 
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            if is_top {
-                abd.rc.bottom = abd.rc.top + reserved_height_px;
-            } else {
-                abd.rc.top = abd.rc.bottom - reserved_height_px;
+            match edge {
+                "top" => abd.rc.bottom = abd.rc.top + reserved_px,
+                "left" => abd.rc.right = abd.rc.left + reserved_px,
+                "right" => abd.rc.left = abd.rc.right - reserved_px,
+                _ => abd.rc.top = abd.rc.bottom - reserved_px,
             }
             SHAppBarMessage(ABM_SETPOS, &mut abd);
-            self.registered_appbars.insert(hwnd_val, spec);
+            self.registered_appbars.insert(hwnd_val, spec_key);
         }
     }
 

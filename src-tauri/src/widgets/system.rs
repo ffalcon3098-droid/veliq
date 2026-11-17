@@ -1,12 +1,23 @@
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use std::time::{Duration, Instant};
+use windows::Win32::Devices::Bluetooth::{
+    BluetoothFindFirstRadio, BluetoothFindRadioClose, BluetoothIsConnectable,
+    BLUETOOTH_FIND_RADIO_PARAMS,
+};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use windows::Win32::System::Power::{
+    GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
+};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +28,10 @@ pub struct SystemMetrics {
     pub ram_percent: f32,
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
+    pub is_laptop: bool,
+    pub wifi_connected: bool,
+    pub wifi_ssid: Option<String>,
+    pub bluetooth_enabled: bool,
 }
 
 #[derive(Debug, Default)]
@@ -25,6 +40,10 @@ pub struct SystemTelemetrySampler {
     prev_kernel: u64,
     prev_user: u64,
     initialized: bool,
+    last_net_probe: Option<Instant>,
+    cached_wifi_connected: bool,
+    cached_wifi_ssid: Option<String>,
+    cached_bt_enabled: bool,
 }
 
 impl SystemTelemetrySampler {
@@ -36,6 +55,19 @@ impl SystemTelemetrySampler {
         let cpu_percent = self.sample_cpu();
         let (ram_used_gb, ram_total_gb, ram_percent) = sample_memory();
         let (battery_percent, is_charging) = sample_battery();
+        let is_laptop = detect_is_laptop(battery_percent);
+
+        let should_probe_net = self
+            .last_net_probe
+            .map(|t| t.elapsed() >= Duration::from_secs(6))
+            .unwrap_or(true);
+        if should_probe_net {
+            let (wifi_ok, ssid) = probe_wifi_status();
+            self.cached_wifi_connected = wifi_ok;
+            self.cached_wifi_ssid = ssid;
+            self.cached_bt_enabled = probe_bluetooth_status();
+            self.last_net_probe = Some(Instant::now());
+        }
 
         SystemMetrics {
             cpu_percent,
@@ -44,6 +76,10 @@ impl SystemTelemetrySampler {
             ram_percent,
             battery_percent,
             is_charging,
+            is_laptop,
+            wifi_connected: self.cached_wifi_connected,
+            wifi_ssid: self.cached_wifi_ssid.clone(),
+            bluetooth_enabled: self.cached_bt_enabled,
         }
     }
 
@@ -121,6 +157,68 @@ fn sample_battery() -> (Option<u8>, bool) {
         return (None, status.ACLineStatus == 1);
     }
     (Some(status.BatteryLifePercent), status.ACLineStatus == 1)
+}
+
+fn detect_is_laptop(battery_percent: Option<u8>) -> bool {
+    if battery_percent.is_some() {
+        return true;
+    }
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: `GetPwrCapabilities` fills `SYSTEM_POWER_CAPABILITIES` cleanly.
+    let ok = unsafe { GetPwrCapabilities(&mut caps).as_bool() };
+    ok && (caps.LidPresent.as_bool() || caps.SystemBatteriesPresent.as_bool())
+}
+
+fn probe_wifi_status() -> (bool, Option<String>) {
+    let out = match Command::new("netsh")
+        .args(["wlan", "show", "interfaces"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        _ => return (false, None),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut connected = false;
+    let mut ssid: Option<String> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "state" || key == "durum" {
+                let lv = val.to_ascii_lowercase();
+                if lv == "connected" || lv.contains("bağlı") || lv.contains("bagli") {
+                    connected = true;
+                }
+            } else if key == "ssid" && !val.is_empty() {
+                ssid = Some(val.to_string());
+            }
+        }
+    }
+    (connected, if connected { ssid } else { None })
+}
+
+fn probe_bluetooth_status() -> bool {
+    let params = BLUETOOTH_FIND_RADIO_PARAMS {
+        dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+    };
+    let mut radio = HANDLE::default();
+    // SAFETY: `BluetoothFindFirstRadio` enumerates active local Bluetooth radios; handles are closed unconditionally.
+    unsafe {
+        let Ok(finder) = BluetoothFindFirstRadio(&params, &mut radio) else {
+            return false;
+        };
+        let is_on = if !radio.is_invalid() {
+            let on = BluetoothIsConnectable(radio).as_bool();
+            let _ = CloseHandle(radio);
+            on
+        } else {
+            false
+        };
+        let _ = BluetoothFindRadioClose(finder);
+        is_on
+    }
 }
 
 pub fn send_media_key(action: &str) -> Result<(), String> {

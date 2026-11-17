@@ -171,6 +171,20 @@ pub fn run() {
 
             state.sync_dock_window(app.handle());
 
+            // Immediate initial passive discovery of running AI assistants (Antigravity, Grok, Cursor, Codex, Claude)
+            {
+                let wins = state
+                    .registry
+                    .read()
+                    .map(|r| r.windows.clone())
+                    .unwrap_or_default();
+                let discovered = agents::discovery::discover_live_sessions(
+                    &wins,
+                    &loaded_settings.tracked_git_repo,
+                );
+                let _ = state.agent_store.sync_discovered_sessions(&discovered);
+            }
+
             // Lightweight cursor proximity & native taskbar suppression watcher
             let cursor_app = app.handle().clone();
             let cursor_state = Arc::clone(&state);
@@ -263,9 +277,10 @@ pub fn run() {
                             let st_git = Arc::clone(&widget_state);
                             let app_git = widget_app.clone();
                             let flag = Arc::clone(&git_busy);
+                            let tracked_repo_git = tracked_repo.clone();
                             let _ = thread::Builder::new().name("veliq-git-probe".into()).spawn(move || {
-                                let target_repo = if !tracked_repo.trim().is_empty() {
-                                    Some(tracked_repo)
+                                let target_repo = if !tracked_repo_git.trim().is_empty() {
+                                    Some(tracked_repo_git)
                                 } else {
                                     st_git
                                         .agent_store
@@ -362,6 +377,22 @@ pub fn run() {
                                 .map(|g| g.clone())
                                 .unwrap_or_default();
                             emit_widgets_updated(&widget_app, &snap);
+                        }
+
+                        // Every ~3s (2 ticks), sync live discovered AI processes/windows (Grok, Antigravity, Cursor, Codex, Claude)
+                        if tick % 2 == 0 {
+                            let wins = widget_state
+                                .registry
+                                .read()
+                                .map(|r| r.windows.clone())
+                                .unwrap_or_default();
+                            let discovered = agents::discovery::discover_live_sessions(&wins, &tracked_repo);
+                            if let Ok(true) = widget_state.agent_store.sync_discovered_sessions(&discovered) {
+                                if let Ok(agent_snap) = widget_state.agent_store.snapshot() {
+                                    emit_agents_updated(&widget_app, &agent_snap);
+                                    widget_comp.broadcast_agents_changed();
+                                }
+                            }
                         }
 
                         // Every ~30s (20 ticks), age out stale/abandoned agent sessions cleanly
@@ -482,6 +513,7 @@ pub fn run() {
             commands::get_monitors,
             commands::get_taskbar_state,
             commands::open_windows_taskbar_settings,
+            commands::open_windows_quick_panel,
             commands::set_dock_content_width,
             commands::get_settings,
             commands::update_settings,
@@ -530,25 +562,68 @@ pub fn run() {
             commands::run_safe_macro,
             commands::add_qa_issue_cmd,
             commands::get_qa_attachment_data_url,
+            commands::log_ui_error,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("Error while building Tauri application")
         .run(move |app_handle, event| {
-            if let RunEvent::Exit = event {
-                info!("Application exiting, stopping WindowTracker and watchers");
-                cursor_shutdown_exit.store(true, Ordering::SeqCst);
-                if let Some(comp) = app_handle.try_state::<Arc<CompanionManager>>() {
-                    comp.stop();
-                }
-                cleanup_main_runtime();
-                if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
-                    if let Ok(mut guard) = state.tracker.lock() {
-                        if let Some(mut tracker) = guard.take() {
-                            tracker.stop();
+            match event {
+                RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Focused(false),
+                    ..
+                } if label == "dock-panel" => {
+                    if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                        let closed_panel = {
+                            let mut ds = state
+                                .dock_state
+                                .lock()
+                                .expect("SharedDockState lock poisoned");
+                            let allow_dismiss = ds.panel_state.kind != "none"
+                                && ds
+                                    .panel_opened_at
+                                    .map(|t| t.elapsed() >= Duration::from_millis(220))
+                                    .unwrap_or(true);
+                            if allow_dismiss {
+                                let prev_kind = ds.panel_state.kind.clone();
+                                let prev_pop = ds.panel_state.popover_id.clone();
+                                ds.panel_closed_at =
+                                    Some((std::time::Instant::now(), prev_kind, prev_pop));
+                                ds.panel_state = dock::controller::PanelState {
+                                    kind: "none".to_string(),
+                                    popover_id: None,
+                                    context_app_key: None,
+                                    source_label: ds.panel_state.source_label.clone(),
+                                };
+                                ds.panel_opened_at = None;
+                                Some(ds.panel_state.clone())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(panel) = closed_panel {
+                            crate::events::emit_panel_changed(app_handle, &panel);
+                            state.sync_dock_window(app_handle);
                         }
                     }
                 }
+                RunEvent::Exit => {
+                    info!("Application exiting, stopping WindowTracker and watchers");
+                    cursor_shutdown_exit.store(true, Ordering::SeqCst);
+                    if let Some(comp) = app_handle.try_state::<Arc<CompanionManager>>() {
+                        comp.stop();
+                    }
+                    cleanup_main_runtime();
+                    if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                        if let Ok(mut guard) = state.tracker.lock() {
+                            if let Some(mut tracker) = guard.take() {
+                                tracker.stop();
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         });
 }
