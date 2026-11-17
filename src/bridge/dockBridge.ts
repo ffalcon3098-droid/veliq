@@ -3,11 +3,21 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActivationResult,
   AgentCenterSnapshot,
+  AuditLogEntry,
+  CompanionDeviceInfo,
+  CompanionHostStatus,
+  DeviceRole,
   DockSettings,
   DockSnapshot,
+  MacroExecResult,
+  MacroTileConfig,
   MonitorInfo,
+  PairingSessionInfo,
   PanelState,
+  PendingPairRequest,
+  PickedColor,
   PinnedApp,
+  PromptSnippet,
   ProviderHookStatus,
   QuickNote,
   TaskbarStateInfo,
@@ -19,6 +29,12 @@ const EVENT_SETTINGS_UPDATED = "dock://settings-updated";
 const EVENT_WIDGETS_UPDATED = "dock://widgets-updated";
 const EVENT_PANEL_CHANGED = "dock://panel-changed";
 const EVENT_AGENTS_UPDATED = "dock://agents-updated";
+const EVENT_VIBE_TOGGLED = "dock://toggle-vibe";
+const EVENT_EYEDROPPER_PREVIEW = "dock://eyedropper-preview";
+const EVENT_NOTES_UPDATED = "dock://notes-updated";
+const EVENT_SNIPPETS_UPDATED = "dock://snippets-updated";
+const EVENT_HOOKS_UPDATED = "dock://hooks-updated";
+const EVENT_COMPANION_UPDATED = "dock://companion-updated";
 
 export const dockBridge = {
   getSnapshot(): Promise<DockSnapshot> {
@@ -195,6 +211,156 @@ export const dockBridge = {
     });
   },
 
+  toggleAgentCenter(open?: boolean): Promise<boolean> {
+    return invoke<boolean>("toggle_agent_center", { open: open ?? null });
+  },
+
+  killDevPort(pid: number): Promise<string> {
+    return invoke<string>("kill_dev_port", { pid });
+  },
+
+  triggerGitCheckpoint(
+    workspacePath: string,
+    mode: "stash" | "commit"
+  ): Promise<string> {
+    return invoke<string>("trigger_git_checkpoint", { workspacePath, mode });
+  },
+
+  refreshDevTelemetry(workspacePath?: string): Promise<void> {
+    return invoke<void>("refresh_dev_telemetry", {
+      workspacePath: workspacePath ?? null,
+    });
+  },
+
+  minimizeDistractionsForVibe(): Promise<number> {
+    return invoke<number>("minimize_distractions_for_vibe");
+  },
+
+  getSnippets(): Promise<PromptSnippet[]> {
+    return invoke<PromptSnippet[]>("get_snippets");
+  },
+
+  saveSnippetsList(snippets: PromptSnippet[]): Promise<PromptSnippet[]> {
+    return invoke<PromptSnippet[]>("save_snippets_list", { snippets });
+  },
+
+  pickScreenColor(): Promise<PickedColor | null> {
+    return invoke<PickedColor | null>("pick_screen_color");
+  },
+
+  dockerAction(
+    containerId: string,
+    action: "start" | "stop" | "restart"
+  ): Promise<string> {
+    return invoke<string>("docker_action", { containerId, action });
+  },
+
+  getDockctlMcpConfig(): Promise<string> {
+    return invoke<string>("get_dockctl_mcp_config");
+  },
+
+  getCompanionStatus(): Promise<CompanionHostStatus> {
+    return invoke<CompanionHostStatus>("get_companion_status");
+  },
+
+  createCompanionPairing(): Promise<PairingSessionInfo> {
+    return invoke<PairingSessionInfo>("create_companion_pairing");
+  },
+
+  listCompanionPendingPairs(): Promise<PendingPairRequest[]> {
+    return invoke<PendingPairRequest[]>("list_companion_pending_pairs");
+  },
+
+  approveCompanionPair(
+    reqId: string,
+    role: DeviceRole
+  ): Promise<CompanionDeviceInfo> {
+    return invoke<CompanionDeviceInfo>("approve_companion_pair", {
+      reqId,
+      role,
+    });
+  },
+
+  rejectCompanionPair(reqId: string): Promise<void> {
+    return invoke<void>("reject_companion_pair", { reqId });
+  },
+
+  listCompanionDevices(): Promise<CompanionDeviceInfo[]> {
+    return invoke<CompanionDeviceInfo[]>("list_companion_devices");
+  },
+
+  updateCompanionDeviceRole(
+    deviceId: string,
+    role: DeviceRole
+  ): Promise<CompanionDeviceInfo[]> {
+    return invoke<CompanionDeviceInfo[]>("update_companion_device_role", {
+      deviceId,
+      role,
+    });
+  },
+
+  revokeCompanionDevice(deviceId: string): Promise<CompanionDeviceInfo[]> {
+    return invoke<CompanionDeviceInfo[]>("revoke_companion_device", {
+      deviceId,
+    });
+  },
+
+  decidePendingApproval(
+    approvalId: string,
+    allow: boolean
+  ): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("decide_pending_approval", {
+      approvalId,
+      allow,
+    });
+  },
+
+  getAuditLogs(): Promise<AuditLogEntry[]> {
+    return invoke<AuditLogEntry[]>("get_audit_logs");
+  },
+
+  getMacros(): Promise<MacroTileConfig[]> {
+    return invoke<MacroTileConfig[]>("get_macros");
+  },
+
+  saveMacrosList(macros: MacroTileConfig[]): Promise<MacroTileConfig[]> {
+    return invoke<MacroTileConfig[]>("save_macros_list", { macros });
+  },
+
+  runSafeMacro(
+    macroId: string,
+    workspacePath?: string,
+    confirmed = false
+  ): Promise<MacroExecResult> {
+    return invoke<MacroExecResult>("run_safe_macro", {
+      macroId,
+      workspacePath: workspacePath ?? null,
+      confirmed,
+    });
+  },
+
+  addQaIssue(
+    workspacePath: string,
+    sessionId: string | null,
+    title: string,
+    severity: string,
+    notes: string,
+    linkTask = true
+  ): Promise<AgentCenterSnapshot> {
+    return invoke<AgentCenterSnapshot>("add_qa_issue_cmd", {
+      workspacePath,
+      sessionId,
+      title,
+      severity,
+      notes,
+      linkTask,
+    });
+  },
+
+  getQaAttachmentDataUrl(attachmentId: string): Promise<string> {
+    return invoke<string>("get_qa_attachment_data_url", { attachmentId });
+  },
+
   quitApp(): Promise<void> {
     return invoke<void>("quit_app");
   },
@@ -234,6 +400,48 @@ export const dockBridge = {
   ): Promise<UnlistenFn> {
     return listen<AgentCenterSnapshot>(EVENT_AGENTS_UPDATED, (event) => {
       handler(event.payload);
+    });
+  },
+
+  onVibeToggled(handler: () => void): Promise<UnlistenFn> {
+    return listen<void>(EVENT_VIBE_TOGGLED, () => {
+      handler();
+    });
+  },
+
+  onEyedropperPreview(
+    handler: (color: PickedColor) => void
+  ): Promise<UnlistenFn> {
+    return listen<PickedColor>(EVENT_EYEDROPPER_PREVIEW, (event) => {
+      handler(event.payload);
+    });
+  },
+
+  onNotesUpdated(handler: (notes: QuickNote[]) => void): Promise<UnlistenFn> {
+    return listen<QuickNote[]>(EVENT_NOTES_UPDATED, (event) => {
+      handler(event.payload);
+    });
+  },
+
+  onSnippetsUpdated(
+    handler: (snippets: PromptSnippet[]) => void
+  ): Promise<UnlistenFn> {
+    return listen<PromptSnippet[]>(EVENT_SNIPPETS_UPDATED, (event) => {
+      handler(event.payload);
+    });
+  },
+
+  onHooksUpdated(
+    handler: (hooks: ProviderHookStatus[]) => void
+  ): Promise<UnlistenFn> {
+    return listen<ProviderHookStatus[]>(EVENT_HOOKS_UPDATED, (event) => {
+      handler(event.payload);
+    });
+  },
+
+  onCompanionUpdated(handler: () => void): Promise<UnlistenFn> {
+    return listen<void>(EVENT_COMPANION_UPDATED, () => {
+      handler();
     });
   },
 };

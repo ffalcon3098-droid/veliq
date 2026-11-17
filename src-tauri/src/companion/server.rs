@@ -1,0 +1,812 @@
+use crate::agents::model::{AgentCenterSnapshot, AuditLogEntry, CompanionDeviceInfo, DeviceRole, MacroTileConfig};
+use crate::agents::adapters::normalize_raw_payload;
+use crate::companion::macros::{execute_safe_macro, MacroExecResult};
+use crate::companion::pairing::{csprng_hex, PairPollResponse, PairingCoordinator};
+use crate::commands::AppState;
+use crate::events::{emit_agents_updated, emit_widgets_updated};
+use crate::widgets::WidgetTelemetrySnapshot;
+use crate::windows::activation;
+use axum::body::Body;
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{DefaultBodyLimit, Multipart, Path as AxumPath, Query, State, WebSocketUpgrade};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tauri::AppHandle;
+use tokio::sync::broadcast;
+
+#[derive(Clone)]
+pub struct CompanionServerState {
+    pub app: AppHandle,
+    pub app_state: Arc<AppState>,
+    pub pairing: Arc<PairingCoordinator>,
+    pub ws_tx: broadcast::Sender<String>,
+    pub pair_rate: Arc<Mutex<VecDeque<Instant>>>,
+    pub dev_dist_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionSnapshotPayload {
+    pub host_name: String,
+    pub version: String,
+    pub device: CompanionDeviceInfo,
+    pub agents: AgentCenterSnapshot,
+    pub telemetry: WidgetTelemetrySnapshot,
+    pub macros: Vec<MacroTileConfig>,
+    pub recent_audit: Vec<AuditLogEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairSubmitBody {
+    pub pair_code: String,
+    pub device_name: String,
+    #[serde(default = "default_phone")]
+    pub device_type: String,
+    #[serde(default = "default_read_role")]
+    pub requested_role: DeviceRole,
+}
+
+fn default_phone() -> String {
+    "phone".into()
+}
+
+fn default_read_role() -> DeviceRole {
+    DeviceRole::ReadOnly
+}
+
+#[derive(Deserialize)]
+pub struct WsAuthQuery {
+    pub token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCreateBody {
+    pub workspace_path: String,
+    pub title: String,
+    pub source_provider: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalDecisionBody {
+    pub allow: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroRunBody {
+    pub workspace_path: Option<String>,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaIssueBody {
+    pub workspace_path: String,
+    pub session_id: Option<String>,
+    pub title: String,
+    #[serde(default = "default_med")]
+    pub severity: String,
+    #[serde(default)]
+    pub notes: String,
+    pub attachment_id: Option<String>,
+    pub annotations_json: Option<String>,
+    #[serde(default = "default_true_flag")]
+    pub link_task: bool,
+}
+
+fn default_med() -> String {
+    "medium".into()
+}
+
+fn default_true_flag() -> bool {
+    true
+}
+
+pub fn build_router(state: CompanionServerState) -> Router {
+    Router::new()
+        .route("/", get(serve_companion_index))
+        .route("/companion.html", get(serve_companion_index))
+        .route("/assets/*path", get(serve_companion_asset))
+        .route("/api/pair/request", post(handle_pair_request))
+        .route("/api/pair/status/:req_id", get(handle_pair_status))
+        .route("/api/snapshot", get(handle_get_snapshot))
+        .route("/api/tasks", post(handle_create_task))
+        .route("/api/tasks/:id/toggle", post(handle_toggle_task))
+        .route("/api/approvals/:id/decide", post(handle_decide_approval))
+        .route("/api/sessions/:id/focus", post(handle_focus_session))
+        .route("/api/sessions/:id/cancel", post(handle_cancel_session))
+        .route("/api/macros/:id/run", post(handle_run_macro))
+        .route("/api/qa/issues", post(handle_create_qa_issue))
+        .route("/api/qa/upload", post(handle_upload_qa_image))
+        .route("/api/qa/attachments/:id", get(handle_get_qa_attachment))
+        .route("/ws", get(handle_ws_upgrade))
+        .layer(DefaultBodyLimit::max(9 * 1024 * 1024))
+        .with_state(state)
+}
+
+fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
+    let val = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    val.strip_prefix("Bearer ").map(str::trim)
+}
+
+fn auth_device(
+    headers: &HeaderMap,
+    state: &CompanionServerState,
+) -> Result<CompanionDeviceInfo, Response> {
+    let Some(tok) = extract_bearer(headers) else {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "Missing bearer token" }))).into_response());
+    };
+    state
+        .app_state
+        .agent_store
+        .authenticate_device_token(tok)
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized or revoked device" }))).into_response())
+}
+
+pub fn is_valid_attachment_id(id: &str) -> bool {
+    let Some((stem, ext)) = id.split_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem.len() <= 64
+        && stem.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        && matches!(ext, "png" | "jpg" | "webp")
+}
+
+fn guess_content_type(path: &str) -> &'static str {
+    if path.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if path.ends_with(".js") || path.ends_with(".mjs") {
+        "application/javascript; charset=utf-8"
+    } else if path.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".json") || path.ends_with(".webmanifest") {
+        "application/json; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn load_frontend_asset(state: &CompanionServerState, rel_path: &str) -> Option<Vec<u8>> {
+    let clean = rel_path.trim_start_matches('/');
+    if clean.is_empty() || clean.contains("..") || clean.contains('\\') {
+        return None;
+    }
+    if let Some(asset) = state.app.asset_resolver().get(clean.to_string()) {
+        return Some(asset.bytes.to_vec());
+    }
+    if let Some(ref dist_dir) = state.dev_dist_dir {
+        let candidate = dist_dir.join(clean);
+        if candidate.is_file() {
+            if let Ok(bytes) = fs::read(candidate) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+async fn serve_companion_index(State(state): State<CompanionServerState>) -> Response {
+    if let Some(bytes) = load_frontend_asset(&state, "companion.html") {
+        return (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            bytes,
+        )
+            .into_response();
+    }
+    let fallback = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>veliq. Companion</title></head><body style="background:#0b1120;color:#e2e8f0;font-family:system-ui;padding:24px"><h2>veliq. Companion Host Active</h2><p>Build frontend assets (<code>npm run build</code>) so companion.html is available.</p></body></html>"#;
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], fallback).into_response()
+}
+
+async fn serve_companion_asset(
+    AxumPath(path): AxumPath<String>,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let rel = format!("assets/{path}");
+    if let Some(bytes) = load_frontend_asset(&state, &rel) {
+        return ([(header::CONTENT_TYPE, guess_content_type(&rel))], bytes).into_response();
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn handle_pair_request(
+    State(state): State<CompanionServerState>,
+    Json(body): Json<PairSubmitBody>,
+) -> Response {
+    // Simple sliding rate limit: max 12 pairing requests per 30 seconds
+    if let Ok(mut guard) = state.pair_rate.lock() {
+        let now = Instant::now();
+        while guard.front().map(|t| now.duration_since(*t).as_secs() > 30).unwrap_or(false) {
+            guard.pop_front();
+        }
+        if guard.len() >= 12 {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "Too many pairing attempts; wait 30s" })),
+            )
+                .into_response();
+        }
+        guard.push_back(now);
+    }
+
+    match state.pairing.submit_pair_request(
+        &body.pair_code,
+        &body.device_name,
+        &body.device_type,
+        body.requested_role,
+    ) {
+        Ok(pending) => {
+            crate::companion::emit_companion_changed(&state.app);
+            (StatusCode::OK, Json(pending)).into_response()
+        }
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+async fn handle_pair_status(
+    AxumPath(req_id): AxumPath<String>,
+    State(state): State<CompanionServerState>,
+) -> Json<PairPollResponse> {
+    Json(state.pairing.poll_pair_status(&req_id))
+}
+
+fn build_companion_snapshot(
+    state: &CompanionServerState,
+    device: CompanionDeviceInfo,
+) -> Result<CompanionSnapshotPayload, String> {
+    let agents = state.app_state.agent_store.snapshot()?;
+    let telemetry = state
+        .app_state
+        .telemetry
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let macros = state.app_state.agent_store.list_macros()?;
+    let recent_audit = state.app_state.agent_store.list_audit_logs(25)?;
+    let host_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows Host".into());
+
+    Ok(CompanionSnapshotPayload {
+        host_name,
+        version: "0.2.0".into(),
+        device,
+        agents,
+        telemetry,
+        macros,
+        recent_audit,
+    })
+}
+
+async fn handle_get_snapshot(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    match build_companion_snapshot(&state, device) {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_create_task(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<TaskCreateBody>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_write_qa() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks task/QA permission" }))).into_response();
+    }
+    let prov = body.source_provider.as_deref().unwrap_or("companion");
+    match state
+        .app_state
+        .agent_store
+        .add_task(&body.workspace_path, &body.title, Some(prov))
+    {
+        Ok(snap) => {
+            state.app_state.agent_store.record_audit(
+                &device.name,
+                Some(&device.id),
+                "task:add",
+                Some(&body.workspace_path),
+                &body.title,
+            );
+            emit_agents_updated(&state.app, &snap);
+            let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+            (StatusCode::OK, Json(snap)).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_toggle_task(
+    AxumPath(task_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_write_qa() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks task permission" }))).into_response();
+    }
+    match state.app_state.agent_store.toggle_task(&task_id) {
+        Ok(snap) => {
+            state
+                .app_state
+                .agent_store
+                .record_audit(&device.name, Some(&device.id), "task:toggle", None, &task_id);
+            emit_agents_updated(&state.app, &snap);
+            let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+            (StatusCode::OK, Json(snap)).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_decide_approval(
+    AxumPath(approval_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<ApprovalDecisionBody>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_decide_approvals() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Device requires `approver` role for remote decisions" })),
+        )
+            .into_response();
+    }
+    let delivered = state.app_state.approval_hub.decide(&approval_id, body.allow);
+    let label = if body.allow { "allow" } else { "deny" };
+    let _ = state
+        .app_state
+        .agent_store
+        .resolve_pending_approval(&approval_id, label);
+    state.app_state.agent_store.record_audit(
+        &device.name,
+        Some(&device.id),
+        &format!("approval:{label}"),
+        None,
+        if delivered { "dispatched_to_hook" } else { "no_active_waiter" },
+    );
+    if let Ok(snap) = state.app_state.agent_store.snapshot() {
+        emit_agents_updated(&state.app, &snap);
+    }
+    let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+    if delivered {
+        (StatusCode::OK, Json(json!({ "ok": true, "decision": label }))).into_response()
+    } else {
+        (
+            StatusCode::GONE,
+            Json(json!({ "error": "Approval waiter already timed out or resolved on desktop" })),
+        )
+            .into_response()
+    }
+}
+
+async fn handle_focus_session(
+    AxumPath(session_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    let snap = match state.app_state.agent_store.snapshot() {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+    };
+    let Some(sess) = snap.sessions.into_iter().find(|s| s.id == session_id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response();
+    };
+    let ws_hint = sess
+        .workspace_path
+        .as_deref()
+        .and_then(|p| std::path::Path::new(p).file_name())
+        .map(|n| n.to_string_lossy().to_ascii_lowercase());
+    let prov = sess.provider.to_ascii_lowercase();
+    let target_hwnd = state.app_state.registry.read().ok().and_then(|reg| {
+        reg.windows
+            .iter()
+            .find(|w| {
+                ws_hint
+                    .as_ref()
+                    .map(|h| w.title.to_ascii_lowercase().contains(h))
+                    .unwrap_or(false)
+            })
+            .or_else(|| {
+                reg.windows.iter().find(|w| {
+                    let ak = w.app_key.to_ascii_lowercase();
+                    match prov.as_str() {
+                        "cursor" => ak.contains("cursor"),
+                        "antigravity" => ak.contains("antigravity"),
+                        _ => ak.contains("windowsterminal") || ak.contains("powershell") || ak.contains("code"),
+                    }
+                })
+            })
+            .map(|w| w.hwnd)
+    });
+
+    if let Some(hwnd) = target_hwnd {
+        let res = activation::activate_window(hwnd);
+        state.app_state.agent_store.record_audit(
+            &device.name,
+            Some(&device.id),
+            "session:focus",
+            sess.workspace_path.as_deref(),
+            &res.message,
+        );
+        (StatusCode::OK, Json(res)).into_response()
+    } else {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Matching desktop IDE or terminal window not open" })),
+        )
+            .into_response()
+    }
+}
+
+async fn handle_cancel_session(
+    AxumPath(session_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_decide_approvals() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Insufficient permissions" }))).into_response();
+    }
+    let snap = match state.app_state.agent_store.snapshot() {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+    };
+    let Some(sess) = snap.sessions.into_iter().find(|s| s.id == session_id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response();
+    };
+    if !sess.capabilities.cancellation {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Provider `{}` does not support remote cancellation", sess.provider) })),
+        )
+            .into_response();
+    }
+    // Emit turn_finished/session_ended for cancellation-capable integrations (FreeForge / managed Codex App Server)
+    if let Ok(ev) = normalize_raw_payload(
+        &sess.provider,
+        json!({
+            "session_id": sess.id,
+            "workspace_path": sess.workspace_path,
+            "hook_event_name": "session_ended",
+            "taskTitle": "Cancelled from Companion"
+        }),
+    ) {
+        if let Ok(next) = state.app_state.agent_store.record_event(ev) {
+            emit_agents_updated(&state.app, &next);
+        }
+    }
+    state.app_state.agent_store.record_audit(
+        &device.name,
+        Some(&device.id),
+        "session:cancel",
+        sess.workspace_path.as_deref(),
+        "requested",
+    );
+    let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+async fn handle_run_macro(
+    AxumPath(macro_id): AxumPath<String>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<MacroRunBody>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_run_macros() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Device requires `macro_runner` or `approver` role" })),
+        )
+            .into_response();
+    }
+    let app_handle = state.app.clone();
+    let app_state = Arc::clone(&state.app_state);
+    let actor = device.name.clone();
+    let dev_id = device.id.clone();
+    let res: Result<MacroExecResult, String> = tokio::task::spawn_blocking(move || {
+        execute_safe_macro(
+            &macro_id,
+            body.workspace_path.as_deref(),
+            body.confirmed,
+            &actor,
+            Some(&dev_id),
+            &app_handle,
+            &app_state,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+
+    match res {
+        Ok(out) => {
+            if let Ok(guard) = state.app_state.telemetry.read() {
+                emit_widgets_updated(&state.app, &guard);
+            }
+            let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+            (StatusCode::OK, Json(out)).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_upload_qa_image(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    mut multipart: Multipart,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_write_qa() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks QA upload permission" }))).into_response();
+    }
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if field.name() == Some("image") || field.name() == Some("file") {
+            let bytes = match field.bytes().await {
+                Ok(b) => b,
+                Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+            };
+            if bytes.len() > 8 * 1024 * 1024 {
+                return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "Image exceeds 8 MiB limit" }))).into_response();
+            }
+            // Validate image magic bytes rather than trusting filenames/extensions
+            let ext = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+                "png"
+            } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                "jpg"
+            } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                "webp"
+            } else {
+                return (
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    Json(json!({ "error": "Only valid PNG, JPEG, or WebP images are accepted" })),
+                )
+                    .into_response();
+            };
+
+            let qa_dir = state.app_state.app_data_dir.join("qa_attachments");
+            if let Err(e) = fs::create_dir_all(&qa_dir) {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+            }
+            let attachment_id = format!("{}.{ext}", csprng_hex(12));
+            let target = qa_dir.join(&attachment_id);
+            if let Err(e) = fs::write(&target, &bytes) {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+            }
+            state.app_state.agent_store.record_audit(
+                &device.name,
+                Some(&device.id),
+                "qa:upload_image",
+                None,
+                &attachment_id,
+            );
+            return (StatusCode::OK, Json(json!({ "attachmentId": attachment_id }))).into_response();
+        }
+    }
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": "Missing `image` multipart field" }))).into_response()
+}
+
+async fn handle_get_qa_attachment(
+    AxumPath(attachment_id): AxumPath<String>,
+    Query(q): Query<WsAuthQuery>,
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let authed = auth_device(&headers, &state).is_ok()
+        || q.token
+            .as_deref()
+            .and_then(|t| state.app_state.agent_store.authenticate_device_token(t))
+            .is_some();
+    if !authed {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !is_valid_attachment_id(&attachment_id) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let target = state.app_state.app_data_dir.join("qa_attachments").join(&attachment_id);
+    match fs::read(&target) {
+        Ok(bytes) => {
+            let ct = if attachment_id.ends_with(".png") {
+                "image/png"
+            } else if attachment_id.ends_with(".webp") {
+                "image/webp"
+            } else {
+                "image/jpeg"
+            };
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, ct)
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn handle_create_qa_issue(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<QaIssueBody>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !device.role.can_write_qa() {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks QA report permission" }))).into_response();
+    }
+    if let Some(ref att) = body.attachment_id {
+        if !is_valid_attachment_id(att) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid attachmentId" }))).into_response();
+        }
+    }
+    match state.app_state.agent_store.add_qa_issue(
+        &body.workspace_path,
+        body.session_id.as_deref(),
+        &body.title,
+        &body.severity,
+        &body.notes,
+        body.attachment_id.as_deref(),
+        body.annotations_json.as_deref(),
+        body.link_task,
+    ) {
+        Ok(snap) => {
+            state.app_state.agent_store.record_audit(
+                &device.name,
+                Some(&device.id),
+                "qa:create_issue",
+                Some(&body.workspace_path),
+                &body.title,
+            );
+            emit_agents_updated(&state.app, &snap);
+            let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
+            (StatusCode::OK, Json(snap)).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_ws_upgrade(
+    ws: WebSocketUpgrade,
+    Query(q): Query<WsAuthQuery>,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let Some(token) = q.token.as_deref() else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(device) = state.app_state.agent_store.authenticate_device_token(token) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    ws.on_upgrade(move |socket| handle_ws_socket(socket, device, state))
+}
+
+async fn handle_ws_socket(
+    mut socket: WebSocket,
+    device: CompanionDeviceInfo,
+    state: CompanionServerState,
+) {
+    let mut rx = state.ws_tx.subscribe();
+    let device_id = device.id.clone();
+
+    if let Ok(initial) = build_companion_snapshot(&state, device.clone()) {
+        if let Ok(msg) = serde_json::to_string(&json!({ "type": "snapshot", "payload": initial })) {
+            let _ = socket.send(Message::Text(msg)).await;
+        }
+    }
+
+    loop {
+        tokio::select! {
+            evt = rx.recv() => {
+                match evt {
+                    Ok(raw) => {
+                        // Terminate live socket immediately if this device was revoked on desktop
+                        if raw.contains(&format!("\"revokedDevice\":\"{device_id}\"")) {
+                            let _ = socket.close().await;
+                            break;
+                        }
+                        if let Some(fresh_dev) = state
+                            .app_state
+                            .agent_store
+                            .list_devices()
+                            .ok()
+                            .and_then(|l| l.into_iter().find(|d| d.id == device_id && !d.revoked))
+                        {
+                            if let Ok(snap) = build_companion_snapshot(&state, fresh_dev) {
+                                if let Ok(msg) = serde_json::to_string(&json!({ "type": "snapshot", "payload": snap })) {
+                                    if socket.send(Message::Text(msg)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        } else {
+                            let _ = socket.close().await;
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Ping(p))) => {
+                        let _ = socket.send(Message::Pong(p)).await;
+                    }
+                    Some(Ok(Message::Text(txt))) if txt == "ping" => {
+                        let _ = socket.send(Message::Text(json!({ "type": "pong" }).to_string())).await;
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_id_and_bearer_validators_block_traversal() {
+        assert!(is_valid_attachment_id("a1b2c3d4e5f6.png"));
+        assert!(is_valid_attachment_id("deadbeef-01.webp"));
+        assert!(!is_valid_attachment_id("../dock_settings.json"));
+        assert!(!is_valid_attachment_id("..\\secret.png"));
+        assert!(!is_valid_attachment_id("evil.exe"));
+        assert!(!is_valid_attachment_id("noext"));
+
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(header::AUTHORIZATION, "Bearer vq_secret123".parse().unwrap());
+        assert_eq!(extract_bearer(&hdrs), Some("vq_secret123"));
+        hdrs.insert(header::AUTHORIZATION, "Basic abc".parse().unwrap());
+        assert_eq!(extract_bearer(&hdrs), None);
+    }
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -104,6 +104,12 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
   const [taskWorkspace, setTaskWorkspace] = useState<string>("");
   const [taskTitle, setTaskTitle] = useState("");
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
+  const [, setAgeTick] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setAgeTick((t) => t + 1), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const effectiveWorkspace = useMemo(() => {
     if (taskWorkspace.trim()) return taskWorkspace.trim();

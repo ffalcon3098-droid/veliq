@@ -1,16 +1,88 @@
 use crate::agents::adapters::{
-    project_id_from_workspace, project_name_from_workspace, status_transition,
+    capabilities_for_provider, project_id_from_workspace, project_name_from_workspace,
+    status_transition,
 };
 use crate::agents::model::{
     iso_utc_to_epoch_secs, now_epoch_secs, now_iso_utc, AgentAnalyticsSummary, AgentCenterSnapshot,
-    AgentEvent, AgentProject, AgentSession, AgentStatus, AgentTask, StatusConfidence,
+    AgentEvent, AgentProject, AgentSession, AgentStatus, AgentTask, AuditLogEntry,
+    CompanionDeviceInfo, DeviceRole, MacroTileConfig, PendingApprovalItem, QaIssueItem,
+    SafeMacroKind, StatusConfidence,
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+
+pub fn hash_device_token(token: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+static STORE_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_uid(prefix: &str, epoch: i64) -> String {
+    let seq = STORE_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{epoch}-{seq}")
+}
+
+fn local_day_start_epoch(now_epoch: i64) -> i64 {
+    #[cfg(windows)]
+    {
+        // SAFETY: `GetLocalTime` writes the current local wall-clock time into `SYSTEMTIME`.
+        let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let secs_since_midnight =
+            (st.wHour as i64) * 3_600 + (st.wMinute as i64) * 60 + (st.wSecond as i64);
+        return (now_epoch - secs_since_midnight).max(0);
+    }
+    #[cfg(not(windows))]
+    {
+        now_epoch - now_epoch.rem_euclid(86_400)
+    }
+}
 
 pub struct AgentStore {
     conn: Mutex<Connection>,
+}
+
+fn upsert_project(
+    conn: &Connection,
+    explicit_id: Option<&str>,
+    workspace_path: &str,
+    now_ts: &str,
+) -> Result<String, String> {
+    let ws = workspace_path.trim();
+    // Always key projects canonically by normalized workspace_path unless already present under explicit_id.
+    let canonical_id = project_id_from_workspace(ws);
+    let existing_by_ws: Option<String> = conn
+        .query_row(
+            "SELECT id FROM projects WHERE workspace_path = ?1",
+            params![ws],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let pid = existing_by_ws
+        .or_else(|| explicit_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or(canonical_id);
+    let pname = project_name_from_workspace(ws);
+    conn.execute(
+        "INSERT INTO projects (id, name, workspace_path, last_active_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           workspace_path = excluded.workspace_path,
+           last_active_at = excluded.last_active_at",
+        params![pid, pname, ws, now_ts],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(pid)
 }
 
 impl AgentStore {
@@ -90,9 +162,89 @@ impl AgentStore {
                 ended_epoch INTEGER,
                 completed INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS companion_devices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                device_type TEXT NOT NULL,
+                role TEXT NOT NULL,
+                token_hash TEXT UNIQUE NOT NULL,
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS pending_approvals (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                project_id TEXT,
+                workspace_path TEXT,
+                tool_name TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                can_remote_decide INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_epoch INTEGER NOT NULL,
+                decision TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS qa_issues (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                session_id TEXT,
+                title TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                attachment_id TEXT,
+                annotations_json TEXT,
+                task_id TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                device_id TEXT,
+                action TEXT NOT NULL,
+                workspace_path TEXT,
+                outcome TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS macro_configs (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                workspace_path TEXT,
+                requires_confirm INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
             ",
         )
         .map_err(|e| format!("Failed to initialize veliq SQLite schema: {e}"))?;
+
+        let macro_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM macro_configs", [], |r| r.get(0))
+            .unwrap_or(0);
+        if macro_count == 0 {
+            let defaults = [
+                ("macro-tests", "Run Tests", SafeMacroKind::RunTests, false, 1),
+                ("macro-build", "Build Project", SafeMacroKind::BuildProject, true, 2),
+                ("macro-git", "Git Status", SafeMacroKind::GitStatus, false, 3),
+                ("macro-wip", "WIP Stash", SafeMacroKind::GitWipCheckpoint, true, 4),
+                ("macro-err", "Latest Error", SafeMacroKind::ViewLatestError, false, 5),
+                ("macro-focus", "Focus IDE", SafeMacroKind::FocusProject, false, 6),
+                ("macro-vibe-start", "Start Focus", SafeMacroKind::StartFocusTimer, false, 7),
+                ("macro-qa", "Bug Report", SafeMacroKind::CaptureBugReport, false, 8),
+            ];
+            for (id, label, kind, confirm, order) in defaults {
+                let _ = conn.execute(
+                    "INSERT INTO macro_configs (id, label, kind, workspace_path, requires_confirm, sort_order)
+                     VALUES (?1, ?2, ?3, NULL, ?4, ?5)",
+                    params![id, label, kind.as_str(), confirm as i32, order],
+                );
+            }
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -100,6 +252,22 @@ impl AgentStore {
     }
 
     pub fn record_event(&self, event: AgentEvent) -> Result<AgentCenterSnapshot, String> {
+        {
+            let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+            let dup: Option<i32> = conn
+                .query_row(
+                    "SELECT 1 FROM agent_events WHERE id = ?1",
+                    params![event.event_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if dup.is_some() {
+                drop(conn);
+                return self.snapshot();
+            }
+        }
+
         let mut conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let now_ts = if event.timestamp.is_empty() {
@@ -116,21 +284,12 @@ impl AgentStore {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            let pid = resolved_project_id
-                .clone()
-                .unwrap_or_else(|| project_id_from_workspace(ws));
-            let pname = project_name_from_workspace(ws);
-            tx.execute(
-                "INSERT INTO projects (id, name, workspace_path, last_active_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET
-                   name = excluded.name,
-                   workspace_path = excluded.workspace_path,
-                   last_active_at = excluded.last_active_at",
-                params![pid, pname, ws, now_ts],
-            )
-            .map_err(|e| e.to_string())?;
-            resolved_project_id = Some(pid);
+            resolved_project_id = Some(upsert_project(
+                &tx,
+                resolved_project_id.as_deref(),
+                ws,
+                &now_ts,
+            )?);
         }
 
         // Lookup existing session state
@@ -291,19 +450,11 @@ impl AgentStore {
             return Err("Task title cannot be empty".into());
         }
         let now_ts = now_iso_utc();
-        let project_id = project_id_from_workspace(workspace_path);
-        let project_name = project_name_from_workspace(workspace_path);
-        let task_id = format!("task-{}-{}", now_epoch_secs(), trimmed.len());
+        let task_id = next_uid("task", now_epoch_secs());
 
         {
             let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
-            conn.execute(
-                "INSERT INTO projects (id, name, workspace_path, last_active_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET last_active_at = excluded.last_active_at",
-                params![project_id, project_name, workspace_path, now_ts],
-            )
-            .map_err(|e| e.to_string())?;
+            let project_id = upsert_project(&conn, None, workspace_path, &now_ts)?;
 
             conn.execute(
                 "INSERT INTO tasks (id, project_id, title, done, source_provider, created_at)
@@ -365,7 +516,7 @@ impl AgentStore {
     ) -> Result<(), String> {
         let end_epoch = now_epoch_secs();
         let start_epoch = (end_epoch - duration_secs.max(0)).max(0);
-        let id = format!("focus-{end_epoch}");
+        let id = next_uid("focus", end_epoch);
         let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
         conn.execute(
             "INSERT INTO focus_sessions (id, project_id, preset_minutes, started_epoch, ended_epoch, completed)
@@ -411,13 +562,15 @@ impl AgentStore {
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| {
+                    let provider: String = r.get(1)?;
                     let status = AgentStatus::from_str_lossy(&r.get::<_, String>(5)?);
                     let confidence = StatusConfidence::from_str_lossy(&r.get::<_, String>(6)?);
                     let ws: Option<String> = r.get(4)?;
                     let pname: Option<String> = r.get(3)?;
+                    let capabilities = capabilities_for_provider(&provider);
                     Ok(AgentSession {
                         id: r.get(0)?,
-                        provider: r.get(1)?,
+                        provider,
                         project_id: r.get(2)?,
                         project_name: pname.or_else(|| ws.as_deref().map(project_name_from_workspace)),
                         workspace_path: ws,
@@ -426,6 +579,7 @@ impl AgentStore {
                         current_task: r.get(7)?,
                         started_at: r.get(8)?,
                         last_event_at: r.get(9)?,
+                        capabilities,
                     })
                 })
                 .map_err(|e| e.to_string())?;
@@ -468,12 +622,12 @@ impl AgentStore {
         }
 
         let now_epoch = now_epoch_secs();
-        let day_start = now_epoch - now_epoch.rem_euclid(86_400);
+        let day_start = local_day_start_epoch(now_epoch);
 
         let user_focus_secs: i64 = conn
             .query_row(
-                "SELECT COALESCE(SUM(COALESCE(ended_epoch, ?1) - started_epoch), 0)
-                 FROM focus_sessions WHERE started_epoch >= ?2",
+                "SELECT COALESCE(SUM(MAX(0, MIN(COALESCE(ended_epoch, ?1), ?1) - MAX(started_epoch, ?2))), 0)
+                 FROM focus_sessions WHERE COALESCE(ended_epoch, ?1) >= ?2",
                 params![now_epoch, day_start],
                 |r| r.get(0),
             )
@@ -481,8 +635,8 @@ impl AgentStore {
 
         let agent_work_secs: i64 = conn
             .query_row(
-                "SELECT COALESCE(SUM(COALESCE(ended_epoch, ?1) - started_epoch), 0)
-                 FROM agent_work_spans WHERE started_epoch >= ?2",
+                "SELECT COALESCE(SUM(MAX(0, MIN(COALESCE(ended_epoch, ?1), ?1) - MAX(started_epoch, ?2))), 0)
+                 FROM agent_work_spans WHERE COALESCE(ended_epoch, ?1) >= ?2",
                 params![now_epoch, day_start],
                 |r| r.get(0),
             )
@@ -504,12 +658,419 @@ impl AgentStore {
             }
         }
 
+        let mut pending_approvals = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT a.id, a.session_id, a.provider, a.project_id, p.name, a.workspace_path,
+                            a.tool_name, a.summary, a.can_remote_decide, a.created_at
+                     FROM pending_approvals a
+                     LEFT JOIN projects p ON a.project_id = p.id
+                     WHERE a.decision IS NULL AND a.expires_epoch >= ?1
+                     ORDER BY a.created_at DESC LIMIT 32",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![now_epoch], |r| {
+                    let ws: Option<String> = r.get(5)?;
+                    let pname: Option<String> = r.get(4)?;
+                    Ok(PendingApprovalItem {
+                        id: r.get(0)?,
+                        session_id: r.get(1)?,
+                        provider: r.get(2)?,
+                        project_id: r.get(3)?,
+                        project_name: pname.or_else(|| ws.as_deref().map(project_name_from_workspace)),
+                        workspace_path: ws,
+                        tool_name: r.get(6)?,
+                        summary: r.get(7)?,
+                        can_remote_decide: r.get::<_, i32>(8)? != 0,
+                        created_at: r.get(9)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for item in rows.flatten() {
+                pending_approvals.push(item);
+            }
+        }
+
+        let mut qa_issues = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT q.id, q.project_id, p.name, q.session_id, q.title, q.severity,
+                            q.notes, q.attachment_id, q.annotations_json, q.task_id, q.created_at
+                     FROM qa_issues q
+                     LEFT JOIN projects p ON q.project_id = p.id
+                     ORDER BY q.created_at DESC LIMIT 50",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(QaIssueItem {
+                        id: r.get(0)?,
+                        project_id: r.get(1)?,
+                        project_name: r.get(2)?,
+                        session_id: r.get(3)?,
+                        title: r.get(4)?,
+                        severity: r.get(5)?,
+                        notes: r.get(6)?,
+                        attachment_id: r.get(7)?,
+                        annotations_json: r.get(8)?,
+                        task_id: r.get(9)?,
+                        created_at: r.get(10)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for item in rows.flatten() {
+                qa_issues.push(item);
+            }
+        }
+
         Ok(AgentCenterSnapshot {
             sessions,
             projects,
             tasks,
             analytics,
+            pending_approvals,
+            qa_issues,
         })
+    }
+
+    pub fn open_pending_approval(
+        &self,
+        session_id: &str,
+        provider: &str,
+        workspace_path: Option<&str>,
+        tool_name: &str,
+        summary: &str,
+        can_remote_decide: bool,
+        ttl_secs: i64,
+    ) -> Result<PendingApprovalItem, String> {
+        let now_ts = now_iso_utc();
+        let now_epoch = now_epoch_secs();
+        let id = next_uid("apr", now_epoch);
+        let project_id = workspace_path.map(project_id_from_workspace);
+        let project_name = workspace_path.map(project_name_from_workspace);
+        let expires_epoch = now_epoch + ttl_secs.max(5);
+
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        conn.execute(
+            "INSERT INTO pending_approvals
+                (id, session_id, provider, project_id, workspace_path, tool_name, summary, can_remote_decide, created_at, expires_epoch, decision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL)",
+            params![
+                id,
+                session_id,
+                provider,
+                project_id,
+                workspace_path,
+                tool_name,
+                summary,
+                can_remote_decide as i32,
+                now_ts,
+                expires_epoch,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(PendingApprovalItem {
+            id,
+            session_id: session_id.to_string(),
+            provider: provider.to_string(),
+            project_id,
+            project_name,
+            workspace_path: workspace_path.map(str::to_string),
+            tool_name: tool_name.to_string(),
+            summary: summary.to_string(),
+            can_remote_decide,
+            created_at: now_ts,
+        })
+    }
+
+    pub fn resolve_pending_approval(&self, approval_id: &str, decision: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        conn.execute(
+            "UPDATE pending_approvals SET decision = ?1 WHERE id = ?2 AND decision IS NULL",
+            params![decision, approval_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn add_device(
+        &self,
+        id: &str,
+        name: &str,
+        device_type: &str,
+        role: DeviceRole,
+        raw_token: &str,
+    ) -> Result<CompanionDeviceInfo, String> {
+        let now_ts = now_iso_utc();
+        let token_hash = hash_device_token(raw_token);
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        conn.execute(
+            "INSERT INTO companion_devices (id, name, device_type, role, token_hash, created_at, last_seen_at, revoked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+            params![id, name, device_type, role.as_str(), token_hash, now_ts, now_ts],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(CompanionDeviceInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            device_type: device_type.to_string(),
+            role,
+            created_at: now_ts.clone(),
+            last_seen_at: now_ts,
+            revoked: false,
+        })
+    }
+
+    pub fn authenticate_device_token(&self, raw_token: &str) -> Option<CompanionDeviceInfo> {
+        let token_hash = hash_device_token(raw_token);
+        let conn = self.conn.lock().ok()?;
+        let device: Option<CompanionDeviceInfo> = conn
+            .query_row(
+                "SELECT id, name, device_type, role, created_at, last_seen_at, revoked
+                 FROM companion_devices WHERE token_hash = ?1 AND revoked = 0",
+                params![token_hash],
+                |r| {
+                    Ok(CompanionDeviceInfo {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        device_type: r.get(2)?,
+                        role: DeviceRole::from_str_lossy(&r.get::<_, String>(3)?),
+                        created_at: r.get(4)?,
+                        last_seen_at: r.get(5)?,
+                        revoked: r.get::<_, i32>(6)? != 0,
+                    })
+                },
+            )
+            .optional()
+            .ok()?;
+        if let Some(ref dev) = device {
+            let _ = conn.execute(
+                "UPDATE companion_devices SET last_seen_at = ?1 WHERE id = ?2",
+                params![now_iso_utc(), dev.id],
+            );
+        }
+        device
+    }
+
+    pub fn list_devices(&self) -> Result<Vec<CompanionDeviceInfo>, String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, device_type, role, created_at, last_seen_at, revoked
+                 FROM companion_devices ORDER BY revoked ASC, created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(CompanionDeviceInfo {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    device_type: r.get(2)?,
+                    role: DeviceRole::from_str_lossy(&r.get::<_, String>(3)?),
+                    created_at: r.get(4)?,
+                    last_seen_at: r.get(5)?,
+                    revoked: r.get::<_, i32>(6)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn update_device_role(&self, device_id: &str, role: DeviceRole) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        conn.execute(
+            "UPDATE companion_devices SET role = ?1 WHERE id = ?2",
+            params![role.as_str(), device_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn revoke_device(&self, device_id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        conn.execute(
+            "UPDATE companion_devices SET revoked = 1 WHERE id = ?1",
+            params![device_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn has_active_approver_device(&self) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM companion_devices WHERE revoked = 0 AND role = 'approver'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        cnt > 0
+    }
+
+    pub fn add_qa_issue(
+        &self,
+        workspace_path: &str,
+        session_id: Option<&str>,
+        title: &str,
+        severity: &str,
+        notes: &str,
+        attachment_id: Option<&str>,
+        annotations_json: Option<&str>,
+        link_task: bool,
+    ) -> Result<AgentCenterSnapshot, String> {
+        let trimmed_title = title.trim();
+        if trimmed_title.is_empty() {
+            return Err("QA issue title cannot be empty".into());
+        }
+        let now_ts = now_iso_utc();
+        let now_epoch = now_epoch_secs();
+        let qa_id = next_uid("qa", now_epoch);
+
+        {
+            let mut conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let project_id = upsert_project(&tx, None, workspace_path, &now_ts)?;
+            let task_id = if link_task {
+                let tid = next_uid("task", now_epoch);
+                let task_title = format!("[QA · {severity}] {trimmed_title}");
+                tx.execute(
+                    "INSERT INTO tasks (id, project_id, title, done, source_provider, created_at)
+                     VALUES (?1, ?2, ?3, 0, 'companion-qa', ?4)",
+                    params![tid, project_id, task_title, now_ts],
+                )
+                .map_err(|e| e.to_string())?;
+                Some(tid)
+            } else {
+                None
+            };
+
+            tx.execute(
+                "INSERT INTO qa_issues
+                    (id, project_id, session_id, title, severity, notes, attachment_id, annotations_json, task_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    qa_id,
+                    project_id,
+                    session_id,
+                    trimmed_title,
+                    severity,
+                    notes.trim(),
+                    attachment_id,
+                    annotations_json,
+                    task_id,
+                    now_ts,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        self.snapshot()
+    }
+
+    pub fn record_audit(
+        &self,
+        actor: &str,
+        device_id: Option<&str>,
+        action: &str,
+        workspace_path: Option<&str>,
+        outcome: &str,
+    ) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute(
+                "INSERT INTO audit_logs (timestamp, actor, device_id, action, workspace_path, outcome)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![now_iso_utc(), actor, device_id, action, workspace_path, outcome],
+            );
+            let _ = conn.execute(
+                "DELETE FROM audit_logs WHERE id NOT IN (
+                    SELECT id FROM audit_logs ORDER BY id DESC LIMIT 400
+                 )",
+                [],
+            );
+        }
+    }
+
+    pub fn list_audit_logs(&self, limit: usize) -> Result<Vec<AuditLogEntry>, String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, actor, device_id, action, workspace_path, outcome
+                 FROM audit_logs ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit.min(200) as i64], |r| {
+                Ok(AuditLogEntry {
+                    id: r.get(0)?,
+                    timestamp: r.get(1)?,
+                    actor: r.get(2)?,
+                    device_id: r.get(3)?,
+                    action: r.get(4)?,
+                    workspace_path: r.get(5)?,
+                    outcome: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn list_macros(&self) -> Result<Vec<MacroTileConfig>, String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, label, kind, workspace_path, requires_confirm, sort_order
+                 FROM macro_configs ORDER BY sort_order ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let kind_str: String = r.get(2)?;
+                let kind = SafeMacroKind::from_str_lossy(&kind_str)
+                    .unwrap_or(SafeMacroKind::RefreshAgentStatus);
+                Ok(MacroTileConfig {
+                    id: r.get(0)?,
+                    label: r.get(1)?,
+                    kind,
+                    workspace_path: r.get(3)?,
+                    requires_confirm: r.get::<_, i32>(4)? != 0,
+                    sort_order: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn save_macros(&self, macros: &[MacroTileConfig]) -> Result<Vec<MacroTileConfig>, String> {
+        {
+            let mut conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM macro_configs", [])
+                .map_err(|e| e.to_string())?;
+            for (idx, m) in macros.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO macro_configs (id, label, kind, workspace_path, requires_confirm, sort_order)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        m.id,
+                        m.label,
+                        m.kind.as_str(),
+                        m.workspace_path,
+                        m.requires_confirm as i32,
+                        idx as i32
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        self.list_macros()
     }
 }
 
@@ -562,5 +1123,86 @@ mod tests {
         assert_eq!(after.analytics.user_focus_seconds_today, 1500);
         // Agent work time stays independent of user focus time
         assert!(after.analytics.agent_work_seconds_today < 10);
+    }
+
+    #[test]
+    fn sqlite_store_handles_rapid_same_second_tasks_focus_and_workspace_conflicts() {
+        let store = AgentStore::open_in_memory().unwrap();
+        // Same-length titles added inside the same second must never collide
+        store.add_task("C:\\dev\\alpha", "Fix bug A", None).unwrap();
+        let snap = store.add_task("C:\\dev\\alpha", "Fix bug B", None).unwrap();
+        assert_eq!(snap.tasks.len(), 2);
+
+        // Multiple focus spans recorded in the same second accumulate cleanly
+        store.record_user_focus_span(None, 25, 600, true).unwrap();
+        store.record_user_focus_span(None, 25, 300, false).unwrap();
+        let after = store.snapshot().unwrap();
+        assert_eq!(after.analytics.user_focus_seconds_today, 900);
+
+        // Explicit projectId on already-known workspacePath must not trigger UNIQUE(workspace_path) failure
+        let mut ev = normalize_raw_payload(
+            "cursor",
+            json!({
+                "session_id": "cur-1",
+                "workspace_roots": ["C:\\dev\\alpha"],
+                "hook_event_name": "preToolUse"
+            }),
+        )
+        .unwrap();
+        ev.project_id = Some("custom-override-id".to_string());
+        assert!(store.record_event(ev).is_ok());
+    }
+
+    #[test]
+    fn sqlite_store_dedupes_events_and_manages_devices_qa_approvals_audit() {
+        let store = AgentStore::open_in_memory().unwrap();
+
+        let ev = normalize_raw_payload(
+            "claude-code",
+            json!({
+                "session_id": "s-dup",
+                "cwd": "C:\\dev\\veliq",
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit"
+            }),
+        )
+        .unwrap();
+        let ev_clone = ev.clone();
+        store.record_event(ev).unwrap();
+        let after_dup = store.record_event(ev_clone).unwrap();
+        assert_eq!(after_dup.sessions.len(), 1);
+        assert!(after_dup.sessions[0].capabilities.remote_approval);
+
+        // Device registration + hashed token auth + role + revocation
+        store
+            .add_device("dev-1", "iPad Pro", "tablet", DeviceRole::Approver, "secret-tok-1")
+            .unwrap();
+        assert!(store.has_active_approver_device());
+        let authed = store.authenticate_device_token("secret-tok-1").unwrap();
+        assert_eq!(authed.role, DeviceRole::Approver);
+        assert!(store.authenticate_device_token("wrong-tok").is_none());
+
+        store.revoke_device("dev-1").unwrap();
+        assert!(store.authenticate_device_token("secret-tok-1").is_none());
+        assert!(!store.has_active_approver_device());
+
+        // Pending approval & QA issue linking to task & audit log
+        let apr = store
+            .open_pending_approval("s-dup", "claude-code", Some("C:\\dev\\veliq"), "Bash", "Run tests", true, 30)
+            .unwrap();
+        assert_eq!(store.snapshot().unwrap().pending_approvals.len(), 1);
+        store.resolve_pending_approval(&apr.id, "allow").unwrap();
+        assert_eq!(store.snapshot().unwrap().pending_approvals.len(), 0);
+
+        let qa_snap = store
+            .add_qa_issue("C:\\dev\\veliq", Some("s-dup"), "Button clipped at 125% DPI", "high", "Bottom bar overlap", None, None, true)
+            .unwrap();
+        assert_eq!(qa_snap.qa_issues.len(), 1);
+        assert_eq!(qa_snap.tasks.len(), 1);
+        assert!(qa_snap.tasks[0].title.contains("[QA · high]"));
+
+        store.record_audit("iPad Pro", Some("dev-1"), "approval:allow", Some("C:\\dev\\veliq"), "ok");
+        assert_eq!(store.list_audit_logs(10).unwrap().len(), 1);
+        assert!(store.list_macros().unwrap().len() >= 6);
     }
 }

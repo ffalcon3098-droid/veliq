@@ -1,39 +1,82 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Check,
+  Copy,
   KeyRound,
   Pause,
+  Pipette,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Square,
   Trash2,
   Wind,
   X,
 } from "lucide-react";
+import type { AmbientPreset } from "../../audio/ambientEngine";
 import type {
   ActivePopover,
   AgentCenterSnapshot,
+  DockerSnapshot,
   GitHubSnapshot,
+  GitWorkspaceStatus,
+  LogTailSnapshot,
+  PickedColor,
+  PortsSnapshot,
+  PromptSnippet,
   ProviderHookStatus,
   QuickNote,
   SystemMetrics,
   WeatherSnapshot,
 } from "../../types/dock";
+import {
+  WIDGET_REGISTRY,
+  partitionEnabledWidgets,
+} from "../../widgets/registry";
 import { AgentCenterPopover } from "./AgentCenterPopover";
 
 interface DockWidgetPopoverProps {
   activePopover: Exclude<ActivePopover, null>;
+  enabledWidgets?: string[];
+  onSelectPopover?: (popover: ActivePopover) => void;
   agentSnapshot: AgentCenterSnapshot;
   hookStatuses: ProviderHookStatus[];
   system: SystemMetrics;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
+  ports: PortsSnapshot;
+  git: GitWorkspaceStatus | null;
+  docker: DockerSnapshot;
+  logs: LogTailSnapshot;
+  snippets: PromptSnippet[];
+  pickedColor: PickedColor | null;
+  eyedropperActive: boolean;
   weatherCity: string;
   githubUsername: string;
   notes: QuickNote[];
   pomodoroSeconds: number;
   pomodoroRunning: boolean;
+  vibeActive: boolean;
+  vibeSeconds: number;
+  vibePresetMinutes: number;
+  ambientPreset: AmbientPreset;
+  ambientVolume: number;
+  onToggleDeepVibe: (presetMins?: number) => void;
+  onUpdateAmbient: (preset: AmbientPreset, volume: number) => void;
+  onKillDevPort: (pid: number) => void;
+  onTriggerGitCheckpoint: (
+    workspacePath: string,
+    mode: "stash" | "commit"
+  ) => void;
+  onRefreshDevTelemetry: () => void;
+  onAddSnippet: (title: string, category: string, body: string) => void;
+  onDeleteSnippet: (id: string) => void;
+  onPickScreenColor: () => Promise<PickedColor | null>;
+  onDockerAction: (
+    containerId: string,
+    action: "start" | "stop" | "restart"
+  ) => void;
   onFocusAgentWorkspace: (
     workspacePath: string | null | undefined,
     provider: string
@@ -64,16 +107,39 @@ function formatTimer(totalSec: number): string {
 
 export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   activePopover,
+  enabledWidgets = [],
+  onSelectPopover,
   agentSnapshot,
   hookStatuses,
   system,
   weather,
   github,
+  ports,
+  git,
+  docker,
+  logs,
+  snippets,
+  pickedColor,
+  eyedropperActive,
   weatherCity,
   githubUsername,
   notes,
   pomodoroSeconds,
   pomodoroRunning,
+  vibeActive,
+  vibeSeconds,
+  vibePresetMinutes,
+  ambientPreset,
+  ambientVolume,
+  onToggleDeepVibe,
+  onUpdateAmbient,
+  onKillDevPort,
+  onTriggerGitCheckpoint,
+  onRefreshDevTelemetry,
+  onAddSnippet,
+  onDeleteSnippet,
+  onPickScreenColor,
+  onDockerAction,
   onFocusAgentWorkspace,
   onDismissAgentSession,
   onAddAgentTask,
@@ -93,12 +159,30 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   onClose,
 }) => {
   const [noteInput, setNoteInput] = useState("");
+  const [snipTitle, setSnipTitle] = useState("");
+  const [snipBody, setSnipBody] = useState("");
   const [cityDraft, setCityDraft] = useState(weatherCity);
   const [ghUserDraft, setGhUserDraft] = useState(githubUsername);
   const [ghTokenDraft, setGhTokenDraft] = useState("");
 
+  useEffect(() => {
+    setCityDraft(weatherCity);
+  }, [weatherCity]);
+
+  useEffect(() => {
+    setGhUserDraft(githubUsername);
+  }, [githubUsername]);
+
   const titleMap: Record<Exclude<ActivePopover, null>, string> = {
     agents: "AI Agent Center",
+    vibe: "Deep Vibe Mode",
+    ports: "Dev Port Radar",
+    git: "Git WIP Checkpoint",
+    snippets: "Prompt Vault",
+    eyedropper: "Screen Eyedropper",
+    logs: "Live Log Tailer",
+    docker: "Docker Containers",
+    hub: "Vibe Widget Hub",
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
@@ -137,6 +221,30 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       </div>
 
+      {activePopover === "hub" && (
+        <div className="popover-body">
+          <div className="agent-list">
+            {(
+              partitionEnabledWidgets(enabledWidgets, 7).overflowDefs.length > 0
+                ? partitionEnabledWidgets(enabledWidgets, 7).overflowDefs
+                : WIDGET_REGISTRY.filter((w) => w.hasPopover)
+            ).map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                className="agent-hook-card"
+                onClick={() =>
+                  onSelectPopover?.(w.id as Exclude<ActivePopover, null>)
+                }
+              >
+                <span className="agent-provider-name">{w.label}</span>
+                <span className="settings-hint">{w.description}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {activePopover === "agents" && (
         <AgentCenterPopover
           agentSnapshot={agentSnapshot}
@@ -149,6 +257,309 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           onInstallHook={onInstallAgentHook}
           onUninstallHook={onUninstallAgentHook}
         />
+      )}
+
+      {activePopover === "vibe" && (
+        <div className="popover-body">
+          <div className="popover-timer-display">{formatTimer(vibeSeconds)}</div>
+          <div className="popover-preset-row">
+            {[25, 50, 90].map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="settings-btn"
+                onClick={() => onToggleDeepVibe(m)}
+              >
+                {m}m
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`vibe-main-btn ${vibeActive ? "is-stop" : ""}`}
+            onClick={() => onToggleDeepVibe(vibePresetMinutes)}
+          >
+            {vibeActive ? "Stop Deep Vibe" : `Start ${vibePresetMinutes}m Flow`}
+          </button>
+          <div className="vibe-ambient-chips">
+            {(["off", "brown", "rain", "cafe", "lofi"] as AmbientPreset[]).map(
+              (preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`agent-proj-chip ${
+                    ambientPreset === preset ? "is-selected" : ""
+                  }`}
+                  onClick={() => onUpdateAmbient(preset, ambientVolume)}
+                >
+                  {preset}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+      )}
+
+      {activePopover === "ports" && (
+        <div className="popover-body">
+          <div className="agent-session-top">
+            <span className="settings-hint">
+              {ports.lanIp ? `LAN: ${ports.lanIp}` : "Local listening sockets"}
+            </span>
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={onRefreshDevTelemetry}
+            >
+              Scan
+            </button>
+          </div>
+          <div className="agent-ports-list">
+            {ports.ports.length === 0 ? (
+              <span className="notes-empty">No dev servers listening.</span>
+            ) : (
+              ports.ports.map((p) => (
+                <div key={`${p.port}-${p.pid}`} className="agent-port-row">
+                  <div className="agent-port-info">
+                    <strong>:{p.port}</strong>
+                    <span>{p.processName}</span>
+                  </div>
+                  <div className="agent-action-btns">
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() => window.open(p.localUrl, "_blank")}
+                    >
+                      Open
+                    </button>
+                    {p.killable && (
+                      <button
+                        type="button"
+                        className="settings-btn is-danger-subtle"
+                        onClick={() => onKillDevPort(p.pid)}
+                      >
+                        Kill
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activePopover === "git" && (
+        <div className="popover-body">
+          {git?.isGitRepo ? (
+            <>
+              <div className="popover-stat-card">
+                <div className="popover-stat-head">
+                  <span>{git.repoName}</span>
+                  <span className="widget-mono-val">{git.branch}</span>
+                </div>
+                <span className="settings-hint">
+                  {git.dirtyCount} uncommitted · ahead {git.ahead} / behind{" "}
+                  {git.behind}
+                </span>
+                {git.lastCommit && (
+                  <span className="settings-hint">{git.lastCommit}</span>
+                )}
+              </div>
+              <div className="popover-preset-row">
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() =>
+                    onTriggerGitCheckpoint(git.workspacePath, "stash")
+                  }
+                >
+                  WIP Stash
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() =>
+                    onTriggerGitCheckpoint(git.workspacePath, "commit")
+                  }
+                >
+                  WIP Commit
+                </button>
+              </div>
+            </>
+          ) : (
+            <span className="notes-empty">
+              Set a repo path in Agent Center or Settings to track Git status.
+            </span>
+          )}
+        </div>
+      )}
+
+      {activePopover === "snippets" && (
+        <div className="popover-body">
+          <form
+            className="snippet-add-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!snipBody.trim()) return;
+              onAddSnippet(snipTitle || "Quick Prompt", "Prompt", snipBody.trim());
+              setSnipTitle("");
+              setSnipBody("");
+            }}
+          >
+            <input
+              type="text"
+              className="notes-input"
+              placeholder="Title (e.g. Debug race)"
+              value={snipTitle}
+              onChange={(e) => setSnipTitle(e.target.value)}
+            />
+            <div className="notes-input-row">
+              <input
+                type="text"
+                className="notes-input"
+                placeholder="Prompt body..."
+                value={snipBody}
+                onChange={(e) => setSnipBody(e.target.value)}
+              />
+              <button type="submit" className="notes-add-btn">
+                <Plus size={14} />
+              </button>
+            </div>
+          </form>
+          <div className="agent-list">
+            {snippets.map((s) => (
+              <div key={s.id} className="agent-hook-card">
+                <div className="agent-session-top">
+                  <span className="agent-provider-name">{s.title}</span>
+                  <div className="agent-action-btns">
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() => navigator.clipboard?.writeText(s.body)}
+                    >
+                      <Copy size={11} /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      className="note-del-btn"
+                      onClick={() => onDeleteSnippet(s.id)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+                <span className="settings-hint">{s.body}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activePopover === "eyedropper" && (
+        <div className="popover-body">
+          <button
+            type="button"
+            className="vibe-main-btn"
+            disabled={eyedropperActive}
+            onClick={onPickScreenColor}
+          >
+            <Pipette size={14} />
+            {eyedropperActive
+              ? "Click any pixel on screen (Esc cancels)..."
+              : "Pick Pixel Color"}
+          </button>
+          {pickedColor && (
+            <div className="eyedropper-result">
+              <span
+                className="eyedropper-swatch"
+                style={{ backgroundColor: pickedColor.hex }}
+              />
+              <div className="eyedropper-vals">
+                <strong>{pickedColor.hex}</strong>
+                <span>{pickedColor.rgb}</span>
+                <span className="settings-hint">
+                  Tailwind ~ {pickedColor.tailwind}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() =>
+                  navigator.clipboard?.writeText(pickedColor.hex)
+                }
+              >
+                <Copy size={11} /> HEX
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activePopover === "logs" && (
+        <div className="popover-body">
+          <div className="agent-session-top">
+            <span className="settings-hint">
+              ERR: {logs.errorCount} · WARN: {logs.warnCount}
+            </span>
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={() =>
+                navigator.clipboard?.writeText(logs.lines.slice(-16).join("\n"))
+              }
+            >
+              <Copy size={11} /> Copy Tail
+            </button>
+          </div>
+          <pre className="log-tail-pre">
+            {logs.exists && logs.lines.length > 0
+              ? logs.lines.slice(-14).join("\n")
+              : "No log entries read yet."}
+          </pre>
+        </div>
+      )}
+
+      {activePopover === "docker" && (
+        <div className="popover-body">
+          {!docker.available ? (
+            <span className="notes-empty">
+              Docker CLI/daemon unavailable or not running.
+            </span>
+          ) : docker.containers.length === 0 ? (
+            <span className="notes-empty">No containers found.</span>
+          ) : (
+            <div className="agent-ports-list">
+              {docker.containers.map((c) => (
+                <div key={c.id} className="agent-port-row">
+                  <div className="agent-port-info">
+                    <strong>{c.name}</strong>
+                    <span className="settings-hint">{c.state}</span>
+                  </div>
+                  <div className="agent-action-btns">
+                    {!c.running ? (
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={() => onDockerAction(c.id, "start")}
+                      >
+                        <Play size={10} /> Start
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="settings-btn is-danger-subtle"
+                        onClick={() => onDockerAction(c.id, "stop")}
+                      >
+                        <Square size={10} /> Stop
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {activePopover === "system" && (
@@ -302,6 +713,27 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
           {github.errorMessage && (
             <div className="popover-error">{github.errorMessage}</div>
+          )}
+
+          {github.ciRuns && github.ciRuns.length > 0 && (
+            <div className="notes-list">
+              {github.ciRuns.slice(0, 3).map((ci) => (
+                <div key={ci.id} className="note-row">
+                  <span
+                    className={`gh-ci-dot ${
+                      ci.conclusion === "success"
+                        ? "is-ok"
+                        : ci.conclusion === "failure"
+                        ? "is-fail"
+                        : "is-run"
+                    }`}
+                  />
+                  <span className="note-text">
+                    {ci.name} · {ci.conclusion ?? ci.status}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
 
           <div className="notes-list">

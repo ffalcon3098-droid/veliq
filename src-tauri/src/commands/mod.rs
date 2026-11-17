@@ -1,17 +1,30 @@
 use crate::agents::{
-    hooks::{inspect_all_hooks, install_provider_hook, uninstall_provider_hook},
-    AgentCenterSnapshot, AgentStore, ProviderHookStatus,
+    hooks::{inspect_all_hooks, install_provider_hook, resolve_dockctl_command, uninstall_provider_hook},
+    model::{AuditLogEntry, CompanionDeviceInfo, DeviceRole, MacroTileConfig},
+    AgentCenterSnapshot, AgentStore, PendingApprovalHub, ProviderHookStatus,
+};
+use crate::companion::{
+    emit_companion_changed,
+    macros::{execute_safe_macro, MacroExecResult},
+    pairing::{PairingSessionInfo, PendingPairRequest},
+    CompanionHostStatus, CompanionManager,
 };
 use crate::dock::controller::{MainThreadDockRuntime, PanelState, SharedDockState};
 use crate::events::{
-    emit_agents_updated, emit_panel_changed, emit_settings_updated, emit_widgets_updated,
+    emit_agents_updated, emit_eyedropper_preview, emit_hooks_updated, emit_notes_updated,
+    emit_panel_changed, emit_settings_updated, emit_snippets_updated, emit_widgets_updated,
     emit_windows_updated,
 };
 use crate::integrations::github::{fetch_github_activity, GITHUB_SECRET_KEY};
 use crate::integrations::weather::fetch_weather;
 use crate::security::{delete_secret, store_secret};
 use crate::settings::{apply_windows_autostart, save_settings, DockSettings, PinnedApp};
+use crate::widgets::docker::{control_docker_container, scan_docker_containers};
+use crate::widgets::eyedropper::{wait_and_pick_screen_color, PickedColor};
+use crate::widgets::git::{git_wip_checkpoint, probe_git_workspace};
 use crate::widgets::notes::{load_notes, save_notes, QuickNote};
+use crate::widgets::ports::{kill_dev_process, scan_listening_dev_ports};
+use crate::widgets::snippets::{load_snippets, save_snippets, PromptSnippet};
 use crate::widgets::system::send_media_key;
 use crate::widgets::WidgetTelemetrySnapshot;
 use crate::windows::activation::{self, ActivationResult};
@@ -43,6 +56,7 @@ pub struct AppState {
     pub settings: RwLock<DockSettings>,
     pub telemetry: RwLock<WidgetTelemetrySnapshot>,
     pub agent_store: Arc<AgentStore>,
+    pub approval_hub: Arc<PendingApprovalHub>,
     pub app_data_dir: PathBuf,
     pub exclude_pid: u32,
     pub tracker: Mutex<Option<WindowTracker>>,
@@ -325,9 +339,12 @@ pub async fn update_settings(
     new_settings: DockSettings,
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
 ) -> Result<DockSettings, String> {
     let state_arc = Arc::clone(state.inner());
-    tauri::async_runtime::spawn_blocking(move || {
+    let comp_arc = Arc::clone(companion.inner());
+    let app_for_comp = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
         let (prev_autostart, prev_pinned) = {
             let s = state_arc.settings.read().expect("Settings read lock poisoned");
             (s.start_with_windows, s.pinned_apps.clone())
@@ -342,7 +359,9 @@ pub async fn update_settings(
         state_arc.persist_and_broadcast_settings(&app, sanitized, pinned_changed)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    comp_arc.sync_with_settings(&app_for_comp, state.inner(), &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -399,7 +418,7 @@ pub fn set_dock_content_width(
     state: State<'_, Arc<AppState>>,
 ) {
     let label = window.label().to_string();
-    if label == "dock-panel" {
+    if label == "dock-panel" || label == "agent-center" {
         return;
     }
     let changed = {
@@ -464,15 +483,18 @@ pub async fn get_notes(state: State<'_, Arc<AppState>>) -> Result<Vec<QuickNote>
 #[tauri::command]
 pub async fn save_notes_list(
     notes: Vec<QuickNote>,
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<QuickNote>, String> {
     let dir = state.app_data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let saved = tauri::async_runtime::spawn_blocking(move || {
         save_notes(&dir, &notes)?;
-        Ok(notes)
+        Ok::<Vec<QuickNote>, String>(notes)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    emit_notes_updated(&app, &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -583,17 +605,27 @@ pub async fn get_agent_hooks_status() -> Result<Vec<ProviderHookStatus>, String>
 }
 
 #[tauri::command]
-pub async fn install_agent_hook(provider: String) -> Result<Vec<ProviderHookStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || install_provider_hook(&provider))
+pub async fn install_agent_hook(
+    provider: String,
+    app: AppHandle,
+) -> Result<Vec<ProviderHookStatus>, String> {
+    let hooks = tauri::async_runtime::spawn_blocking(move || install_provider_hook(&provider))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    emit_hooks_updated(&app, &hooks);
+    Ok(hooks)
 }
 
 #[tauri::command]
-pub async fn uninstall_agent_hook(provider: String) -> Result<Vec<ProviderHookStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || uninstall_provider_hook(&provider))
+pub async fn uninstall_agent_hook(
+    provider: String,
+    app: AppHandle,
+) -> Result<Vec<ProviderHookStatus>, String> {
+    let hooks = tauri::async_runtime::spawn_blocking(move || uninstall_provider_hook(&provider))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    emit_hooks_updated(&app, &hooks);
+    Ok(hooks)
 }
 
 #[tauri::command]
@@ -743,7 +775,505 @@ pub async fn record_focus_session(
 }
 
 #[tauri::command]
-pub fn quit_app(app: AppHandle, state: State<'_, Arc<AppState>>) {
+pub fn toggle_agent_center(
+    open: Option<bool>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> bool {
+    let next = {
+        let mut ds = state
+            .dock_state
+            .lock()
+            .expect("SharedDockState lock poisoned");
+        let target = open.unwrap_or(!ds.agent_center_open);
+        ds.agent_center_open = target;
+        // Close dock-panel popover if opening Edge Panel to prevent overlapping popups
+        if target && ds.panel_state.kind != "none" {
+            ds.panel_state = PanelState {
+                kind: "none".to_string(),
+                popover_id: None,
+                context_app_key: None,
+                source_label: ds.panel_state.source_label.clone(),
+            };
+        }
+        target
+    };
+    state.sync_dock_window(&app);
+    next
+}
+
+#[tauri::command]
+pub fn get_agent_center_open(state: State<'_, Arc<AppState>>) -> bool {
+    state
+        .dock_state
+        .lock()
+        .expect("SharedDockState lock poisoned")
+        .agent_center_open
+}
+
+#[tauri::command]
+pub async fn kill_dev_port(
+    pid: u32,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let exclude = state.exclude_pid;
+    let msg = tauri::async_runtime::spawn_blocking(move || kill_dev_process(pid, exclude))
+        .await
+        .map_err(|e| e.to_string())??;
+    let state_arc = Arc::clone(state.inner());
+    let ports = tauri::async_runtime::spawn_blocking(move || scan_listening_dev_ports(exclude))
+        .await
+        .map_err(|e| e.to_string())?;
+    let snap = {
+        let mut guard = state_arc
+            .telemetry
+            .write()
+            .expect("Telemetry write lock poisoned");
+        guard.ports = ports;
+        guard.clone()
+    };
+    emit_widgets_updated(&app, &snap);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn trigger_git_checkpoint(
+    workspace_path: String,
+    mode: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let ws = workspace_path.clone();
+    let msg =
+        tauri::async_runtime::spawn_blocking(move || git_wip_checkpoint(&ws, &mode))
+            .await
+            .map_err(|e| e.to_string())??;
+    let git_status =
+        tauri::async_runtime::spawn_blocking(move || probe_git_workspace(&workspace_path))
+            .await
+            .map_err(|e| e.to_string())?;
+    let snap = {
+        let mut guard = state
+            .telemetry
+            .write()
+            .expect("Telemetry write lock poisoned");
+        guard.git = Some(git_status);
+        guard.clone()
+    };
+    emit_widgets_updated(&app, &snap);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn refresh_dev_telemetry(
+    workspace_path: Option<String>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let state_arc = Arc::clone(state.inner());
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        let ports = scan_listening_dev_ports(state_arc.exclude_pid);
+        let tracked = workspace_path
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                let s = state_arc
+                    .settings
+                    .read()
+                    .ok()
+                    .map(|g| g.tracked_git_repo.clone())
+                    .unwrap_or_default();
+                if s.trim().is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            })
+            .or_else(|| {
+                state_arc
+                    .agent_store
+                    .snapshot()
+                    .ok()
+                    .and_then(|a| a.projects.into_iter().next().map(|p| p.workspace_path))
+            });
+        let git = tracked.map(|p| probe_git_workspace(&p));
+        let mut guard = state_arc
+            .telemetry
+            .write()
+            .expect("Telemetry write lock poisoned");
+        guard.ports = ports;
+        guard.git = git;
+        guard.clone()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    emit_widgets_updated(&app, &snap);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn minimize_distractions_for_vibe(
+    state: State<'_, Arc<AppState>>,
+) -> Result<usize, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let distraction_keys = ["discord", "whatsapp", "telegram", "slack", "teams"];
+        let hwnds: Vec<isize> = {
+            let reg = state_arc.registry.read().expect("Registry lock poisoned");
+            reg.windows
+                .iter()
+                .filter(|w| !w.is_minimized)
+                .filter(|w| {
+                    let ak = w.app_key.to_lowercase();
+                    let an = w.app_name.to_lowercase();
+                    distraction_keys
+                        .iter()
+                        .any(|k| ak.contains(k) || an.contains(k))
+                })
+                .map(|w| w.hwnd)
+                .collect()
+        };
+        let count = hwnds.len();
+        for h in hwnds {
+            activation::minimize_window(h);
+        }
+        count
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_snippets(state: State<'_, Arc<AppState>>) -> Result<Vec<PromptSnippet>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || load_snippets(&dir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_snippets_list(
+    snippets: Vec<PromptSnippet>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<PromptSnippet>, String> {
+    let dir = state.app_data_dir.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || save_snippets(&dir, &snippets))
+        .await
+        .map_err(|e| e.to_string())??;
+    emit_snippets_updated(&app, &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn pick_screen_color(app: AppHandle) -> Result<Option<PickedColor>, String> {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        wait_and_pick_screen_color(move |color| {
+            emit_eyedropper_preview(&app_handle, color);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn docker_action(
+    container_id: String,
+    action: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let msg = tauri::async_runtime::spawn_blocking(move || {
+        control_docker_container(&container_id, &action)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let docker = tauri::async_runtime::spawn_blocking(scan_docker_containers)
+        .await
+        .map_err(|e| e.to_string())?;
+    let snap = {
+        let mut guard = state
+            .telemetry
+            .write()
+            .expect("Telemetry write lock poisoned");
+        guard.docker = docker;
+        guard.clone()
+    };
+    emit_widgets_updated(&app, &snap);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub fn get_dockctl_mcp_config() -> String {
+    let cmd = resolve_dockctl_command();
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "veliq": {
+                "command": cmd,
+                "args": ["mcp"]
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_companion_status(companion: State<'_, Arc<CompanionManager>>) -> CompanionHostStatus {
+    companion.status()
+}
+
+#[tauri::command]
+pub fn create_companion_pairing(
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<PairingSessionInfo, String> {
+    companion.create_pairing_session()
+}
+
+#[tauri::command]
+pub fn list_companion_pending_pairs(
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Vec<PendingPairRequest> {
+    companion.pending_requests()
+}
+
+#[tauri::command]
+pub async fn approve_companion_pair(
+    req_id: String,
+    role: DeviceRole,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<CompanionDeviceInfo, String> {
+    let store = Arc::clone(&state.agent_store);
+    let pairing = Arc::clone(&companion.pairing);
+    let dev = tauri::async_runtime::spawn_blocking(move || {
+        pairing.approve_pair_request(&req_id, role, &store)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_companion_changed(&app);
+    Ok(dev)
+}
+
+#[tauri::command]
+pub fn reject_companion_pair(
+    req_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) {
+    companion.pairing.reject_pair_request(&req_id, &state.agent_store);
+    emit_companion_changed(&app);
+}
+
+#[tauri::command]
+pub async fn list_companion_devices(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<CompanionDeviceInfo>, String> {
+    let store = Arc::clone(&state.agent_store);
+    tauri::async_runtime::spawn_blocking(move || store.list_devices())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_companion_device_role(
+    device_id: String,
+    role: DeviceRole,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<Vec<CompanionDeviceInfo>, String> {
+    let store = Arc::clone(&state.agent_store);
+    let list = tauri::async_runtime::spawn_blocking(move || {
+        store.update_device_role(&device_id, role)?;
+        store.record_audit("desktop", None, &format!("device:role:{}", role.as_str()), None, "updated");
+        store.list_devices()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    companion.broadcast_agents_changed();
+    emit_companion_changed(&app);
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn revoke_companion_device(
+    device_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<Vec<CompanionDeviceInfo>, String> {
+    let did = device_id.clone();
+    let store = Arc::clone(&state.agent_store);
+    let list = tauri::async_runtime::spawn_blocking(move || {
+        store.revoke_device(&did)?;
+        store.record_audit("desktop", Some(&did), "device:revoke", None, "revoked");
+        store.list_devices()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    companion.broadcast_device_revoked(&device_id);
+    emit_companion_changed(&app);
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn decide_pending_approval(
+    approval_id: String,
+    allow: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let delivered = state.approval_hub.decide(&approval_id, allow);
+    let label = if allow { "allow" } else { "deny" };
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        store.resolve_pending_approval(&approval_id, label)?;
+        store.record_audit(
+            "desktop",
+            None,
+            &format!("approval:{label}"),
+            None,
+            if delivered { "dispatched" } else { "resolved" },
+        );
+        store.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    companion.broadcast_agents_changed();
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn get_audit_logs(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<AuditLogEntry>, String> {
+    let store = Arc::clone(&state.agent_store);
+    tauri::async_runtime::spawn_blocking(move || store.list_audit_logs(50))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_macros(state: State<'_, Arc<AppState>>) -> Result<Vec<MacroTileConfig>, String> {
+    let store = Arc::clone(&state.agent_store);
+    tauri::async_runtime::spawn_blocking(move || store.list_macros())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_macros_list(
+    macros: Vec<MacroTileConfig>,
+    companion: State<'_, Arc<CompanionManager>>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<MacroTileConfig>, String> {
+    let store = Arc::clone(&state.agent_store);
+    let next = tauri::async_runtime::spawn_blocking(move || store.save_macros(&macros))
+        .await
+        .map_err(|e| e.to_string())??;
+    companion.broadcast_agents_changed();
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn run_safe_macro(
+    macro_id: String,
+    workspace_path: Option<String>,
+    confirmed: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<MacroExecResult, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_handle = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        execute_safe_macro(
+            &macro_id,
+            workspace_path.as_deref(),
+            confirmed,
+            "desktop",
+            None,
+            &app_handle,
+            &state_arc,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    companion.broadcast_agents_changed();
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn add_qa_issue_cmd(
+    workspace_path: String,
+    session_id: Option<String>,
+    title: String,
+    severity: String,
+    notes: String,
+    link_task: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) -> Result<AgentCenterSnapshot, String> {
+    let store = Arc::clone(&state.agent_store);
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        store.add_qa_issue(
+            &workspace_path,
+            session_id.as_deref(),
+            &title,
+            &severity,
+            &notes,
+            None,
+            None,
+            link_task,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_agents_updated(&app, &snap);
+    companion.broadcast_agents_changed();
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn get_qa_attachment_data_url(
+    attachment_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    if !crate::companion::server::is_valid_attachment_id(&attachment_id) {
+        return Err("Invalid QA attachment ID".into());
+    }
+    let dir = state.app_data_dir.join("qa_attachments");
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine as _;
+        let bytes = std::fs::read(dir.join(&attachment_id))
+            .map_err(|e| format!("Attachment not found: {e}"))?;
+        let mime = if attachment_id.ends_with(".png") {
+            "image/png"
+        } else if attachment_id.ends_with(".webp") {
+            "image/webp"
+        } else {
+            "image/jpeg"
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(format!("data:{mime};base64,{b64}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn quit_app(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    companion: State<'_, Arc<CompanionManager>>,
+) {
+    companion.stop();
     let app_handle = app.clone();
     if let Ok(mut guard) = state.tracker.lock() {
         if let Some(mut tracker) = guard.take() {

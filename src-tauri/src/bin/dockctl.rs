@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 use std::fs::OpenOptions;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::thread;
 use std::time::Duration;
 
@@ -10,8 +10,6 @@ const PIPE_NAME: &str = r"\\.\pipe\veliq-agent-events";
 
 #[cfg(windows)]
 fn stdin_has_piped_data_or_eof() -> bool {
-    // Only read stdin when invoked from a real pipe that actually has buffered input
-    // or is not an unclosed parent console/script handle waiting indefinitely.
     #[link(name = "kernel32")]
     extern "system" {
         fn GetStdHandle(nStdHandle: u32) -> isize;
@@ -41,7 +39,15 @@ fn stdin_has_piped_data_or_eof() -> bool {
             return false;
         }
         let mut avail: u32 = 0;
-        if PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) != 0 {
+        if PeekNamedPipe(
+            h,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut avail,
+            std::ptr::null_mut(),
+        ) != 0
+        {
             return avail > 0;
         }
         false
@@ -97,9 +103,153 @@ fn send_pipe_message(payload: &Value) -> Option<Value> {
     None
 }
 
+/// Lightweight stdio JSON-RPC 2.0 MCP server so AI agents can list, add, and complete veliq tasks.
+fn run_mcp_stdio_server() {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+
+        let result: Option<Value> = match method {
+            "initialize" => Some(json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "veliq-agent-mcp", "version": "0.2.0" }
+            })),
+            "notifications/initialized" => None,
+            "tools/list" => Some(json!({
+                "tools": [
+                    {
+                        "name": "veliq_list_tasks",
+                        "description": "List tasks tracked in veliq. Agent Center, optionally filtered by workspacePath.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "workspacePath": { "type": "string" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "veliq_add_task",
+                        "description": "Create a project task in veliq. Agent Center.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "workspacePath": { "type": "string" },
+                                "title": { "type": "string" },
+                                "provider": { "type": "string" }
+                            },
+                            "required": ["workspacePath", "title"]
+                        }
+                    },
+                    {
+                        "name": "veliq_complete_task",
+                        "description": "Toggle completion status of a veliq task by taskId.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": { "taskId": { "type": "string" } },
+                            "required": ["taskId"]
+                        }
+                    },
+                    {
+                        "name": "veliq_emit_status",
+                        "description": "Report live AI agent status to veliq. Agent Center.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "provider": { "type": "string" },
+                                "event": { "type": "string" },
+                                "sessionId": { "type": "string" },
+                                "workspacePath": { "type": "string" },
+                                "taskTitle": { "type": "string" }
+                            },
+                            "required": ["provider", "event"]
+                        }
+                    }
+                ]
+            })),
+            "tools/call" => {
+                let tool = req["params"]["name"].as_str().unwrap_or("");
+                let args = &req["params"]["arguments"];
+                let pipe_req = match tool {
+                    "veliq_list_tasks" => Some(json!({
+                        "op": "task_list",
+                        "workspace_path": args.get("workspacePath").and_then(|v| v.as_str())
+                    })),
+                    "veliq_add_task" => Some(json!({
+                        "op": "task_add",
+                        "workspace_path": args["workspacePath"].as_str().unwrap_or("General"),
+                        "title": args["title"].as_str().unwrap_or("Untitled task"),
+                        "source_provider": args.get("provider").and_then(|v| v.as_str())
+                    })),
+                    "veliq_complete_task" => Some(json!({
+                        "op": "task_complete",
+                        "task_id": args["taskId"].as_str().unwrap_or("")
+                    })),
+                    "veliq_emit_status" => Some(json!({
+                        "op": "emit_raw",
+                        "provider": args["provider"].as_str().unwrap_or("mcp"),
+                        "raw": args
+                    })),
+                    _ => None,
+                };
+                match pipe_req {
+                    None => Some(json!({
+                        "isError": true,
+                        "content": [{ "type": "text", "text": format!("Unknown MCP tool: {tool}") }]
+                    })),
+                    Some(req_payload) => match send_pipe_message(&req_payload) {
+                        Some(v) => {
+                            let is_err = !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(true);
+                            Some(json!({
+                                "isError": is_err,
+                                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }]
+                            }))
+                        }
+                        None => Some(json!({
+                            "isError": true,
+                            "content": [{ "type": "text", "text": "veliq. Named Pipe unavailable — ensure veliq. is running." }]
+                        })),
+                    },
+                }
+            }
+            _ => Some(json!({})),
+        };
+
+        if let (Some(req_id), Some(res_val)) = (id, result) {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": res_val
+            });
+            let _ = writeln!(out, "{reply}");
+            let _ = out.flush();
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("ping");
+
+    if cmd == "mcp" {
+        run_mcp_stdio_server();
+        return;
+    }
 
     let req: Option<Value> = match cmd {
         "ping" => Some(json!({ "op": "ping" })),
@@ -170,13 +320,24 @@ fn main() {
                 }
             }
 
+            let await_decision = provider == "claude-code"
+                && raw
+                    .get("hook_event_name")
+                    .and_then(|v| v.as_str())
+                    == Some("PermissionRequest");
+
             Some(json!({
                 "op": "emit_raw",
                 "provider": provider,
-                "raw": raw
+                "raw": raw,
+                "await_decision": await_decision
             }))
         }
         "task" => match args.get(1).map(String::as_str) {
+            Some("list") => Some(json!({
+                "op": "task_list",
+                "workspace_path": args.get(2).cloned()
+            })),
             Some("add") if args.len() >= 4 => Some(json!({
                 "op": "task_add",
                 "workspace_path": args[2],
@@ -193,9 +354,30 @@ fn main() {
     };
 
     let pipe_resp = req.as_ref().and_then(send_pipe_message);
-    if cmd == "ping" {
-        if let Some(r) = pipe_resp {
-            println!("{r}");
+    if cmd == "ping" || cmd == "task" {
+        match pipe_resp {
+            Some(r) => println!("{r}"),
+            None => println!("{}", json!({ "ok": false, "message": "veliq pipe unavailable" })),
+        }
+        return;
+    }
+
+    if cmd == "emit" {
+        if let Some(behavior) = pipe_resp
+            .as_ref()
+            .and_then(|r| r.get("data"))
+            .and_then(|d| d.get("behavior"))
+            .and_then(|b| b.as_str())
+        {
+            println!(
+                "{}",
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PermissionRequest",
+                        "decision": { "behavior": behavior }
+                    }
+                })
+            );
             return;
         }
     }

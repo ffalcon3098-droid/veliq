@@ -44,7 +44,10 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 }) => {
   const [iconDraft, setIconDraft] = useState(settings.iconSize);
   const [marginDraft, setMarginDraft] = useState(settings.bottomMargin);
+  const [gitRepoDraft, setGitRepoDraft] = useState(settings.trackedGitRepo);
+  const [logFileDraft, setLogFileDraft] = useState(settings.trackedLogFile);
   const sliderTimerRef = useRef<number | null>(null);
+  const pendingPatchRef = useRef<Partial<DockSettingsType>>({});
 
   useEffect(() => {
     setIconDraft(settings.iconSize);
@@ -53,6 +56,14 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   useEffect(() => {
     setMarginDraft(settings.bottomMargin);
   }, [settings.bottomMargin]);
+
+  useEffect(() => {
+    setGitRepoDraft(settings.trackedGitRepo);
+  }, [settings.trackedGitRepo]);
+
+  useEffect(() => {
+    setLogFileDraft(settings.trackedLogFile);
+  }, [settings.trackedLogFile]);
 
   useEffect(() => {
     return () => {
@@ -66,16 +77,20 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     key: K,
     value: DockSettingsType[K]
   ) => {
-    onUpdate({ ...settings, [key]: value });
+    onUpdate({ ...settings, ...pendingPatchRef.current, [key]: value });
+    pendingPatchRef.current = {};
   };
 
   const scheduleSliderUpdate = (patch: Partial<DockSettingsType>) => {
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
     if (sliderTimerRef.current !== null) {
       window.clearTimeout(sliderTimerRef.current);
     }
     sliderTimerRef.current = window.setTimeout(() => {
       sliderTimerRef.current = null;
-      onUpdate({ ...settings, ...patch });
+      const merged = pendingPatchRef.current;
+      pendingPatchRef.current = {};
+      onUpdate({ ...settings, ...merged });
     }, 90);
   };
 
@@ -355,6 +370,106 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               />
             </label>
           ))}
+        </div>
+
+        <div className="settings-mode-box">
+          <span className="settings-section-label">Agent Center & Edge Panel</span>
+          <label className="settings-field">
+            <span>Edge Panel Side</span>
+            <select
+              className="settings-select"
+              value={settings.edgePanelSide}
+              onChange={(e) =>
+                updateField(
+                  "edgePanelSide",
+                  e.target.value as "right" | "left"
+                )
+              }
+            >
+              <option value="right">Right Edge</option>
+              <option value="left">Left Edge</option>
+            </select>
+          </label>
+          <label className="settings-toggle">
+            <span>Keep Edge Panel Always on Top</span>
+            <input
+              type="checkbox"
+              checked={settings.edgePanelPinned}
+              onChange={(e) => updateField("edgePanelPinned", e.target.checked)}
+            />
+          </label>
+          <label className="settings-field">
+            <span>Tracked Git Workspace</span>
+            <input
+              type="text"
+              className="settings-input"
+              placeholder="Auto (latest agent project)"
+              value={gitRepoDraft}
+              onChange={(e) => setGitRepoDraft(e.target.value)}
+              onBlur={() => {
+                if (gitRepoDraft !== settings.trackedGitRepo) {
+                  updateField("trackedGitRepo", gitRepoDraft);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  updateField("trackedGitRepo", gitRepoDraft);
+                }
+              }}
+            />
+          </label>
+          <label className="settings-field">
+            <span>Tracked Log File</span>
+            <input
+              type="text"
+              className="settings-input"
+              placeholder="Auto (veliq dock.log)"
+              value={logFileDraft}
+              onChange={(e) => setLogFileDraft(e.target.value)}
+              onBlur={() => {
+                if (logFileDraft !== settings.trackedLogFile) {
+                  updateField("trackedLogFile", logFileDraft);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  updateField("trackedLogFile", logFileDraft);
+                }
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="settings-mode-box">
+          <span className="settings-section-label">Mobile & Tablet Companion Host</span>
+          <label className="settings-toggle">
+            <span>Enable HTTPS/WSS Companion Host</span>
+            <input
+              type="checkbox"
+              checked={settings.companionEnabled}
+              onChange={(e) => updateField("companionEnabled", e.target.checked)}
+            />
+          </label>
+          <label className="settings-toggle">
+            <span>Allow Local Wi-Fi / LAN Connections</span>
+            <input
+              type="checkbox"
+              checked={settings.companionLanAccess}
+              onChange={(e) =>
+                updateField("companionLanAccess", e.target.checked)
+              }
+            />
+          </label>
+          <label className="settings-toggle">
+            <span>Advertise mDNS (_veliq._tcp.local)</span>
+            <input
+              type="checkbox"
+              checked={settings.companionMdnsEnabled}
+              onChange={(e) =>
+                updateField("companionMdnsEnabled", e.target.checked)
+              }
+            />
+          </label>
         </div>
 
         <label className="settings-toggle">

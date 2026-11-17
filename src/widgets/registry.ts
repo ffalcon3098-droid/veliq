@@ -11,10 +11,66 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
   {
     id: "agents",
     label: "AI Agent Center",
-    description: "Multi-provider live sessions, approvals, tasks & hooks",
+    description: "Multi-provider live sessions, approvals, tasks & Edge Panel",
     defaultEnabled: true,
     hasPopover: true,
     priority: 10,
+  },
+  {
+    id: "vibe",
+    label: "Deep Vibe Mode",
+    description: "Flow timer (25/50/90m), ambient mixer & distraction guard",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 15,
+  },
+  {
+    id: "ports",
+    label: "Dev Server & Port Radar",
+    description: "Live localhost ports, LAN share & guarded kill switch",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 18,
+  },
+  {
+    id: "git",
+    label: "Git Pulse & WIP Checkpoint",
+    description: "Current branch, dirty count & 1-click WIP stash/commit",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 19,
+  },
+  {
+    id: "snippets",
+    label: "Prompt Vault & Snippets",
+    description: "1-click reusable AI prompts & developer commands",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 22,
+  },
+  {
+    id: "eyedropper",
+    label: "Screen Eyedropper (#HEX)",
+    description: "Pick screen pixel colors as #HEX, rgb & Tailwind token",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 24,
+  },
+  {
+    id: "logs",
+    label: "Live Log Tailer",
+    description: "Watch log files for ERROR/WARN & copy trace to clipboard",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 26,
+  },
+  {
+    id: "docker",
+    label: "Docker Containers",
+    description: "Monitor & start/stop/restart local containers",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 28,
   },
   {
     id: "system",
@@ -22,7 +78,7 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     description: "Live CPU, memory, and battery readouts",
     defaultEnabled: true,
     hasPopover: true,
-    priority: 20,
+    priority: 30,
   },
   {
     id: "weather",
@@ -30,7 +86,7 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     description: "Local temperature and conditions",
     defaultEnabled: true,
     hasPopover: true,
-    priority: 30,
+    priority: 35,
   },
   {
     id: "github",
@@ -51,7 +107,7 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
   {
     id: "pomodoro",
     label: "Focus Timer (Pomodoro)",
-    description: "25/50/90 min flow timer recorded separately from agent work",
+    description: "Compact countdown timer recorded separately from agent work",
     defaultEnabled: true,
     hasPopover: true,
     priority: 60,
@@ -65,3 +121,24 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     priority: 70,
   },
 ];
+
+export interface PartitionedWidgets {
+  inlineIds: string[];
+  overflowDefs: WidgetDefinition[];
+}
+
+/**
+ * Splits enabled widgets by registry priority so the dock stays compact on smaller viewports.
+ */
+export function partitionEnabledWidgets(
+  enabledIds: string[],
+  maxInline = 7
+): PartitionedWidgets {
+  const enabledSet = new Set(enabledIds);
+  const ordered = WIDGET_REGISTRY.filter((w) => enabledSet.has(w.id)).sort(
+    (a, b) => a.priority - b.priority
+  );
+  const inline = ordered.slice(0, maxInline).map((w) => w.id);
+  const overflow = ordered.slice(maxInline).filter((w) => w.hasPopover);
+  return { inlineIds: inline, overflowDefs: overflow };
+}

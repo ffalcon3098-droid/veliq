@@ -1,5 +1,6 @@
 mod agents;
 mod commands;
+mod companion;
 mod dock;
 mod events;
 mod integrations;
@@ -8,13 +9,18 @@ mod settings;
 mod widgets;
 mod windows;
 
-use agents::AgentStore;
+use agents::{AgentStore, PendingApprovalHub};
 use commands::{cleanup_main_runtime, AppState};
+use companion::CompanionManager;
 use dock::controller::SharedDockState;
-use events::{emit_agents_updated, emit_widgets_updated, emit_windows_updated};
+use events::{emit_agents_updated, emit_vibe_toggled, emit_widgets_updated, emit_windows_updated};
 use integrations::github::fetch_github_activity;
 use integrations::weather::fetch_weather;
 use settings::load_settings;
+use widgets::docker::scan_docker_containers;
+use widgets::git::probe_git_workspace;
+use widgets::logs::tail_log_file;
+use widgets::ports::scan_listening_dev_ports;
 use widgets::system::SystemTelemetrySampler;
 use widgets::WidgetTelemetrySnapshot;
 use std::fs::{self, File, OpenOptions};
@@ -91,8 +97,16 @@ pub fn run() {
     let cursor_shutdown_exit = Arc::clone(&cursor_shutdown);
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             info!("Second instance detected; showing existing dock");
+            if args.iter().any(|a| a == "--agent-center") {
+                if let Some(state) = app.try_state::<Arc<AppState>>() {
+                    if let Ok(mut ds) = state.dock_state.lock() {
+                        ds.agent_center_open = true;
+                    }
+                    state.sync_dock_window(app);
+                }
+            }
             if let Some(win) = app.get_webview_window("dock") {
                 let _ = win.show();
             }
@@ -108,18 +122,26 @@ pub fn run() {
                 AgentStore::open(&app_data_dir)
                     .expect("Failed to open veliq SQLite database"),
             );
+            let approval_hub = Arc::new(PendingApprovalHub::default());
+            let companion_mgr = Arc::new(CompanionManager::new());
             let registry = WindowRegistry::new();
             let exclude_pid = std::process::id();
 
             let initial_composition = loaded_settings.transparent_mode
                 && windows::monitors::is_composition_enabled();
 
+            let mut initial_shared = SharedDockState::new();
+            if std::env::args().any(|a| a == "--agent-center") {
+                initial_shared.agent_center_open = true;
+            }
+
             let state = Arc::new(AppState {
                 registry: Arc::clone(&registry),
-                dock_state: Mutex::new(SharedDockState::new()),
-                settings: RwLock::new(loaded_settings),
+                dock_state: Mutex::new(initial_shared),
+                settings: RwLock::new(loaded_settings.clone()),
                 telemetry: RwLock::new(WidgetTelemetrySnapshot::default()),
                 agent_store: Arc::clone(&agent_store),
+                approval_hub: Arc::clone(&approval_hub),
                 app_data_dir,
                 exclude_pid,
                 tracker: Mutex::new(None),
@@ -130,6 +152,8 @@ pub fn run() {
             });
 
             app.manage(Arc::clone(&state));
+            app.manage(Arc::clone(&companion_mgr));
+            companion_mgr.sync_with_settings(app.handle(), &state, &loaded_settings);
 
             let app_handle = app.handle().clone();
             let state_for_tracker = Arc::clone(&state);
@@ -160,11 +184,13 @@ pub fn run() {
                             .read()
                             .map(|s| (s.auto_hide, s.mode == "replacement"))
                             .unwrap_or((false, false));
+                        if is_replacement {
+                            crate::windows::taskbar::TaskbarIntegrationController::enforce_taskbar_hidden_fast();
+                        }
                         if auto_hide {
                             cursor_state.sync_dock_window(&cursor_app);
-                            thread::sleep(Duration::from_millis(160));
+                            thread::sleep(Duration::from_millis(if is_replacement { 80 } else { 160 }));
                         } else if is_replacement {
-                            crate::windows::taskbar::TaskbarIntegrationController::enforce_taskbar_hidden_fast();
                             thread::sleep(Duration::from_millis(50));
                         } else {
                             thread::sleep(Duration::from_millis(1000));
@@ -172,17 +198,23 @@ pub fn run() {
                     }
                 });
 
-            // Lightweight isolated widget telemetry thread (CPU, RAM, Battery + periodic Weather/GitHub)
+            // Lightweight isolated widget telemetry thread (CPU, RAM, Battery + non-blocking Weather/GitHub/Docker/Git)
             let widget_app = app.handle().clone();
             let widget_state = Arc::clone(&state);
+            let widget_comp = Arc::clone(&companion_mgr);
             let widget_stop = Arc::clone(&cursor_shutdown);
             let _ = thread::Builder::new()
                 .name("dock-widget-telemetry".to_string())
                 .spawn(move || {
                     let mut sampler = SystemTelemetrySampler::new();
                     let mut tick: u64 = 0;
+                    let weather_busy = Arc::new(AtomicBool::new(false));
+                    let github_busy = Arc::new(AtomicBool::new(false));
+                    let docker_busy = Arc::new(AtomicBool::new(false));
+                    let git_busy = Arc::new(AtomicBool::new(false));
+
                     while !widget_stop.load(Ordering::Relaxed) {
-                        let (sys_enabled, weather_enabled, gh_enabled, city, gh_user) = widget_state
+                        let (sys_enabled, weather_enabled, gh_enabled, ports_enabled, git_enabled, docker_enabled, logs_enabled, city, gh_user, tracked_repo, tracked_log) = widget_state
                             .settings
                             .read()
                             .map(|s| {
@@ -190,11 +222,23 @@ pub fn run() {
                                     s.enabled_widgets.iter().any(|w| w == "system"),
                                     s.enabled_widgets.iter().any(|w| w == "weather"),
                                     s.enabled_widgets.iter().any(|w| w == "github"),
+                                    s.enabled_widgets.iter().any(|w| w == "ports"),
+                                    s.enabled_widgets.iter().any(|w| w == "git"),
+                                    s.enabled_widgets.iter().any(|w| w == "docker"),
+                                    s.enabled_widgets.iter().any(|w| w == "logs"),
                                     s.weather_city.clone(),
                                     s.github_username.clone(),
+                                    s.tracked_git_repo.clone(),
+                                    s.tracked_log_file.clone(),
                                 )
                             })
-                            .unwrap_or((false, false, false, "Istanbul".to_string(), String::new()));
+                            .unwrap_or((false, false, false, false, false, false, false, "Istanbul".to_string(), String::new(), String::new(), String::new()));
+
+                        let edge_open = widget_state
+                            .dock_state
+                            .lock()
+                            .map(|d| d.agent_center_open)
+                            .unwrap_or(false);
 
                         let mut changed = false;
                         if sys_enabled {
@@ -205,20 +249,108 @@ pub fn run() {
                             changed = true;
                         }
 
-                        // Refresh Weather every ~15 mins (600 ticks) and on startup (tick == 0)
-                        if weather_enabled && (tick % 600 == 0) {
-                            let weather = fetch_weather(&city);
+                        // Scan dev listening TCP ports every ~3s via fast Win32 API
+                        if (ports_enabled || edge_open) && (tick % 2 == 0) {
+                            let ports = scan_listening_dev_ports(widget_state.exclude_pid);
                             if let Ok(mut guard) = widget_state.telemetry.write() {
-                                guard.weather = weather;
+                                guard.ports = ports;
                             }
                             changed = true;
                         }
 
-                        // Refresh GitHub every ~5 mins (200 ticks) and on startup (tick == 0)
-                        if gh_enabled && !gh_user.is_empty() && (tick % 200 == 0) {
-                            let github = fetch_github_activity(&gh_user);
+                        // Probe Git workspace asynchronously so slow repos never stall CPU/RAM or Ports
+                        if (git_enabled || edge_open) && (tick % 3 == 0) && !git_busy.swap(true, Ordering::AcqRel) {
+                            let st_git = Arc::clone(&widget_state);
+                            let app_git = widget_app.clone();
+                            let flag = Arc::clone(&git_busy);
+                            let _ = thread::Builder::new().name("veliq-git-probe".into()).spawn(move || {
+                                let target_repo = if !tracked_repo.trim().is_empty() {
+                                    Some(tracked_repo)
+                                } else {
+                                    st_git
+                                        .agent_store
+                                        .snapshot()
+                                        .ok()
+                                        .and_then(|a| a.projects.into_iter().next().map(|p| p.workspace_path))
+                                };
+                                if let Some(repo) = target_repo {
+                                    let git_stat = probe_git_workspace(&repo);
+                                    let snap = st_git.telemetry.write().map(|mut g| {
+                                        g.git = Some(git_stat);
+                                        g.clone()
+                                    }).ok();
+                                    if let Some(s) = snap {
+                                        emit_widgets_updated(&app_git, &s);
+                                    }
+                                }
+                                flag.store(false, Ordering::Release);
+                            });
+                        }
+
+                        // Refresh Weather asynchronously every ~15 mins (600 ticks)
+                        if weather_enabled && (tick % 600 == 0) && !weather_busy.swap(true, Ordering::AcqRel) {
+                            let st_w = Arc::clone(&widget_state);
+                            let app_w = widget_app.clone();
+                            let flag = Arc::clone(&weather_busy);
+                            let _ = thread::Builder::new().name("veliq-weather-probe".into()).spawn(move || {
+                                let weather = fetch_weather(&city);
+                                let snap = st_w.telemetry.write().map(|mut g| {
+                                    g.weather = weather;
+                                    g.clone()
+                                }).ok();
+                                if let Some(s) = snap {
+                                    emit_widgets_updated(&app_w, &s);
+                                }
+                                flag.store(false, Ordering::Release);
+                            });
+                        }
+
+                        // Refresh GitHub asynchronously every ~5 mins (200 ticks)
+                        if gh_enabled && !gh_user.is_empty() && (tick % 200 == 0) && !github_busy.swap(true, Ordering::AcqRel) {
+                            let st_gh = Arc::clone(&widget_state);
+                            let app_gh = widget_app.clone();
+                            let flag = Arc::clone(&github_busy);
+                            let _ = thread::Builder::new().name("veliq-github-probe".into()).spawn(move || {
+                                let github = fetch_github_activity(&gh_user);
+                                let snap = st_gh.telemetry.write().map(|mut g| {
+                                    g.github = github;
+                                    g.clone()
+                                }).ok();
+                                if let Some(s) = snap {
+                                    emit_widgets_updated(&app_gh, &s);
+                                }
+                                flag.store(false, Ordering::Release);
+                            });
+                        }
+
+                        // Poll Docker containers asynchronously every ~6s
+                        if (docker_enabled || edge_open) && (tick % 4 == 0) && !docker_busy.swap(true, Ordering::AcqRel) {
+                            let st_dk = Arc::clone(&widget_state);
+                            let app_dk = widget_app.clone();
+                            let flag = Arc::clone(&docker_busy);
+                            let _ = thread::Builder::new().name("veliq-docker-probe".into()).spawn(move || {
+                                let docker = scan_docker_containers();
+                                let snap = st_dk.telemetry.write().map(|mut g| {
+                                    g.docker = docker;
+                                    g.clone()
+                                }).ok();
+                                if let Some(s) = snap {
+                                    emit_widgets_updated(&app_dk, &s);
+                                }
+                                flag.store(false, Ordering::Release);
+                            });
+                        }
+
+                        // Tail configured log (defaulting to veliq's own dock.log) every ~3s when enabled or Edge Panel open
+                        if (logs_enabled || edge_open) && (tick % 2 == 0) {
+                            let log_target = if !tracked_log.trim().is_empty() {
+                                tracked_log
+                            } else {
+                                widget_state.app_data_dir.join("dock.log").to_string_lossy().to_string()
+                            };
+                            let logs = tail_log_file(&log_target, 32);
                             if let Ok(mut guard) = widget_state.telemetry.write() {
-                                guard.github = github;
+                                guard.logs = logs;
                             }
                             changed = true;
                         }
@@ -237,8 +369,14 @@ pub fn run() {
                             if let Ok(true) = widget_state.agent_store.sweep_stale_sessions(600, 21_600) {
                                 if let Ok(agent_snap) = widget_state.agent_store.snapshot() {
                                     emit_agents_updated(&widget_app, &agent_snap);
+                                    widget_comp.broadcast_agents_changed();
                                 }
                             }
+                        }
+
+                        // Every ~15s (10 ticks), detect LAN IP drift after sleep/wake or Wi-Fi roaming
+                        if tick % 10 == 5 {
+                            widget_comp.refresh_if_network_changed(&widget_app, &widget_state);
                         }
 
                         tick = tick.wrapping_add(1);
@@ -247,10 +385,74 @@ pub fn run() {
                 });
 
             let pipe_app = app.handle().clone();
+            let pipe_comp = Arc::clone(&companion_mgr);
             let pipe_stop = Arc::clone(&cursor_shutdown);
-            agents::pipe::start_pipe_server(Arc::clone(&agent_store), pipe_stop, move |snap| {
-                emit_agents_updated(&pipe_app, &snap);
-            });
+            agents::pipe::start_pipe_server(
+                Arc::clone(&agent_store),
+                Arc::clone(&approval_hub),
+                pipe_stop,
+                move |snap| {
+                    emit_agents_updated(&pipe_app, &snap);
+                    pipe_comp.broadcast_agents_changed();
+                },
+            );
+
+            // Global Hotkeys: Ctrl+Alt+A (Agent Center) & Ctrl+Alt+V (Deep Vibe Mode)
+            let hk_app = app.handle().clone();
+            let hk_state = Arc::clone(&state);
+            let hk_stop = Arc::clone(&cursor_shutdown);
+            let _ = thread::Builder::new()
+                .name("veliq-hotkeys".to_string())
+                .spawn(move || {
+                    use ::windows::Win32::Foundation::HWND;
+                    use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+                        RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
+                    };
+                    use ::windows::Win32::UI::WindowsAndMessaging::{
+                        PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY,
+                    };
+
+                    unsafe {
+                        let _ = RegisterHotKey(
+                            HWND(std::ptr::null_mut()),
+                            1,
+                            MOD_CONTROL | MOD_ALT,
+                            0x41, // 'A'
+                        );
+                        let _ = RegisterHotKey(
+                            HWND(std::ptr::null_mut()),
+                            2,
+                            MOD_CONTROL | MOD_ALT,
+                            0x56, // 'V'
+                        );
+                        let mut msg = MSG::default();
+                        while !hk_stop.load(Ordering::Relaxed) {
+                            while PeekMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0, PM_REMOVE).as_bool() {
+                                if msg.message == WM_HOTKEY {
+                                    match msg.wParam.0 {
+                                        1 => {
+                                            {
+                                                let mut ds = hk_state
+                                                    .dock_state
+                                                    .lock()
+                                                    .expect("SharedDockState lock poisoned");
+                                                ds.agent_center_open = !ds.agent_center_open;
+                                            }
+                                            hk_state.sync_dock_window(&hk_app);
+                                        }
+                                        2 => {
+                                            emit_vibe_toggled(&hk_app);
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            thread::sleep(Duration::from_millis(150));
+                        }
+                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 1);
+                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 2);
+                    }
+                });
 
             setup_tray(app)?;
 
@@ -291,6 +493,32 @@ pub fn run() {
             commands::dismiss_agent_session,
             commands::focus_agent_workspace,
             commands::record_focus_session,
+            commands::toggle_agent_center,
+            commands::get_agent_center_open,
+            commands::kill_dev_port,
+            commands::trigger_git_checkpoint,
+            commands::refresh_dev_telemetry,
+            commands::minimize_distractions_for_vibe,
+            commands::get_snippets,
+            commands::save_snippets_list,
+            commands::pick_screen_color,
+            commands::docker_action,
+            commands::get_dockctl_mcp_config,
+            commands::get_companion_status,
+            commands::create_companion_pairing,
+            commands::list_companion_pending_pairs,
+            commands::approve_companion_pair,
+            commands::reject_companion_pair,
+            commands::list_companion_devices,
+            commands::update_companion_device_role,
+            commands::revoke_companion_device,
+            commands::decide_pending_approval,
+            commands::get_audit_logs,
+            commands::get_macros,
+            commands::save_macros_list,
+            commands::run_safe_macro,
+            commands::add_qa_issue_cmd,
+            commands::get_qa_attachment_data_url,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())
@@ -299,6 +527,9 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 info!("Application exiting, stopping WindowTracker and watchers");
                 cursor_shutdown_exit.store(true, Ordering::SeqCst);
+                if let Some(comp) = app_handle.try_state::<Arc<CompanionManager>>() {
+                    comp.stop();
+                }
                 cleanup_main_runtime();
                 if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
                     if let Ok(mut guard) = state.tracker.lock() {
@@ -312,16 +543,29 @@ pub fn run() {
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let center_item = MenuItem::with_id(app, "toggle_center", "Agent Center (Ctrl+Alt+A)", true, None::<&str>)?;
     let toggle_item = MenuItem::with_id(app, "toggle_dock", "Show / Hide Dock", true, None::<&str>)?;
     let refresh_item = MenuItem::with_id(app, "refresh", "Refresh Windows", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit Windows Dock", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit veliq.", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&toggle_item, &refresh_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&center_item, &toggle_item, &refresh_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("Windows Dock PoC")
+        .tooltip("veliq.")
         .on_menu_event(|app, event| match event.id.as_ref() {
+            "toggle_center" => {
+                if let Some(state) = app.try_state::<Arc<AppState>>() {
+                    {
+                        let mut ds = state
+                            .dock_state
+                            .lock()
+                            .expect("SharedDockState lock poisoned");
+                        ds.agent_center_open = !ds.agent_center_open;
+                    }
+                    state.sync_dock_window(app);
+                }
+            }
             "toggle_dock" => {
                 if let Some(state) = app.try_state::<Arc<AppState>>() {
                     {

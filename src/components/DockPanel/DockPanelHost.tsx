@@ -15,10 +15,17 @@ export const DockPanelHost: React.FC = () => {
     activePopover,
     telemetry,
     notes,
+    snippets,
+    pickedColor,
+    eyedropperActive,
     agentSnapshot,
     hookStatuses,
     pomodoroSeconds,
     pomodoroRunning,
+    vibeActive,
+    vibeSeconds,
+    ambientPreset,
+    ambientVolume,
     closePanel,
     togglePin,
     launchApp,
@@ -28,8 +35,18 @@ export const DockPanelHost: React.FC = () => {
     addNote,
     toggleNote,
     deleteNote,
+    addSnippet,
+    deleteSnippet,
+    pickScreenColor,
+    dockerAction,
+    setActivePopover,
     setPomodoroRunning,
     resetPomodoro,
+    toggleDeepVibe,
+    updateAmbient,
+    killDevPort,
+    triggerGitCheckpoint,
+    refreshDevTelemetry,
     installAgentHook,
     uninstallAgentHook,
     addAgentTask,
@@ -73,16 +90,39 @@ export const DockPanelHost: React.FC = () => {
       {activePopover && (
         <DockWidgetPopover
           activePopover={activePopover}
+          enabledWidgets={settings.enabledWidgets}
+          onSelectPopover={setActivePopover}
           agentSnapshot={agentSnapshot}
           hookStatuses={hookStatuses}
           system={telemetry.system}
           weather={telemetry.weather}
           github={telemetry.github}
+          ports={telemetry.ports}
+          git={telemetry.git}
+          docker={telemetry.docker}
+          logs={telemetry.logs}
+          snippets={snippets}
+          pickedColor={pickedColor}
+          eyedropperActive={eyedropperActive}
           weatherCity={settings.weatherCity}
           githubUsername={settings.githubUsername}
           notes={notes}
           pomodoroSeconds={pomodoroSeconds}
           pomodoroRunning={pomodoroRunning}
+          vibeActive={vibeActive}
+          vibeSeconds={vibeSeconds}
+          vibePresetMinutes={settings.vibePresetMinutes}
+          ambientPreset={ambientPreset}
+          ambientVolume={ambientVolume}
+          onToggleDeepVibe={toggleDeepVibe}
+          onUpdateAmbient={updateAmbient}
+          onKillDevPort={killDevPort}
+          onTriggerGitCheckpoint={triggerGitCheckpoint}
+          onRefreshDevTelemetry={() => refreshDevTelemetry()}
+          onAddSnippet={addSnippet}
+          onDeleteSnippet={deleteSnippet}
+          onPickScreenColor={pickScreenColor}
+          onDockerAction={dockerAction}
           onFocusAgentWorkspace={focusAgentWorkspace}
           onDismissAgentSession={dismissAgentSession}
           onAddAgentTask={addAgentTask}

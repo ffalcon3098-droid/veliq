@@ -47,10 +47,42 @@ pub struct DockSettings {
     pub weather_city: String,
     #[serde(default)]
     pub github_username: String,
+    #[serde(default = "default_edge_side")]
+    pub edge_panel_side: String,
+    #[serde(default = "default_true")]
+    pub edge_panel_pinned: bool,
+    #[serde(default)]
+    pub tracked_git_repo: String,
+    #[serde(default)]
+    pub tracked_log_file: String,
+    #[serde(default = "default_vibe_minutes")]
+    pub vibe_preset_minutes: u32,
+    #[serde(default)]
+    pub vibe_minimize_distractions: bool,
+    #[serde(default)]
+    pub companion_enabled: bool,
+    #[serde(default = "default_true")]
+    pub companion_lan_access: bool,
+    #[serde(default = "default_companion_port")]
+    pub companion_port: u16,
+    #[serde(default = "default_true")]
+    pub companion_mdns_enabled: bool,
     #[serde(default = "default_enabled_widgets")]
     pub enabled_widgets: Vec<String>,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedApp>,
+}
+
+fn default_companion_port() -> u16 {
+    47832
+}
+
+fn default_edge_side() -> String {
+    "right".to_string()
+}
+
+fn default_vibe_minutes() -> u32 {
+    50
 }
 
 fn default_weather_city() -> String {
@@ -108,6 +140,16 @@ impl Default for DockSettings {
             start_with_windows: false,
             weather_city: default_weather_city(),
             github_username: String::new(),
+            edge_panel_side: default_edge_side(),
+            edge_panel_pinned: true,
+            tracked_git_repo: String::new(),
+            tracked_log_file: String::new(),
+            vibe_preset_minutes: default_vibe_minutes(),
+            vibe_minimize_distractions: false,
+            companion_enabled: false,
+            companion_lan_access: true,
+            companion_port: default_companion_port(),
+            companion_mdns_enabled: true,
             enabled_widgets: default_enabled_widgets(),
             pinned_apps: Vec::new(),
         }
@@ -138,6 +180,16 @@ impl DockSettings {
         }
         if !matches!(self.layout_style.as_str(), "pill" | "full-width") {
             self.layout_style = default_layout_style();
+        }
+        if !matches!(self.edge_panel_side.as_str(), "right" | "left") {
+            self.edge_panel_side = default_edge_side();
+        }
+        self.vibe_preset_minutes = match self.vibe_preset_minutes {
+            25 | 50 | 90 => self.vibe_preset_minutes,
+            _ => default_vibe_minutes(),
+        };
+        if self.companion_port < 1024 {
+            self.companion_port = default_companion_port();
         }
         self
     }
@@ -230,7 +282,8 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
     let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
         .encode_utf16()
         .collect();
-    let value_name: Vec<u16> = "WindowsDock\0".encode_utf16().collect();
+    let value_name: Vec<u16> = "veliq\0".encode_utf16().collect();
+    let legacy_value_name: Vec<u16> = "WindowsDock\0".encode_utf16().collect();
 
     // SAFETY: Opens HKCU Run key with KEY_SET_VALUE and sets/deletes a REG_SZ entry for this user only.
     unsafe {
@@ -245,6 +298,9 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
         if status.is_err() {
             return Err(format!("Failed to open Run registry key: {:?}", status));
         }
+
+        // Remove legacy WindowsDock autostart value if present so only `veliq` exists.
+        let _ = RegDeleteValueW(hkey, PCWSTR(legacy_value_name.as_ptr()));
 
         let result = if enabled {
             let exe = std::env::current_exe()

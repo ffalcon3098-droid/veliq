@@ -82,8 +82,44 @@ export interface DockSettings {
   startWithWindows: boolean;
   weatherCity: string;
   githubUsername: string;
+  edgePanelSide: "right" | "left";
+  edgePanelPinned: boolean;
+  trackedGitRepo: string;
+  trackedLogFile: string;
+  vibePresetMinutes: number;
+  vibeMinimizeDistractions: boolean;
+  companionEnabled: boolean;
+  companionLanAccess: boolean;
+  companionPort: number;
+  companionMdnsEnabled: boolean;
   enabledWidgets: string[];
   pinnedApps: PinnedApp[];
+}
+
+export interface DevPortEntry {
+  port: number;
+  pid: number;
+  processName: string;
+  exePath: string | null;
+  localUrl: string;
+  lanUrl: string | null;
+  killable: boolean;
+}
+
+export interface PortsSnapshot {
+  ports: DevPortEntry[];
+  lanIp: string | null;
+}
+
+export interface GitWorkspaceStatus {
+  workspacePath: string;
+  repoName: string;
+  branch: string;
+  dirtyCount: number;
+  ahead: number;
+  behind: number;
+  lastCommit: string | null;
+  isGitRepo: boolean;
 }
 
 export interface WeatherSnapshot {
@@ -104,12 +140,62 @@ export interface GitHubEventItem {
   createdAt: string;
 }
 
+export interface GitHubWorkflowRun {
+  id: number;
+  repoName: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string;
+}
+
 export interface GitHubSnapshot {
   username: string;
   hasToken: boolean;
   events: GitHubEventItem[];
+  ciRuns?: GitHubWorkflowRun[];
   status: string;
   errorMessage: string | null;
+}
+
+export interface DockerContainerItem {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  running: boolean;
+}
+
+export interface DockerSnapshot {
+  available: boolean;
+  runningCount: number;
+  totalCount: number;
+  containers: DockerContainerItem[];
+}
+
+export interface LogTailSnapshot {
+  filePath: string;
+  exists: boolean;
+  errorCount: number;
+  warnCount: number;
+  lines: string[];
+}
+
+export interface PromptSnippet {
+  id: string;
+  title: string;
+  category: string;
+  body: string;
+}
+
+export interface PickedColor {
+  hex: string;
+  rgb: string;
+  tailwind: string;
+  r: number;
+  g: number;
+  b: number;
 }
 
 export interface SystemMetrics {
@@ -125,6 +211,10 @@ export interface WidgetTelemetrySnapshot {
   system: SystemMetrics;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
+  ports: PortsSnapshot;
+  git: GitWorkspaceStatus | null;
+  docker: DockerSnapshot;
+  logs: LogTailSnapshot;
 }
 
 export interface QuickNote {
@@ -136,6 +226,14 @@ export interface QuickNote {
 
 export type ActivePopover =
   | "agents"
+  | "vibe"
+  | "ports"
+  | "git"
+  | "snippets"
+  | "eyedropper"
+  | "logs"
+  | "docker"
+  | "hub"
   | "system"
   | "weather"
   | "github"
@@ -154,6 +252,136 @@ export type AgentStatus =
 
 export type StatusConfidence = "confirmed" | "inferred";
 
+export interface ProviderCapabilities {
+  sessionDiscovery: boolean;
+  activityTracking: boolean;
+  toolEvents: boolean;
+  approvalDetection: boolean;
+  remoteApproval: boolean;
+  completionDetection: boolean;
+  errorReporting: boolean;
+  projectIdentification: boolean;
+  taskSubmission: boolean;
+  cancellation: boolean;
+  focusDesktopApp: boolean;
+  mechanism: string;
+}
+
+export interface PendingApprovalItem {
+  id: string;
+  sessionId: string;
+  provider: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  workspacePath?: string | null;
+  toolName: string;
+  summary: string;
+  canRemoteDecide: boolean;
+  createdAt: string;
+}
+
+export type DeviceRole =
+  | "read_only"
+  | "qa_writer"
+  | "macro_runner"
+  | "approver";
+
+export interface CompanionDeviceInfo {
+  id: string;
+  name: string;
+  deviceType: string;
+  role: DeviceRole;
+  createdAt: string;
+  lastSeenAt: string;
+  revoked: boolean;
+}
+
+export interface QaIssueItem {
+  id: string;
+  projectId: string;
+  projectName?: string | null;
+  sessionId?: string | null;
+  title: string;
+  severity: string;
+  notes: string;
+  attachmentId?: string | null;
+  annotationsJson?: string | null;
+  taskId?: string | null;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  timestamp: string;
+  actor: string;
+  deviceId?: string | null;
+  action: string;
+  workspacePath?: string | null;
+  outcome: string;
+}
+
+export type SafeMacroKind =
+  | "run_tests"
+  | "build_project"
+  | "git_status"
+  | "git_wip_checkpoint"
+  | "focus_project"
+  | "view_latest_error"
+  | "start_focus_timer"
+  | "stop_focus_timer"
+  | "capture_bug_report"
+  | "refresh_agent_status";
+
+export interface MacroTileConfig {
+  id: string;
+  label: string;
+  kind: SafeMacroKind;
+  workspacePath?: string | null;
+  requiresConfirm: boolean;
+  sortOrder: number;
+}
+
+export interface MacroExecResult {
+  macroId: string;
+  ok: boolean;
+  summary: string;
+  outputTail: string;
+}
+
+export interface FirewallStatus {
+  rulePresent: boolean;
+  port: number;
+  setupHint: string;
+}
+
+export interface CompanionHostStatus {
+  enabled: boolean;
+  running: boolean;
+  bindUrl?: string | null;
+  lanIp?: string | null;
+  port: number;
+  certFingerprint?: string | null;
+  mdnsActive: boolean;
+  firewall?: FirewallStatus;
+  lastError?: string | null;
+}
+
+export interface PairingSessionInfo {
+  pairCode: string;
+  joinUrl: string;
+  qrSvg: string;
+  certFingerprint: string;
+  expiresInSecs: number;
+}
+
+export interface PendingPairRequest {
+  reqId: string;
+  deviceName: string;
+  deviceType: string;
+  requestedRole: DeviceRole;
+  expiresEpoch: number;
+}
+
 export interface AgentSession {
   id: string;
   provider: string;
@@ -165,6 +393,7 @@ export interface AgentSession {
   currentTask?: string | null;
   startedAt: string;
   lastEventAt: string;
+  capabilities?: ProviderCapabilities;
 }
 
 export interface AgentProject {
@@ -202,6 +431,7 @@ export interface ProviderHookStatus {
   installed: boolean;
   supportsApproval: boolean;
   notes: string;
+  capabilities?: ProviderCapabilities;
 }
 
 export interface AgentCenterSnapshot {
@@ -209,6 +439,8 @@ export interface AgentCenterSnapshot {
   projects: AgentProject[];
   tasks: AgentTask[];
   analytics: AgentAnalyticsSummary;
+  pendingApprovals?: PendingApprovalItem[];
+  qaIssues?: QaIssueItem[];
 }
 
 export interface PanelState {

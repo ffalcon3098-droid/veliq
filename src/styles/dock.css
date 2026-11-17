@@ -1370,3 +1370,350 @@ body,
   border-color: rgba(248, 113, 113, 0.45);
   color: #fca5a5;
 }
+
+/* Independent Agent Center Edge Panel & Deep Vibe UI */
+.agent-edge-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(15, 18, 25, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+.agent-edge-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-edge-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-edge-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.agent-edge-subtitle {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.is-active-pin {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.agent-edge-banner {
+  font-size: 11px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #bae6fd;
+}
+
+.agent-project-chips,
+.vibe-ambient-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.agent-proj-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.agent-proj-chip.is-selected {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #f8fafc;
+}
+
+.agent-edge-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.agent-edge-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.agent-edge-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-provider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-provider-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.agent-provider-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-project-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.agent-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agent-dev-card,
+.agent-vibe-hero {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-vibe-hero.is-running {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.07);
+}
+
+.vibe-clock-readout {
+  font-size: 30px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.vibe-main-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.2);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vibe-main-btn.is-stop {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.18);
+}
+
+.vibe-ambient-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.agent-analytics-split {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.agent-git-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.agent-git-path-row {
+  display: flex;
+  gap: 6px;
+}
+
+.agent-ports-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.agent-port-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.agent-port-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.agent-hooks-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.widget-pill-vibe.is-vibe-running {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.settings-input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+
+.snippet-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.eyedropper-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.eyedropper-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.eyedropper-vals {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  flex: 1;
+}
+
+.log-tail-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 10px;
+  line-height: 1.4;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.gh-ci-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.gh-ci-dot.is-ok {
+  background: #4ade80;
+}
+
+.gh-ci-dot.is-fail {
+  background: #f87171;
+}
+
+.gh-ci-dot.is-run {
+  background: #fbbf24;
+}
+
+.companion-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+}
+
+.companion-qr-img {
+  width: 156px;
+  height: 156px;
+  display: block;
+}
+
+.companion-pair-alert {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.companion-fp-code {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 9.5px;
+  word-break: break-all;
+  color: #94a3b8;
+}

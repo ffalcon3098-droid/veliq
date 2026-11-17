@@ -18,6 +18,8 @@ export const DockShell: React.FC = () => {
     notes,
     pomodoroSeconds,
     pomodoroRunning,
+    vibeActive,
+    vibeSeconds,
     agentSnapshot,
     statusMessage,
     activateAppGroup,
@@ -25,6 +27,7 @@ export const DockShell: React.FC = () => {
     reorderPinned,
     setSettingsOpen,
     setActivePopover,
+    toggleAgentCenter,
     mediaControl,
     openStartMenu,
     syncContentWidth,
@@ -98,6 +101,13 @@ export const DockShell: React.FC = () => {
     telemetry.system.batteryPercent,
     telemetry.weather.status,
     telemetry.github.events.length,
+    telemetry.ports.ports.length,
+    telemetry.git?.branch,
+    telemetry.git?.dirtyCount,
+    telemetry.docker.runningCount,
+    telemetry.docker.totalCount,
+    telemetry.logs.errorCount,
+    vibeActive,
     agentSnapshot.analytics.workingCount,
     agentSnapshot.analytics.needsApprovalCount,
     agentSnapshot.analytics.doneCount,
@@ -178,10 +188,17 @@ export const DockShell: React.FC = () => {
               system={telemetry.system}
               weather={telemetry.weather}
               github={telemetry.github}
+              ports={telemetry.ports}
+              git={telemetry.git}
+              docker={telemetry.docker}
+              logs={telemetry.logs}
               activePopover={activePopover}
               pomodoroSeconds={pomodoroSeconds}
               pomodoroRunning={pomodoroRunning}
+              vibeActive={vibeActive}
+              vibeSeconds={vibeSeconds}
               openNotesCount={openNotesCount}
+              onOpenAgentCenter={() => toggleAgentCenter()}
               onTogglePopover={setActivePopover}
               onMediaControl={mediaControl}
             />

@@ -1,3 +1,4 @@
+use crate::agents::adapters::capabilities_for_provider;
 use crate::agents::model::ProviderHookStatus;
 use serde_json::{json, Value};
 use std::fs;
@@ -26,13 +27,17 @@ fn user_home() -> PathBuf {
 
 fn provider_config_path(home: &Path, provider: &str) -> Result<PathBuf, String> {
     match provider {
-        "antigravity" => Ok(home.join(".gemini").join("antigravity").join("hooks.json")),
+        "antigravity" => Ok(home.join(".gemini").join("config").join("hooks.json")),
         "claude-code" => Ok(home.join(".claude").join("settings.json")),
         "cursor" => Ok(home.join(".cursor").join("hooks.json")),
         "gemini-cli" => Ok(home.join(".gemini").join("settings.json")),
         "codex" => Ok(home.join(".codex").join("config.toml")),
         other => Err(format!("Unsupported hook provider: {other}")),
     }
+}
+
+fn legacy_antigravity_path(home: &Path) -> PathBuf {
+    home.join(".gemini").join("antigravity").join("hooks.json")
 }
 
 pub fn inspect_all_hooks() -> Vec<ProviderHookStatus> {
@@ -76,11 +81,20 @@ pub fn inspect_hooks_in_home(home: &Path, _dockctl_path: &str) -> Vec<ProviderHo
     defs.iter()
         .filter_map(|(id, display, supports_approval, notes)| {
             let path = provider_config_path(home, id).ok()?;
-            let exists = path.exists();
-            let installed = exists
+            let mut exists = path.exists();
+            let mut installed = exists
                 && fs::read_to_string(&path)
                     .map(|c| is_hook_installed_in_content(id, &c))
                     .unwrap_or(false);
+            if *id == "antigravity" && !installed {
+                let legacy = legacy_antigravity_path(home);
+                if legacy.exists() {
+                    exists = true;
+                    installed = fs::read_to_string(&legacy)
+                        .map(|c| is_hook_installed_in_content(id, &c))
+                        .unwrap_or(false);
+                }
+            }
             Some(ProviderHookStatus {
                 provider: (*id).to_string(),
                 display_name: (*display).to_string(),
@@ -89,6 +103,7 @@ pub fn inspect_hooks_in_home(home: &Path, _dockctl_path: &str) -> Vec<ProviderHo
                 installed,
                 supports_approval: *supports_approval,
                 notes: (*notes).to_string(),
+                capabilities: capabilities_for_provider(id),
             })
         })
         .collect()
@@ -212,6 +227,17 @@ pub fn install_hook_in_home(
 
 pub fn uninstall_hook_in_home(home: &Path, provider: &str) -> Result<(), String> {
     let path = provider_config_path(home, provider)?;
+    if provider == "antigravity" {
+        let legacy = legacy_antigravity_path(home);
+        if legacy.exists() {
+            let _ = backup_file_if_exists(&legacy);
+            let _ = update_json_file(&legacy, |root| {
+                if let Some(obj) = root.as_object_mut() {
+                    obj.remove("veliq-agent-center");
+                }
+            });
+        }
+    }
     if !path.exists() {
         return Ok(());
     }

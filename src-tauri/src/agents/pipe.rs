@@ -1,9 +1,13 @@
 use crate::agents::adapters::normalize_raw_payload;
-use crate::agents::model::{AgentCenterSnapshot, PipeRequest, PipeResponse, PIPE_NAME};
+use crate::agents::model::{
+    AgentCenterSnapshot, AgentEventType, PipeRequest, PipeResponse, PIPE_NAME,
+};
 use crate::agents::store::AgentStore;
+use crate::agents::PendingApprovalHub;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 use tracing::{debug, info, warn};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
@@ -23,6 +27,7 @@ use windows::Win32::System::Pipes::{
 
 pub fn start_pipe_server<F>(
     store: Arc<AgentStore>,
+    approval_hub: Arc<PendingApprovalHub>,
     shutdown: Arc<AtomicBool>,
     on_snapshot: F,
 ) where
@@ -32,6 +37,7 @@ pub fn start_pipe_server<F>(
     let sddl_wide: Vec<u16> = "D:(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)\0"
         .encode_utf16()
         .collect();
+    let on_snapshot = Arc::new(on_snapshot);
 
     thread::Builder::new()
         .name("veliq-agent-pipe".to_string())
@@ -59,7 +65,7 @@ pub fn start_pipe_server<F>(
                         PCWSTR(pipe_wide.as_ptr()),
                         PIPE_ACCESS_DUPLEX,
                         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                        8,
+                        32,
                         4096,
                         8192,
                         0,
@@ -94,12 +100,33 @@ pub fn start_pipe_server<F>(
                 }
 
                 if connected {
-                    handle_pipe_client(handle, &store, &on_snapshot);
-                }
-
-                unsafe {
-                    let _ = DisconnectNamedPipe(handle);
-                    let _ = CloseHandle(handle);
+                    // Hand client I/O + SQLite write off to a worker thread immediately so a slow
+                    // client never starves other AI agent hooks on `CreateNamedPipeW`.
+                    let raw_handle = handle.0 as isize;
+                    let worker_store = Arc::clone(&store);
+                    let worker_hub = Arc::clone(&approval_hub);
+                    let worker_cb = on_snapshot.clone();
+                    let spawn_res = thread::Builder::new()
+                        .name("veliq-pipe-client".to_string())
+                        .spawn(move || {
+                            let h = HANDLE(raw_handle as *mut _);
+                            handle_pipe_client(h, &worker_store, &worker_hub, &*worker_cb);
+                            unsafe {
+                                let _ = DisconnectNamedPipe(h);
+                                let _ = CloseHandle(h);
+                            }
+                        });
+                    if spawn_res.is_err() {
+                        unsafe {
+                            let _ = DisconnectNamedPipe(handle);
+                            let _ = CloseHandle(handle);
+                        }
+                    }
+                } else {
+                    unsafe {
+                        let _ = DisconnectNamedPipe(handle);
+                        let _ = CloseHandle(handle);
+                    }
                 }
             }
             info!("AI Agent Named Pipe server stopped");
@@ -107,8 +134,12 @@ pub fn start_pipe_server<F>(
         .expect("Failed to spawn veliq-agent-pipe thread");
 }
 
-fn handle_pipe_client<F>(handle: HANDLE, store: &AgentStore, on_snapshot: &F)
-where
+fn handle_pipe_client<F>(
+    handle: HANDLE,
+    store: &AgentStore,
+    approval_hub: &PendingApprovalHub,
+    on_snapshot: &F,
+) where
     F: Fn(AgentCenterSnapshot),
 {
     let mut payload_bytes = Vec::with_capacity(1024);
@@ -135,14 +166,72 @@ where
         Ok(PipeRequest::Ping) => PipeResponse {
             ok: true,
             message: Some("pong".into()),
+            data: None,
         },
-        Ok(PipeRequest::EmitRaw { provider, raw }) => {
-            match normalize_raw_payload(&provider, raw).and_then(|ev| store.record_event(ev)) {
-                Ok(snap) => {
+        Ok(PipeRequest::EmitRaw {
+            provider,
+            raw,
+            await_decision,
+        }) => {
+            match normalize_raw_payload(&provider, raw).and_then(|ev| {
+                let is_remote_apr = await_decision
+                    && ev.event_type == AgentEventType::ApprovalRequested
+                    && store.has_active_approver_device();
+                let mut approval_id: Option<String> = None;
+                let mut rx = None;
+                if is_remote_apr {
+                    let tool_name = ev
+                        .metadata
+                        .get("toolName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("tool")
+                        .to_string();
+                    let summary = ev
+                        .task_title
+                        .clone()
+                        .unwrap_or_else(|| format!("Approve {tool_name}"));
+                    if let Ok(item) = store.open_pending_approval(
+                        &ev.session_id,
+                        &ev.provider,
+                        ev.workspace_path.as_deref(),
+                        &tool_name,
+                        &summary,
+                        true,
+                        25,
+                    ) {
+                        rx = Some(approval_hub.register(&item.id));
+                        approval_id = Some(item.id);
+                    }
+                }
+                let snap = store.record_event(ev)?;
+                Ok((snap, approval_id, rx))
+            }) {
+                Ok((snap, approval_id, rx)) => {
                     on_snapshot(snap);
+                    let mut decision_data = None;
+                    if let (Some(aid), Some(receiver)) = (approval_id, rx) {
+                        match receiver.recv_timeout(Duration::from_secs(24)) {
+                            Ok(allow) => {
+                                let behavior = if allow { "allow" } else { "deny" };
+                                let _ = store.resolve_pending_approval(&aid, behavior);
+                                if let Ok(after) = store.snapshot() {
+                                    on_snapshot(after);
+                                }
+                                decision_data = Some(serde_json::json!({ "behavior": behavior }));
+                            }
+                            Err(_) => {
+                                approval_hub.cancel(&aid);
+                                let _ = store.resolve_pending_approval(&aid, "timeout_fallback");
+                                if let Ok(after) = store.snapshot() {
+                                    on_snapshot(after);
+                                }
+                            }
+                        }
+                    }
                     PipeResponse {
                         ok: true,
                         message: None,
+                        data: decision_data,
                     }
                 }
                 Err(err) => {
@@ -150,6 +239,7 @@ where
                     PipeResponse {
                         ok: false,
                         message: Some(err),
+                        data: None,
                     }
                 }
             }
@@ -160,11 +250,13 @@ where
                 PipeResponse {
                     ok: true,
                     message: None,
+                    data: None,
                 }
             }
             Err(err) => PipeResponse {
                 ok: false,
                 message: Some(err),
+                data: None,
             },
         },
         Ok(PipeRequest::TaskAdd {
@@ -177,11 +269,13 @@ where
                 PipeResponse {
                     ok: true,
                     message: None,
+                    data: None,
                 }
             }
             Err(err) => PipeResponse {
                 ok: false,
                 message: Some(err),
+                data: None,
             },
         },
         Ok(PipeRequest::TaskComplete { task_id }) => match store.toggle_task(&task_id) {
@@ -190,16 +284,40 @@ where
                 PipeResponse {
                     ok: true,
                     message: None,
+                    data: None,
                 }
             }
             Err(err) => PipeResponse {
                 ok: false,
                 message: Some(err),
+                data: None,
+            },
+        },
+        Ok(PipeRequest::TaskList { workspace_path }) => match store.snapshot() {
+            Ok(snap) => {
+                let tasks: Vec<_> = match workspace_path.as_deref() {
+                    Some(ws) if !ws.trim().is_empty() => {
+                        let pid = crate::agents::adapters::project_id_from_workspace(ws);
+                        snap.tasks.into_iter().filter(|t| t.project_id == pid).collect()
+                    }
+                    _ => snap.tasks,
+                };
+                PipeResponse {
+                    ok: true,
+                    message: None,
+                    data: serde_json::to_value(tasks).ok(),
+                }
+            }
+            Err(err) => PipeResponse {
+                ok: false,
+                message: Some(err),
+                data: None,
             },
         },
         Err(err) => PipeResponse {
             ok: false,
             message: Some(format!("Invalid pipe JSON: {err}")),
+            data: None,
         },
     };
 

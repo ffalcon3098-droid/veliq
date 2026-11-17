@@ -38,6 +38,7 @@ pub struct PanelState {
 pub struct DockSyncInput {
     pub settings: DockSettings,
     pub panel_state: PanelState,
+    pub agent_center_open: bool,
     pub manually_hidden: bool,
     pub content_logical_widths: HashMap<String, u32>,
     pub content_logical_heights: HashMap<String, u32>,
@@ -47,6 +48,7 @@ pub struct DockSyncInput {
 #[derive(Debug, Default)]
 pub struct SharedDockState {
     pub manually_hidden: bool,
+    pub agent_center_open: bool,
     pub panel_state: PanelState,
     pub content_logical_widths: HashMap<String, u32>,
     pub content_logical_heights: HashMap<String, u32>,
@@ -69,6 +71,7 @@ impl SharedDockState {
         DockSyncInput {
             settings,
             panel_state: self.panel_state.clone(),
+            agent_center_open: self.agent_center_open,
             manually_hidden: self.manually_hidden,
             content_logical_widths: self.content_logical_widths.clone(),
             content_logical_heights: self.content_logical_heights.clone(),
@@ -88,6 +91,8 @@ pub struct MainThreadDockRuntime {
     pub last_geometries: HashMap<String, (i32, i32, u32, u32)>,
     pub last_panel_geom: Option<(i32, i32, u32, u32)>,
     pub last_panel_open: bool,
+    pub last_agent_center_geom: Option<(i32, i32, u32, u32)>,
+    pub last_agent_center_open: bool,
     pub configured_dwm_hwnds: HashSet<isize>,
     pub is_auto_hidden: bool,
     pub is_fullscreen_hidden: bool,
@@ -175,6 +180,7 @@ impl MainThreadDockRuntime {
         }
 
         self.sync_panel_window(app, input, &monitors);
+        self.sync_agent_center_window(app, input, &monitors);
     }
 
     fn close_extra_dock_windows(&mut self, app: &AppHandle, active_count: usize) {
@@ -336,6 +342,79 @@ impl MainThreadDockRuntime {
             let _ = panel_win.show();
             self.ensure_dwm_clean(&panel_win);
             let _ = panel_win.set_focus();
+        }
+    }
+
+    fn sync_agent_center_window(
+        &mut self,
+        app: &AppHandle,
+        input: &DockSyncInput,
+        monitors: &[MonitorInfo],
+    ) {
+        let monitor = monitor_for_label(monitors, &input.settings, "dock");
+
+        if !input.agent_center_open {
+            self.last_agent_center_open = false;
+            if let Some(win) = app.get_webview_window("agent-center") {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.hide();
+                }
+            }
+            return;
+        }
+
+        let win = match app.get_webview_window("agent-center") {
+            Some(existing) => existing,
+            None => match create_agent_center_window(app, &monitor, input.settings.edge_panel_pinned) {
+                Some(created) => created,
+                None => return,
+            },
+        };
+        self.ensure_dwm_clean(&win);
+        let _ = win.set_always_on_top(input.settings.edge_panel_pinned);
+
+        let scale = monitor.scale_factor.max(1.0);
+        let mon_logical_w = (monitor.width as f64 / scale).floor();
+        let mon_logical_h = (monitor.height as f64 / scale).floor();
+        let logical_w = 408.0f64.min((mon_logical_w - 28.0).max(320.0));
+        let dock_clearance = if input.settings.auto_hide {
+            24.0
+        } else {
+            (input.settings.icon_size as f64 + 24.0).max(68.0)
+                + input.settings.bottom_margin as f64
+                + 24.0
+        };
+        let logical_h = (mon_logical_h - dock_clearance - 20.0).clamp(360.0, 860.0);
+
+        let phys_w = (logical_w * scale).round() as u32;
+        let phys_h = (logical_h * scale).round() as u32;
+        let pad = (12.0 * scale).round() as i32;
+
+        let target_x = if input.settings.edge_panel_side == "left" {
+            monitor.x + pad
+        } else {
+            monitor.x + monitor.width - phys_w as i32 - pad
+        };
+        let target_y = if input.settings.position == "top" {
+            (monitor.y + (dock_clearance * scale).round() as i32).min(monitor.y + monitor.height - phys_h as i32 - pad)
+        } else {
+            monitor.y + pad
+        };
+
+        let next_geom = (target_x, target_y, phys_w, phys_h);
+        if self.last_agent_center_geom != Some(next_geom) {
+            if let Ok(hwnd) = win.hwnd() {
+                set_webview_bounds_clean(&win, hwnd.0 as isize, target_x, target_y, phys_w, phys_h);
+                self.last_agent_center_geom = Some(next_geom);
+            }
+        }
+
+        let just_opened = !self.last_agent_center_open;
+        self.last_agent_center_open = true;
+        if just_opened || !win.is_visible().unwrap_or(false) {
+            let _ = win.show();
+            self.ensure_dwm_clean(&win);
+            let _ = win.set_focus();
         }
     }
 
@@ -555,6 +634,38 @@ fn create_panel_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<Webview
     }
 }
 
+fn create_agent_center_window(
+    app: &AppHandle,
+    monitor: &MonitorInfo,
+    always_on_top: bool,
+) -> Option<WebviewWindow> {
+    info!(x = monitor.x, y = monitor.y, "Creating agent-center Edge Panel window");
+    match WebviewWindowBuilder::new(
+        app,
+        "agent-center",
+        WebviewUrl::App("index.html?panel=agent-center".into()),
+    )
+    .title("veliq. Agent Center")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(always_on_top)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(true)
+    .visible(false)
+    .position(monitor.x as f64, monitor.y as f64)
+    .inner_size(408.0, 680.0)
+    .build()
+    {
+        Ok(w) => Some(w),
+        Err(err) => {
+            warn!(error = %err, "Failed to create agent-center window");
+            None
+        }
+    }
+}
+
 fn create_dock_window(
     app: &AppHandle,
     label: &str,
@@ -582,7 +693,7 @@ fn create_dock_window(
         "Creating dock window"
     );
     match WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-        .title("Windows Dock")
+        .title("veliq.")
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -767,6 +878,7 @@ mod tests {
                 ..DockSettings::default()
             },
             panel_state: PanelState::default(),
+            agent_center_open: false,
             manually_hidden: false,
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),
@@ -795,6 +907,7 @@ mod tests {
                 ..DockSettings::default()
             },
             panel_state: PanelState::default(),
+            agent_center_open: false,
             manually_hidden: false,
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),

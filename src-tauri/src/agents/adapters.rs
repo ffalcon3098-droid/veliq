@@ -1,5 +1,5 @@
 use crate::agents::model::{
-    now_iso_utc, AgentEvent, AgentEventType, AgentStatus, StatusConfidence,
+    now_iso_utc, AgentEvent, AgentEventType, AgentStatus, ProviderCapabilities, StatusConfidence,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -30,7 +30,10 @@ fn pick_str<'a>(val: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 fn extract_workspace(raw: &Value) -> Option<String> {
-    if let Some(s) = pick_str(raw, &["workspacePath", "workspace_path", "cwd", "projectPath"]) {
+    if let Some(s) = pick_str(
+        raw,
+        &["workspacePath", "workspace_path", "cwd", "projectPath", "workdir"],
+    ) {
         return Some(s.to_string());
     }
     for arr_key in ["workspacePaths", "workspace_roots", "workspaceFolders"] {
@@ -78,6 +81,124 @@ fn sanitize_task_label(raw_label: Option<&str>, fallback: &str) -> Option<String
         Some(format!("{truncated}..."))
     } else {
         Some(single_line.to_string())
+    }
+}
+
+/// Declares documented, non-simulated integration capabilities for each AI provider.
+pub fn capabilities_for_provider(provider: &str) -> ProviderCapabilities {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "claude-code" | "claude" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: true,
+            remote_approval: true,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: false,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Claude Code Lifecycle & PermissionRequest decision hooks".into(),
+        },
+        "antigravity" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: false,
+            remote_approval: false,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: true,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Antigravity lifecycle hooks + dockctl MCP task server".into(),
+        },
+        "cursor" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: false,
+            remote_approval: false,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: false,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Cursor Agent hooks (~/.cursor/hooks.json)".into(),
+        },
+        "gemini-cli" | "gemini" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: true,
+            remote_approval: false,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: false,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Gemini CLI hooks (Notification alert; terminal approval required)".into(),
+        },
+        "codex-app-server" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: true,
+            remote_approval: true,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: true,
+            cancellation: true,
+            focus_desktop_app: true,
+            mechanism: "Managed Codex App Server JSON-RPC stream".into(),
+        },
+        "codex" | "codex-cli" => ProviderCapabilities {
+            session_discovery: false,
+            activity_tracking: false,
+            tool_events: false,
+            approval_detection: false,
+            remote_approval: false,
+            completion_detection: true,
+            error_reporting: false,
+            project_identification: true,
+            task_submission: false,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Codex CLI notify (turn completion only; read-only)".into(),
+        },
+        "freeforge" => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: true,
+            remote_approval: true,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: true,
+            cancellation: true,
+            focus_desktop_app: true,
+            mechanism: "FreeForge direct extension IPC".into(),
+        },
+        _ => ProviderCapabilities {
+            session_discovery: true,
+            activity_tracking: true,
+            tool_events: true,
+            approval_detection: false,
+            remote_approval: false,
+            completion_detection: true,
+            error_reporting: true,
+            project_identification: true,
+            task_submission: false,
+            cancellation: false,
+            focus_desktop_app: true,
+            mechanism: "Generic dockctl event bridge (monitoring only)".into(),
+        },
     }
 }
 
@@ -144,8 +265,10 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
     )
     .unwrap_or("heartbeat");
 
-    let workspace_path = extract_workspace(&raw);
+    let params_val = raw.get("params").unwrap_or(&raw);
+    let workspace_path = extract_workspace(&raw).or_else(|| extract_workspace(params_val));
     let project_id = pick_str(&raw, &["projectId", "project_id"])
+        .or_else(|| pick_str(params_val, &["projectId", "project_id"]))
         .map(str::to_string)
         .or_else(|| workspace_path.as_deref().map(project_id_from_workspace));
 
@@ -160,6 +283,7 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
             "threadId",
         ],
     )
+    .or_else(|| pick_str(params_val, &["threadId", "sessionId", "session_id"]))
     .map(str::to_string)
     .or_else(|| {
         project_id
@@ -168,8 +292,10 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
     })
     .unwrap_or_else(|| format!("{provider}-default"));
 
-    let tool_name = pick_str(&raw, &["tool_name", "toolName", "stepType"]);
-    let explicit_task = pick_str(&raw, &["taskTitle", "task_title", "title", "statusText"]);
+    let tool_name = pick_str(&raw, &["tool_name", "toolName", "stepType"])
+        .or_else(|| pick_str(params_val, &["toolName", "tool_name", "itemType"]));
+    let explicit_task = pick_str(&raw, &["taskTitle", "task_title", "title", "statusText"])
+        .or_else(|| pick_str(params_val, &["justification", "title"]));
     let notif_type = pick_str(&raw, &["notification_type", "notificationType"]);
 
     let (event_type, default_label) = match provider.as_str() {
@@ -177,7 +303,7 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
         "antigravity" => map_antigravity_event(hook_name, tool_name),
         "cursor" => map_cursor_event(hook_name, tool_name),
         "gemini-cli" | "gemini" => map_gemini_event(hook_name, notif_type, tool_name),
-        "codex" | "codex-cli" => map_codex_event(hook_name, tool_name),
+        "codex" | "codex-cli" | "codex-app-server" => map_codex_event(hook_name, tool_name),
         _ => map_generic_event(hook_name, tool_name),
     };
 
@@ -186,6 +312,9 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
     let mut metadata = HashMap::new();
     if let Some(model) = pick_str(&raw, &["model", "modelName"]) {
         metadata.insert("model".to_string(), Value::String(model.to_string()));
+    }
+    if let Some(tool) = tool_name {
+        metadata.insert("toolName".to_string(), Value::String(tool.to_string()));
     }
     metadata.insert(
         "rawEvent".to_string(),
@@ -323,6 +452,13 @@ fn map_codex_event(hook_name: &str, tool_name: Option<&str>) -> (AgentEventType,
             (AgentEventType::TurnFinished, Some("Codex turn completed".into()))
         }
         "turn/started" => (AgentEventType::TurnStarted, Some("Codex turn running".into())),
+        "turn/cancelled" | "turn/interrupted" => {
+            (AgentEventType::SessionEnded, Some("Codex turn cancelled".into()))
+        }
+        "item/commandExecution/requestApproval" | "item/fileEdit/requestApproval" => (
+            AgentEventType::ApprovalRequested,
+            Some(format!("Codex approval: {}", tool_name.unwrap_or("action"))),
+        ),
         "item/started" => (
             AgentEventType::ToolStarted,
             Some(format!("Codex {}", tool_name.unwrap_or("step"))),
@@ -421,5 +557,31 @@ mod tests {
             status_transition(ev.event_type, None),
             (AgentStatus::Done, StatusConfidence::Confirmed)
         );
+        let cli_caps = capabilities_for_provider("codex");
+        assert!(!cli_caps.approval_detection);
+        assert!(!cli_caps.remote_approval);
+        assert!(!cli_caps.cancellation);
+
+        let claude_caps = capabilities_for_provider("claude-code");
+        assert!(claude_caps.approval_detection);
+        assert!(claude_caps.remote_approval);
+
+        // Managed Codex App Server JSON-RPC requestApproval + nested params
+        let app_srv = normalize_raw_payload(
+            "codex-app-server",
+            json!({
+                "id": 42,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "threadId": "thr-1",
+                    "workdir": "C:\\dev\\veliq",
+                    "justification": "Run test suite"
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(app_srv.event_type, AgentEventType::ApprovalRequested);
+        assert_eq!(app_srv.session_id, "thr-1");
+        assert_eq!(app_srv.workspace_path.as_deref(), Some("C:\\dev\\veliq"));
     }
 }

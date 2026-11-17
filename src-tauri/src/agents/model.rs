@@ -123,6 +123,193 @@ pub struct AgentEvent {
     pub metadata: HashMap<String, serde_json::Value>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCapabilities {
+    pub session_discovery: bool,
+    pub activity_tracking: bool,
+    pub tool_events: bool,
+    pub approval_detection: bool,
+    pub remote_approval: bool,
+    pub completion_detection: bool,
+    pub error_reporting: bool,
+    pub project_identification: bool,
+    pub task_submission: bool,
+    pub cancellation: bool,
+    pub focus_desktop_app: bool,
+    pub mechanism: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingApprovalItem {
+    pub id: String,
+    pub session_id: String,
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    pub tool_name: String,
+    pub summary: String,
+    pub can_remote_decide: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceRole {
+    ReadOnly,
+    QaWriter,
+    MacroRunner,
+    Approver,
+}
+
+impl DeviceRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::QaWriter => "qa_writer",
+            Self::MacroRunner => "macro_runner",
+            Self::Approver => "approver",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s {
+            "qa_writer" => Self::QaWriter,
+            "macro_runner" => Self::MacroRunner,
+            "approver" => Self::Approver,
+            _ => Self::ReadOnly,
+        }
+    }
+
+    pub fn can_write_qa(&self) -> bool {
+        matches!(self, Self::QaWriter | Self::MacroRunner | Self::Approver)
+    }
+
+    pub fn can_run_macros(&self) -> bool {
+        matches!(self, Self::MacroRunner | Self::Approver)
+    }
+
+    pub fn can_decide_approvals(&self) -> bool {
+        matches!(self, Self::Approver)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub device_type: String, // "tablet" | "phone" | "web"
+    pub role: DeviceRole,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaIssueItem {
+    pub id: String,
+    pub project_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub title: String,
+    pub severity: String, // "low" | "medium" | "high" | "critical"
+    pub notes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotations_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLogEntry {
+    pub id: i64,
+    pub timestamp: String,
+    pub actor: String, // "desktop" | device name
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    pub outcome: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SafeMacroKind {
+    RunTests,
+    BuildProject,
+    GitStatus,
+    GitWipCheckpoint,
+    FocusProject,
+    ViewLatestError,
+    StartFocusTimer,
+    StopFocusTimer,
+    CaptureBugReport,
+    RefreshAgentStatus,
+}
+
+impl SafeMacroKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::RunTests => "run_tests",
+            Self::BuildProject => "build_project",
+            Self::GitStatus => "git_status",
+            Self::GitWipCheckpoint => "git_wip_checkpoint",
+            Self::FocusProject => "focus_project",
+            Self::ViewLatestError => "view_latest_error",
+            Self::StartFocusTimer => "start_focus_timer",
+            Self::StopFocusTimer => "stop_focus_timer",
+            Self::CaptureBugReport => "capture_bug_report",
+            Self::RefreshAgentStatus => "refresh_agent_status",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s {
+            "run_tests" => Some(Self::RunTests),
+            "build_project" => Some(Self::BuildProject),
+            "git_status" => Some(Self::GitStatus),
+            "git_wip_checkpoint" => Some(Self::GitWipCheckpoint),
+            "focus_project" => Some(Self::FocusProject),
+            "view_latest_error" => Some(Self::ViewLatestError),
+            "start_focus_timer" => Some(Self::StartFocusTimer),
+            "stop_focus_timer" => Some(Self::StopFocusTimer),
+            "capture_bug_report" => Some(Self::CaptureBugReport),
+            "refresh_agent_status" => Some(Self::RefreshAgentStatus),
+            _ => None,
+        }
+    }
+
+    pub fn default_requires_confirm(&self) -> bool {
+        matches!(self, Self::GitWipCheckpoint | Self::BuildProject)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroTileConfig {
+    pub id: String,
+    pub label: String,
+    pub kind: SafeMacroKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    pub requires_confirm: bool,
+    pub sort_order: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSession {
@@ -140,6 +327,7 @@ pub struct AgentSession {
     pub current_task: Option<String>,
     pub started_at: String,
     pub last_event_at: String,
+    pub capabilities: ProviderCapabilities,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +375,7 @@ pub struct ProviderHookStatus {
     pub installed: bool,
     pub supports_approval: bool,
     pub notes: String,
+    pub capabilities: ProviderCapabilities,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -196,6 +385,10 @@ pub struct AgentCenterSnapshot {
     pub projects: Vec<AgentProject>,
     pub tasks: Vec<AgentTask>,
     pub analytics: AgentAnalyticsSummary,
+    #[serde(default)]
+    pub pending_approvals: Vec<PendingApprovalItem>,
+    #[serde(default)]
+    pub qa_issues: Vec<QaIssueItem>,
 }
 
 /// Wire protocol accepted over the Windows Named Pipe (`\\.\pipe\veliq-agent-events`).
@@ -206,6 +399,8 @@ pub enum PipeRequest {
     EmitRaw {
         provider: String,
         raw: serde_json::Value,
+        #[serde(default)]
+        await_decision: bool,
     },
     EmitEvent {
         event: AgentEvent,
@@ -219,6 +414,10 @@ pub enum PipeRequest {
     TaskComplete {
         task_id: String,
     },
+    TaskList {
+        #[serde(default)]
+        workspace_path: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +426,8 @@ pub struct PipeResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 pub fn now_epoch_secs() -> i64 {
