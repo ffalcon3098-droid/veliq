@@ -71,6 +71,7 @@ const DEFAULT_SETTINGS: DockSettings = {
   companionLanAccess: true,
   companionPort: 47832,
   companionMdnsEnabled: true,
+  companionAllowRemoteApprovals: false,
   enabledWidgets: ["agents", "system", "weather", "media", "pomodoro", "notes"],
   pinnedApps: [],
 };

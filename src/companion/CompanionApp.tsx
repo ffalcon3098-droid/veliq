@@ -54,6 +54,47 @@ function formatMins(secs: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
+const AuthQaImage: React.FC<{
+  attachmentId: string;
+  token: string;
+  alt: string;
+}> = ({ attachmentId, token, alt }) => {
+  const [srcUrl, setSrcUrl] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    let objUrl = "";
+    fetch(`/api/qa/attachments/${encodeURIComponent(attachmentId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objUrl = URL.createObjectURL(blob);
+        setSrcUrl(objUrl);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [attachmentId, token]);
+
+  if (!srcUrl) return null;
+  return (
+    <img
+      src={srcUrl}
+      alt={alt}
+      style={{
+        width: "100%",
+        maxHeight: 180,
+        objectFit: "cover",
+        borderRadius: 10,
+      }}
+    />
+  );
+};
+
 export const CompanionApp: React.FC = () => {
   const queryPairCode = useMemo(
     () => new URLSearchParams(window.location.search).get("pair") ?? "",
@@ -309,11 +350,18 @@ export const CompanionApp: React.FC = () => {
     );
   };
 
-  const handleDecideApproval = async (approvalId: string, allow: boolean) => {
-    const res = await authFetch(`/api/approvals/${encodeURIComponent(approvalId)}/decide`, {
+  const handleDecideApproval = async (
+    apr: { id: string; sessionId: string; provider: string },
+    allow: boolean
+  ) => {
+    const res = await authFetch(`/api/approvals/${encodeURIComponent(apr.id)}/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ allow }),
+      body: JSON.stringify({
+        allow,
+        expectedSessionId: apr.sessionId,
+        expectedProvider: apr.provider,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -646,14 +694,14 @@ export const CompanionApp: React.FC = () => {
                       <button
                         type="button"
                         className="cmp-btn cmp-btn-approve"
-                        onClick={() => handleDecideApproval(apr.id, true)}
+                        onClick={() => handleDecideApproval(apr, true)}
                       >
                         <Check size={14} /> Approve
                       </button>
                       <button
                         type="button"
                         className="cmp-btn cmp-btn-danger"
-                        onClick={() => handleDecideApproval(apr.id, false)}
+                        onClick={() => handleDecideApproval(apr, false)}
                       >
                         <X size={14} /> Deny
                       </button>
@@ -785,14 +833,14 @@ export const CompanionApp: React.FC = () => {
                       <button
                         type="button"
                         className="cmp-btn cmp-btn-approve"
-                        onClick={() => handleDecideApproval(apr.id, true)}
+                        onClick={() => handleDecideApproval(apr, true)}
                       >
                         Approve
                       </button>
                       <button
                         type="button"
                         className="cmp-btn cmp-btn-danger"
-                        onClick={() => handleDecideApproval(apr.id, false)}
+                        onClick={() => handleDecideApproval(apr, false)}
                       >
                         Deny
                       </button>
@@ -985,17 +1033,10 @@ export const CompanionApp: React.FC = () => {
                 </div>
                 {q.notes && <span className="cmp-muted">{q.notes}</span>}
                 {q.attachmentId && (
-                  <img
-                    src={`/api/qa/attachments/${encodeURIComponent(
-                      q.attachmentId
-                    )}?token=${encodeURIComponent(token)}`}
+                  <AuthQaImage
+                    attachmentId={q.attachmentId}
+                    token={token}
                     alt={q.title}
-                    style={{
-                      width: "100%",
-                      maxHeight: 180,
-                      objectFit: "cover",
-                      borderRadius: 10,
-                    }}
                   />
                 )}
               </div>

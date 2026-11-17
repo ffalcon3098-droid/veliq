@@ -1,9 +1,9 @@
-use crate::agents::model::{AgentCenterSnapshot, AuditLogEntry, CompanionDeviceInfo, DeviceRole, MacroTileConfig};
 use crate::agents::adapters::normalize_raw_payload;
+use crate::agents::model::{AgentCenterSnapshot, AuditLogEntry, CompanionDeviceInfo, DeviceRole, MacroTileConfig};
+use crate::agents::store::ApprovalClaimError;
+use crate::commands::AppState;
 use crate::companion::macros::{execute_safe_macro, MacroExecResult};
 use crate::companion::pairing::{csprng_hex, PairPollResponse, PairingCoordinator};
-use crate::commands::AppState;
-use crate::events::{emit_agents_updated, emit_widgets_updated};
 use crate::widgets::WidgetTelemetrySnapshot;
 use crate::windows::activation;
 use axum::body::Body;
@@ -15,22 +15,76 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::AppHandle;
 use tokio::sync::broadcast;
+
+pub trait CompanionUiBridge: Send + Sync {
+    fn emit_agents(&self, snap: &AgentCenterSnapshot);
+    fn emit_companion(&self);
+    fn emit_widgets(&self, snap: &WidgetTelemetrySnapshot);
+    fn emit_vibe_toggled(&self);
+    fn load_embedded_asset(&self, clean_rel_path: &str) -> Option<Vec<u8>>;
+}
 
 #[derive(Clone)]
 pub struct CompanionServerState {
-    pub app: AppHandle,
+    pub ui_bridge: Option<Arc<dyn CompanionUiBridge>>,
     pub app_state: Arc<AppState>,
     pub pairing: Arc<PairingCoordinator>,
     pub ws_tx: broadcast::Sender<String>,
     pub pair_rate: Arc<Mutex<VecDeque<Instant>>>,
+    pub auth_fail_rate: Arc<Mutex<VecDeque<Instant>>>,
+    pub active_ws_devices: Arc<Mutex<HashMap<String, usize>>>,
     pub dev_dist_dir: Option<PathBuf>,
+}
+
+impl CompanionServerState {
+    fn emit_agents(&self, snap: &AgentCenterSnapshot) {
+        if let Some(ref b) = self.ui_bridge {
+            b.emit_agents(snap);
+        }
+    }
+
+    fn emit_companion(&self) {
+        if let Some(ref b) = self.ui_bridge {
+            b.emit_companion();
+        }
+    }
+
+    fn emit_widgets(&self, snap: &WidgetTelemetrySnapshot) {
+        if let Some(ref b) = self.ui_bridge {
+            b.emit_widgets(snap);
+        }
+    }
+
+    fn is_device_ws_connected(&self, device_id: &str) -> bool {
+        self.active_ws_devices
+            .lock()
+            .map(|g| g.get(device_id).copied().unwrap_or(0) > 0)
+            .unwrap_or(false)
+    }
+}
+
+struct WsActiveGuard {
+    map: Arc<Mutex<HashMap<String, usize>>>,
+    device_id: String,
+}
+
+impl Drop for WsActiveGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.map.lock() {
+            if let Some(cnt) = guard.get_mut(&self.device_id) {
+                *cnt = cnt.saturating_sub(1);
+                if *cnt == 0 {
+                    guard.remove(&self.device_id);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +135,8 @@ pub struct TaskCreateBody {
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalDecisionBody {
     pub allow: bool,
+    pub expected_session_id: Option<String>,
+    pub expected_provider: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -142,18 +198,68 @@ fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
     val.strip_prefix("Bearer ").map(str::trim)
 }
 
+fn verify_same_origin(headers: &HeaderMap) -> Result<(), Response> {
+    let Some(origin_raw) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return Ok(());
+    };
+    let origin_auth = origin_raw
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| origin_raw.trim().strip_prefix("http://"))
+        .map(|s| s.split('/').next().unwrap_or(s).to_ascii_lowercase());
+    let host_auth = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase());
+    match (origin_auth, host_auth) {
+        (Some(orig), Some(host)) if !orig.is_empty() && orig == host => Ok(()),
+        _ => Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-origin request rejected" })),
+        )
+            .into_response()),
+    }
+}
+
+fn check_auth_rate_limited(state: &CompanionServerState) -> Result<(), Response> {
+    if let Ok(mut guard) = state.auth_fail_rate.lock() {
+        let now = Instant::now();
+        while guard.front().map(|t| now.duration_since(*t).as_secs() > 30).unwrap_or(false) {
+            guard.pop_front();
+        }
+        if guard.len() >= 30 {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "Too many failed authentication attempts; wait 30s" })),
+            )
+                .into_response());
+        }
+    }
+    Ok(())
+}
+
+fn record_auth_failure(state: &CompanionServerState) {
+    if let Ok(mut guard) = state.auth_fail_rate.lock() {
+        guard.push_back(Instant::now());
+    }
+}
+
 fn auth_device(
     headers: &HeaderMap,
     state: &CompanionServerState,
 ) -> Result<CompanionDeviceInfo, Response> {
+    check_auth_rate_limited(state)?;
     let Some(tok) = extract_bearer(headers) else {
+        record_auth_failure(state);
         return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "Missing bearer token" }))).into_response());
     };
-    state
-        .app_state
-        .agent_store
-        .authenticate_device_token(tok)
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized or revoked device" }))).into_response())
+    match state.app_state.agent_store.authenticate_device_token(tok) {
+        Some(dev) => Ok(dev),
+        None => {
+            record_auth_failure(state);
+            Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized or revoked device" }))).into_response())
+        }
+    }
 }
 
 pub fn is_valid_attachment_id(id: &str) -> bool {
@@ -189,8 +295,10 @@ fn load_frontend_asset(state: &CompanionServerState, rel_path: &str) -> Option<V
     if clean.is_empty() || clean.contains("..") || clean.contains('\\') {
         return None;
     }
-    if let Some(asset) = state.app.asset_resolver().get(clean.to_string()) {
-        return Some(asset.bytes.to_vec());
+    if let Some(ref bridge) = state.ui_bridge {
+        if let Some(bytes) = bridge.load_embedded_asset(clean) {
+            return Some(bytes);
+        }
     }
     if let Some(ref dist_dir) = state.dev_dist_dir {
         let candidate = dist_dir.join(clean);
@@ -227,9 +335,13 @@ async fn serve_companion_asset(
 }
 
 async fn handle_pair_request(
+    headers: HeaderMap,
     State(state): State<CompanionServerState>,
     Json(body): Json<PairSubmitBody>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     // Simple sliding rate limit: max 12 pairing requests per 30 seconds
     if let Ok(mut guard) = state.pair_rate.lock() {
         let now = Instant::now();
@@ -253,7 +365,7 @@ async fn handle_pair_request(
         body.requested_role,
     ) {
         Ok(pending) => {
-            crate::companion::emit_companion_changed(&state.app);
+            state.emit_companion();
             (StatusCode::OK, Json(pending)).into_response()
         }
         Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
@@ -307,17 +419,33 @@ async fn handle_get_snapshot(
     }
 }
 
+fn is_allowed_note_or_known_workspace(state: &CompanionServerState, ws: &str) -> bool {
+    let trimmed = ws.trim();
+    trimmed.eq_ignore_ascii_case("general")
+        || state.app_state.agent_store.has_known_workspace(trimmed)
+}
+
 async fn handle_create_task(
     headers: HeaderMap,
     State(state): State<CompanionServerState>,
     Json(body): Json<TaskCreateBody>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
     };
     if !device.role.can_write_qa() {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks task/QA permission" }))).into_response();
+    }
+    if !is_allowed_note_or_known_workspace(&state, &body.workspace_path) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Workspace is not in the authorized project registry" })),
+        )
+            .into_response();
     }
     let prov = body.source_provider.as_deref().unwrap_or("companion");
     match state
@@ -333,7 +461,7 @@ async fn handle_create_task(
                 Some(&body.workspace_path),
                 &body.title,
             );
-            emit_agents_updated(&state.app, &snap);
+            state.emit_agents(&snap);
             let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
             (StatusCode::OK, Json(snap)).into_response()
         }
@@ -346,6 +474,9 @@ async fn handle_toggle_task(
     headers: HeaderMap,
     State(state): State<CompanionServerState>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -359,7 +490,7 @@ async fn handle_toggle_task(
                 .app_state
                 .agent_store
                 .record_audit(&device.name, Some(&device.id), "task:toggle", None, &task_id);
-            emit_agents_updated(&state.app, &snap);
+            state.emit_agents(&snap);
             let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
             (StatusCode::OK, Json(snap)).into_response()
         }
@@ -373,6 +504,9 @@ async fn handle_decide_approval(
     State(state): State<CompanionServerState>,
     Json(body): Json<ApprovalDecisionBody>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -384,21 +518,69 @@ async fn handle_decide_approval(
         )
             .into_response();
     }
-    let delivered = state.app_state.approval_hub.decide(&approval_id, body.allow);
-    let label = if body.allow { "allow" } else { "deny" };
-    let _ = state
+    let remote_enabled = state
         .app_state
-        .agent_store
-        .resolve_pending_approval(&approval_id, label);
+        .settings
+        .read()
+        .map(|s| s.companion_allow_remote_approvals)
+        .unwrap_or(false);
+    if !remote_enabled {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Remote approvals are disabled in desktop settings" })),
+        )
+            .into_response();
+    }
+    if !state.is_device_ws_connected(&device.id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Approver device must have an active Companion WebSocket connection" })),
+        )
+            .into_response();
+    }
+
+    let label = if body.allow { "allow" } else { "deny" };
+    let claimed = match state.app_state.agent_store.claim_pending_approval(
+        &approval_id,
+        label,
+        body.expected_session_id.as_deref(),
+        body.expected_provider.as_deref(),
+        true,
+    ) {
+        Ok(item) => item,
+        Err(ApprovalClaimError::NotFound) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "Approval request not found" }))).into_response();
+        }
+        Err(ApprovalClaimError::AlreadyDecided) => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Approval already decided" }))).into_response();
+        }
+        Err(ApprovalClaimError::Expired) => {
+            return (StatusCode::GONE, Json(json!({ "error": "Approval request expired" }))).into_response();
+        }
+        Err(ApprovalClaimError::RemoteNotAllowed) => {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": "Provider does not allow remote approval" }))).into_response();
+        }
+        Err(ApprovalClaimError::SessionMismatch) => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Approval session or provider mismatch" }))).into_response();
+        }
+        Err(ApprovalClaimError::SessionNotAwaiting) => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Session is no longer awaiting approval" }))).into_response();
+        }
+        Err(ApprovalClaimError::Db(err)) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response();
+        }
+    };
+
+    let delivered = state.app_state.approval_hub.decide(&approval_id, body.allow);
     state.app_state.agent_store.record_audit(
         &device.name,
         Some(&device.id),
         &format!("approval:{label}"),
-        None,
+        claimed.workspace_path.as_deref(),
         if delivered { "dispatched_to_hook" } else { "no_active_waiter" },
     );
     if let Ok(snap) = state.app_state.agent_store.snapshot() {
-        emit_agents_updated(&state.app, &snap);
+        state.emit_agents(&snap);
     }
     let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
     if delivered {
@@ -417,6 +599,9 @@ async fn handle_focus_session(
     headers: HeaderMap,
     State(state): State<CompanionServerState>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -480,6 +665,9 @@ async fn handle_cancel_session(
     headers: HeaderMap,
     State(state): State<CompanionServerState>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -512,7 +700,7 @@ async fn handle_cancel_session(
         }),
     ) {
         if let Ok(next) = state.app_state.agent_store.record_event(ev) {
-            emit_agents_updated(&state.app, &next);
+            state.emit_agents(&next);
         }
     }
     state.app_state.agent_store.record_audit(
@@ -532,6 +720,9 @@ async fn handle_run_macro(
     State(state): State<CompanionServerState>,
     Json(body): Json<MacroRunBody>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -543,7 +734,7 @@ async fn handle_run_macro(
         )
             .into_response();
     }
-    let app_handle = state.app.clone();
+    let bridge = state.ui_bridge.clone();
     let app_state = Arc::clone(&state.app_state);
     let actor = device.name.clone();
     let dev_id = device.id.clone();
@@ -554,7 +745,11 @@ async fn handle_run_macro(
             body.confirmed,
             &actor,
             Some(&dev_id),
-            &app_handle,
+            move || {
+                if let Some(ref b) = bridge {
+                    b.emit_vibe_toggled();
+                }
+            },
             &app_state,
         )
     })
@@ -565,7 +760,7 @@ async fn handle_run_macro(
     match res {
         Ok(out) => {
             if let Ok(guard) = state.app_state.telemetry.read() {
-                emit_widgets_updated(&state.app, &guard);
+                state.emit_widgets(&guard);
             }
             let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
             (StatusCode::OK, Json(out)).into_response()
@@ -579,6 +774,9 @@ async fn handle_upload_qa_image(
     State(state): State<CompanionServerState>,
     mut multipart: Multipart,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
@@ -635,17 +833,11 @@ async fn handle_upload_qa_image(
 
 async fn handle_get_qa_attachment(
     AxumPath(attachment_id): AxumPath<String>,
-    Query(q): Query<WsAuthQuery>,
     headers: HeaderMap,
     State(state): State<CompanionServerState>,
 ) -> Response {
-    let authed = auth_device(&headers, &state).is_ok()
-        || q.token
-            .as_deref()
-            .and_then(|t| state.app_state.agent_store.authenticate_device_token(t))
-            .is_some();
-    if !authed {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if let Err(resp) = auth_device(&headers, &state) {
+        return resp;
     }
     if !is_valid_attachment_id(&attachment_id) {
         return StatusCode::BAD_REQUEST.into_response();
@@ -663,6 +855,7 @@ async fn handle_get_qa_attachment(
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, ct)
+                .header(header::CACHE_CONTROL, "private, no-store")
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
@@ -675,12 +868,22 @@ async fn handle_create_qa_issue(
     State(state): State<CompanionServerState>,
     Json(body): Json<QaIssueBody>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
     let device = match auth_device(&headers, &state) {
         Ok(d) => d,
         Err(resp) => return resp,
     };
     if !device.role.can_write_qa() {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Device lacks QA report permission" }))).into_response();
+    }
+    if !is_allowed_note_or_known_workspace(&state, &body.workspace_path) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Workspace is not in the authorized project registry" })),
+        )
+            .into_response();
     }
     if let Some(ref att) = body.attachment_id {
         if !is_valid_attachment_id(att) {
@@ -705,7 +908,7 @@ async fn handle_create_qa_issue(
                 Some(&body.workspace_path),
                 &body.title,
             );
-            emit_agents_updated(&state.app, &snap);
+            state.emit_agents(&snap);
             let _ = state.ws_tx.send(json!({ "type": "agents_updated" }).to_string());
             (StatusCode::OK, Json(snap)).into_response()
         }
@@ -715,13 +918,22 @@ async fn handle_create_qa_issue(
 
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     Query(q): Query<WsAuthQuery>,
     State(state): State<CompanionServerState>,
 ) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
+    if let Err(resp) = check_auth_rate_limited(&state) {
+        return resp;
+    }
     let Some(token) = q.token.as_deref() else {
+        record_auth_failure(&state);
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let Some(device) = state.app_state.agent_store.authenticate_device_token(token) else {
+        record_auth_failure(&state);
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ws.on_upgrade(move |socket| handle_ws_socket(socket, device, state))
@@ -734,6 +946,13 @@ async fn handle_ws_socket(
 ) {
     let mut rx = state.ws_tx.subscribe();
     let device_id = device.id.clone();
+    if let Ok(mut guard) = state.active_ws_devices.lock() {
+        *guard.entry(device_id.clone()).or_insert(0) += 1;
+    }
+    let _ws_guard = WsActiveGuard {
+        map: Arc::clone(&state.active_ws_devices),
+        device_id: device_id.clone(),
+    };
 
     if let Ok(initial) = build_companion_snapshot(&state, device.clone()) {
         if let Ok(msg) = serde_json::to_string(&json!({ "type": "snapshot", "payload": initial })) {
@@ -793,6 +1012,105 @@ async fn handle_ws_socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::model::{AgentEvent, AgentEventType};
+    use crate::agents::{AgentStore, PendingApprovalHub};
+    use crate::dock::controller::SharedDockState;
+    use crate::settings::DockSettings;
+    use crate::windows::WindowRegistry;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::RwLock;
+
+    fn test_server_state(allow_remote: bool) -> (CompanionServerState, String) {
+        let store = Arc::new(AgentStore::open_in_memory().unwrap());
+        let mut settings = DockSettings::default();
+        settings.companion_allow_remote_approvals = allow_remote;
+        let dir = std::env::temp_dir().join(format!("veliq_srv_test_{}", csprng_hex(4)));
+        let _ = std::fs::create_dir_all(&dir);
+        let ws = dir.to_string_lossy().to_string();
+        store
+            .record_event(AgentEvent {
+                event_id: "ev-reg".into(),
+                provider: "claude_code".into(),
+                session_id: "sess-1".into(),
+                project_id: None,
+                workspace_path: Some(ws.clone()),
+                event_type: AgentEventType::ApprovalRequested,
+                task_title: Some("Run cargo test".into()),
+                timestamp: "2026-11-17T00:00:00Z".into(),
+                metadata: Default::default(),
+            })
+            .unwrap();
+
+        let app_state = Arc::new(AppState {
+            registry: Arc::new(RwLock::new(WindowRegistry::default())),
+            dock_state: Mutex::new(SharedDockState::default()),
+            settings: RwLock::new(settings),
+            telemetry: RwLock::new(WidgetTelemetrySnapshot::default()),
+            agent_store: store,
+            approval_hub: Arc::new(PendingApprovalHub::default()),
+            app_data_dir: dir,
+            exclude_pid: 0,
+            tracker: Mutex::new(None),
+            sync_queued: AtomicBool::new(false),
+            is_fullscreen_hidden: AtomicBool::new(false),
+            composition_enabled: AtomicBool::new(false),
+            appbar_registered: AtomicBool::new(false),
+        });
+        let (ws_tx, _) = broadcast::channel(16);
+        (
+            CompanionServerState {
+                ui_bridge: None,
+                app_state,
+                pairing: Arc::new(PairingCoordinator::default()),
+                ws_tx,
+                pair_rate: Arc::new(Mutex::new(VecDeque::new())),
+                auth_fail_rate: Arc::new(Mutex::new(VecDeque::new())),
+                active_ws_devices: Arc::new(Mutex::new(HashMap::new())),
+                dev_dist_dir: None,
+            },
+            ws,
+        )
+    }
+
+    async fn http_req(
+        addr: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        origin: Option<&str>,
+        json_body: Option<serde_json::Value>,
+    ) -> u16 {
+        let url = format!("http://{addr}{path}");
+        let m = method.to_string();
+        let tok = token.map(str::to_string);
+        let orig = origin.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            let mut req = ureq::request(&m, &url);
+            if let Some(t) = tok {
+                req = req.set("Authorization", &format!("Bearer {t}"));
+            }
+            if let Some(o) = orig {
+                req = req.set("Origin", &o);
+            }
+            let res = match json_body {
+                Some(b) => req.set("Content-Type", "application/json").send_json(b),
+                None => {
+                    if m == "POST" {
+                        req.send_string("")
+                    } else {
+                        req.call()
+                    }
+                }
+            };
+            match res {
+                Ok(r) => r.status(),
+                Err(ureq::Error::Status(code, _)) => code,
+                Err(e) => panic!("HTTP error: {e}"),
+            }
+        })
+        .await
+        .unwrap()
+    }
 
     #[test]
     fn attachment_id_and_bearer_validators_block_traversal() {
@@ -808,5 +1126,171 @@ mod tests {
         assert_eq!(extract_bearer(&hdrs), Some("vq_secret123"));
         hdrs.insert(header::AUTHORIZATION, "Basic abc".parse().unwrap());
         assert_eq!(extract_bearer(&hdrs), None);
+    }
+
+    #[tokio::test]
+    async fn router_enforces_auth_revocation_origin_roles_and_workspace_scope() {
+        let (srv_state, ws) = test_server_state(false);
+        let ro_tok = "vq_readonly_tok";
+        let qa_tok = "vq_qawriter_tok";
+        let ro_dev = srv_state
+            .app_state
+            .agent_store
+            .add_device("dev-ro", "Phone RO", "phone", DeviceRole::ReadOnly, ro_tok)
+            .unwrap();
+        let _qa_dev = srv_state
+            .app_state
+            .agent_store
+            .add_device("dev-qa", "Phone QA", "phone", DeviceRole::QaWriter, qa_tok)
+            .unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = build_router(srv_state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // 1. Unauthorized & query-token leakage rejected
+        assert_eq!(http_req(addr, "GET", "/api/snapshot", None, None, None).await, 401);
+        assert_eq!(http_req(addr, "GET", "/api/snapshot", Some("vq_bogus"), None, None).await, 401);
+        assert_eq!(
+            http_req(addr, "GET", &format!("/api/qa/attachments/a1b2.png?token={qa_tok}"), None, None, None).await,
+            401
+        );
+
+        // 2. Cross-origin CSRF blocked with 403
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/tasks",
+                Some(qa_tok),
+                Some("https://evil.example"),
+                Some(json!({ "workspacePath": ws, "title": "x" })),
+            )
+            .await,
+            403
+        );
+
+        // 3. Read-only device blocked on mutations
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/tasks",
+                Some(ro_tok),
+                None,
+                Some(json!({ "workspacePath": ws, "title": "x" })),
+            )
+            .await,
+            403
+        );
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/macros/git_status/run",
+                Some(ro_tok),
+                None,
+                Some(json!({ "confirmed": true })),
+            )
+            .await,
+            403
+        );
+
+        // 4. QA writer cannot register unknown filesystem workspace via /api/tasks
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/tasks",
+                Some(qa_tok),
+                None,
+                Some(json!({ "workspacePath": "C:\\Windows\\System32", "title": "inject" })),
+            )
+            .await,
+            400
+        );
+        // Allowed for registered workspace
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/tasks",
+                Some(qa_tok),
+                None,
+                Some(json!({ "workspacePath": ws, "title": "valid qa task" })),
+            )
+            .await,
+            200
+        );
+
+        // 5. Revoked device fails safely with 401
+        srv_state.app_state.agent_store.revoke_device(&ro_dev.id).unwrap();
+        assert_eq!(http_req(addr, "GET", "/api/snapshot", Some(ro_tok), None, None).await, 401);
+    }
+
+    #[tokio::test]
+    async fn router_enforces_approval_opt_in_online_device_and_single_use() {
+        let (srv_state, ws) = test_server_state(false);
+        let apr_tok = "vq_approver_tok";
+        let qa_tok = "vq_qa_only_tok";
+        let apr_dev = srv_state
+            .app_state
+            .agent_store
+            .add_device("dev-apr", "Desk Tablet", "tablet", DeviceRole::Approver, apr_tok)
+            .unwrap();
+        let _qa_dev = srv_state
+            .app_state
+            .agent_store
+            .add_device("dev-qa2", "Phone QA", "phone", DeviceRole::QaWriter, qa_tok)
+            .unwrap();
+
+        let item = srv_state
+            .app_state
+            .agent_store
+            .open_pending_approval("sess-1", "claude_code", Some(&ws), "Bash", "cargo test", true, 30)
+            .unwrap();
+        let _rx = srv_state.app_state.approval_hub.register(&item.id);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = build_router(srv_state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let url = format!("/api/approvals/{}/decide", item.id);
+        let body = json!({ "allow": true, "expectedSessionId": "sess-1", "expectedProvider": "claude_code" });
+
+        // 1. Default OFF setting rejects even approver devices (403)
+        assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body.clone())).await, 403);
+
+        // 2. Enable remote approvals in settings; qa_writer still gets 403
+        srv_state.app_state.settings.write().unwrap().companion_allow_remote_approvals = true;
+        assert_eq!(http_req(addr, "POST", &url, Some(qa_tok), None, Some(body.clone())).await, 403);
+
+        // 3. Disconnected approver (no active WS) gets 409 Conflict
+        assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body.clone())).await, 409);
+
+        // 4. Mark approver active on WS; mismatched session gets 409
+        srv_state.active_ws_devices.lock().unwrap().insert(apr_dev.id.clone(), 1);
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                &url,
+                Some(apr_tok),
+                None,
+                Some(json!({ "allow": true, "expectedSessionId": "wrong-sess", "expectedProvider": "claude_code" })),
+            )
+            .await,
+            409
+        );
+
+        // 5. Valid approval succeeds once (200), immediate replay gets 409 Conflict
+        assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body.clone())).await, 200);
+        assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body)).await, 409);
     }
 }

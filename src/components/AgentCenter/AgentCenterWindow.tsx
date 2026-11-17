@@ -1035,6 +1035,19 @@ export const AgentCenterWindow: React.FC = () => {
                   Enabled
                 </label>
               </div>
+              <label className="agent-confidence-tag" style={{ marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.companionAllowRemoteApprovals}
+                  onChange={(e) =>
+                    updateSettings({
+                      ...settings,
+                      companionAllowRemoteApprovals: e.target.checked,
+                    })
+                  }
+                />{" "}
+                Allow Remote Approvals (approver role + live WSS only)
+              </label>
               {companionStatus.running && companionStatus.bindUrl && (
                 <>
                   <span className="settings-hint">

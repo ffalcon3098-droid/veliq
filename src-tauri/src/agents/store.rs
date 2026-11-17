@@ -14,6 +14,31 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalClaimError {
+    NotFound,
+    AlreadyDecided,
+    Expired,
+    RemoteNotAllowed,
+    SessionMismatch,
+    SessionNotAwaiting,
+    Db(String),
+}
+
+impl std::fmt::Display for ApprovalClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "Approval request not found"),
+            Self::AlreadyDecided => write!(f, "Approval request already decided (replay rejected)"),
+            Self::Expired => write!(f, "Approval request has expired"),
+            Self::RemoteNotAllowed => write!(f, "Remote approval is not permitted for this provider/session"),
+            Self::SessionMismatch => write!(f, "Approval request does not match specified session or provider"),
+            Self::SessionNotAwaiting => write!(f, "Target agent session is no longer awaiting approval"),
+            Self::Db(s) => write!(f, "Database error: {s}"),
+        }
+    }
+}
+
 pub fn hash_device_token(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
@@ -797,6 +822,135 @@ impl AgentStore {
         Ok(())
     }
 
+    /// Atomically verifies session identity, expiry, remote-approval policy, and single-use
+    /// claim before returning `Ok(PendingApprovalItem)`. Eliminates duplicate/replayed/expired approvals.
+    pub fn claim_pending_approval(
+        &self,
+        approval_id: &str,
+        decision: &str,
+        expected_session_id: Option<&str>,
+        expected_provider: Option<&str>,
+        require_remote_enabled: bool,
+    ) -> Result<PendingApprovalItem, ApprovalClaimError> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| ApprovalClaimError::Db("AgentStore mutex poisoned".into()))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
+        let now_epoch = now_epoch_secs();
+
+        let row: Option<(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            i32,
+            String,
+            i64,
+            Option<String>,
+        )> = tx
+            .query_row(
+                "SELECT session_id, provider, project_id, workspace_path, tool_name, summary,
+                        can_remote_decide, created_at, expires_epoch, decision
+                 FROM pending_approvals WHERE id = ?1",
+                params![approval_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
+
+        let Some((
+            session_id,
+            provider,
+            project_id,
+            workspace_path,
+            tool_name,
+            summary,
+            can_remote,
+            created_at,
+            expires_epoch,
+            existing_decision,
+        )) = row
+        else {
+            return Err(ApprovalClaimError::NotFound);
+        };
+
+        if existing_decision.is_some() {
+            return Err(ApprovalClaimError::AlreadyDecided);
+        }
+        if expires_epoch < now_epoch {
+            return Err(ApprovalClaimError::Expired);
+        }
+        if require_remote_enabled && can_remote == 0 {
+            return Err(ApprovalClaimError::RemoteNotAllowed);
+        }
+        if let Some(exp_sid) = expected_session_id {
+            if exp_sid != session_id {
+                return Err(ApprovalClaimError::SessionMismatch);
+            }
+        }
+        if let Some(exp_prov) = expected_provider {
+            if !exp_prov.eq_ignore_ascii_case(&provider) {
+                return Err(ApprovalClaimError::SessionMismatch);
+            }
+        }
+
+        let sess_status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM agent_sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
+        if sess_status.as_deref() != Some("needs_approval") {
+            return Err(ApprovalClaimError::SessionNotAwaiting);
+        }
+
+        let changed = tx
+            .execute(
+                "UPDATE pending_approvals SET decision = ?1 WHERE id = ?2 AND decision IS NULL",
+                params![decision, approval_id],
+            )
+            .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
+        if changed != 1 {
+            return Err(ApprovalClaimError::AlreadyDecided);
+        }
+        tx.commit()
+            .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
+
+        let project_name = workspace_path.as_deref().map(project_name_from_workspace);
+        Ok(PendingApprovalItem {
+            id: approval_id.to_string(),
+            session_id,
+            provider,
+            project_id,
+            project_name,
+            workspace_path,
+            tool_name,
+            summary,
+            can_remote_decide: can_remote != 0,
+            created_at,
+        })
+    }
+
     pub fn add_device(
         &self,
         id: &str,
@@ -1072,6 +1226,41 @@ impl AgentStore {
         }
         self.list_macros()
     }
+
+    pub fn has_known_workspace(&self, ws: &str) -> bool {
+        let target = ws
+            .trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        let Ok(mut stmt) = conn.prepare("SELECT workspace_path FROM projects") else {
+            return false;
+        };
+        let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+            return false;
+        };
+        let found = rows.flatten().any(|p| {
+            p.trim()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_ascii_lowercase()
+                == target
+        });
+        found
+    }
+
+    #[cfg(test)]
+    pub fn expire_approval_for_test(&self, approval_id: &str) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute(
+                "UPDATE pending_approvals SET expires_epoch = 1 WHERE id = ?1",
+                params![approval_id],
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1204,5 +1393,72 @@ mod tests {
         store.record_audit("iPad Pro", Some("dev-1"), "approval:allow", Some("C:\\dev\\veliq"), "ok");
         assert_eq!(store.list_audit_logs(10).unwrap().len(), 1);
         assert!(store.list_macros().unwrap().len() >= 6);
+    }
+
+    #[test]
+    fn approval_claim_blocks_replay_duplicates_expiry_and_session_mismatch() {
+        let store = AgentStore::open_in_memory().unwrap();
+
+        let perm_ev = normalize_raw_payload(
+            "claude-code",
+            json!({
+                "session_id": "s-apr-1",
+                "cwd": "C:\\dev\\veliq",
+                "hook_event_name": "PermissionRequest",
+                "tool_name": "Bash",
+                "tool_input": { "command": "cargo test" }
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            perm_ev.metadata.get("approvalSummary").and_then(|v| v.as_str()),
+            Some("Bash: cargo test")
+        );
+        store.record_event(perm_ev).unwrap();
+
+        let apr = store
+            .open_pending_approval("s-apr-1", "claude-code", Some("C:\\dev\\veliq"), "Bash", "Bash: cargo test", true, 30)
+            .unwrap();
+
+        // Wrong session / provider rejected
+        assert_eq!(
+            store.claim_pending_approval(&apr.id, "allow", Some("wrong-sess"), None, true).unwrap_err(),
+            ApprovalClaimError::SessionMismatch
+        );
+        assert_eq!(
+            store.claim_pending_approval(&apr.id, "allow", None, Some("codex"), true).unwrap_err(),
+            ApprovalClaimError::SessionMismatch
+        );
+
+        // First claim succeeds once
+        let claimed = store
+            .claim_pending_approval(&apr.id, "allow", Some("s-apr-1"), Some("claude-code"), true)
+            .unwrap();
+        assert_eq!(claimed.session_id, "s-apr-1");
+
+        // Replay / duplicate immediately rejected
+        assert_eq!(
+            store.claim_pending_approval(&apr.id, "allow", None, None, true).unwrap_err(),
+            ApprovalClaimError::AlreadyDecided
+        );
+
+        // Expired approval rejected
+        let apr_exp = store
+            .open_pending_approval("s-apr-1", "claude-code", Some("C:\\dev\\veliq"), "Bash", "Bash: ls", true, 30)
+            .unwrap();
+        store.expire_approval_for_test(&apr_exp.id);
+        assert_eq!(
+            store.claim_pending_approval(&apr_exp.id, "allow", None, None, true).unwrap_err(),
+            ApprovalClaimError::Expired
+        );
+
+        // Non-remote-decidable approval blocked from remote
+        let apr_local = store
+            .open_pending_approval("s-apr-1", "gemini-cli", Some("C:\\dev\\veliq"), "Shell", "Local only", false, 30)
+            .unwrap();
+        assert_eq!(
+            store.claim_pending_approval(&apr_local.id, "allow", None, None, true).unwrap_err(),
+            ApprovalClaimError::RemoteNotAllowed
+        );
     }
 }

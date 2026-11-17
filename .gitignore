@@ -19,6 +19,15 @@ pnpm-debug.log*
 .env
 .env.*
 *.local
+*.pem
+*.key
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.veliq.bak
+companion_tls/
+qa_attachments/
 
 # OS & editor junk
 .DS_Store

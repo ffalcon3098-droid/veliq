@@ -61,6 +61,8 @@ pub struct DockSettings {
     pub vibe_minimize_distractions: bool,
     #[serde(default)]
     pub companion_enabled: bool,
+    #[serde(default)]
+    pub companion_allow_remote_approvals: bool,
     #[serde(default = "default_true")]
     pub companion_lan_access: bool,
     #[serde(default = "default_companion_port")]
@@ -147,6 +149,7 @@ impl Default for DockSettings {
             vibe_preset_minutes: default_vibe_minutes(),
             vibe_minimize_distractions: false,
             companion_enabled: false,
+            companion_allow_remote_approvals: false,
             companion_lan_access: true,
             companion_port: default_companion_port(),
             companion_mdns_enabled: true,

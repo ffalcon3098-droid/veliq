@@ -4,16 +4,20 @@ pub mod network;
 pub mod pairing;
 pub mod server;
 
+use crate::agents::model::AgentCenterSnapshot;
+use crate::agents::store::AgentStore;
 use crate::companion::cert::load_or_create_tls_identity;
 use crate::companion::network::{inspect_firewall_rule, FirewallStatus};
 use crate::companion::pairing::{PairingCoordinator, PairingSessionInfo, PendingPairRequest};
-use crate::companion::server::{build_router, CompanionServerState};
+use crate::companion::server::{build_router, CompanionServerState, CompanionUiBridge};
 use crate::commands::AppState;
+use crate::events::{emit_agents_updated, emit_vibe_toggled, emit_widgets_updated};
 use crate::settings::DockSettings;
 use crate::widgets::ports::detect_lan_ipv4;
+use crate::widgets::WidgetTelemetrySnapshot;
 use axum_server::Handle;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +49,7 @@ pub struct CompanionHostStatus {
 pub struct CompanionManager {
     pub pairing: Arc<PairingCoordinator>,
     pub ws_tx: broadcast::Sender<String>,
+    pub active_ws_devices: Arc<Mutex<HashMap<String, usize>>>,
     status: Arc<Mutex<CompanionHostStatus>>,
     shutdown_handle: Arc<Mutex<Option<Handle>>>,
     mdns_daemon: Arc<Mutex<Option<mdns_sd::ServiceDaemon>>>,
@@ -57,11 +62,33 @@ impl CompanionManager {
         Self {
             pairing: Arc::new(PairingCoordinator::default()),
             ws_tx,
+            active_ws_devices: Arc::new(Mutex::new(HashMap::new())),
             status: Arc::new(Mutex::new(CompanionHostStatus::default())),
             shutdown_handle: Arc::new(Mutex::new(None)),
             mdns_daemon: Arc::new(Mutex::new(None)),
             desired_running: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn has_connected_approver(&self, store: &AgentStore) -> bool {
+        let active_ids: Vec<String> = self
+            .active_ws_devices
+            .lock()
+            .map(|g| {
+                g.iter()
+                    .filter(|(_, &cnt)| cnt > 0)
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if active_ids.is_empty() {
+            return false;
+        }
+        store
+            .list_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .any(|d| !d.revoked && d.role.can_decide_approvals() && active_ids.iter().any(|id| id == &d.id))
     }
 
     pub fn status(&self) -> CompanionHostStatus {
@@ -73,9 +100,8 @@ impl CompanionManager {
     }
 
     pub fn broadcast_device_revoked(&self, device_id: &str) {
-        let _ = self
-            .ws_tx
-            .send(format!("{{\"revokedDevice\":\"{device_id}\"}}"));
+        let msg = serde_json::json!({ "revokedDevice": device_id }).to_string();
+        let _ = self.ws_tx.send(msg);
     }
 
     pub fn create_pairing_session(&self) -> Result<PairingSessionInfo, String> {
@@ -179,6 +205,7 @@ impl CompanionManager {
         let mdns_arc = Arc::clone(&self.mdns_daemon);
         let pairing = Arc::clone(&self.pairing);
         let ws_tx = self.ws_tx.clone();
+        let active_ws_devices = Arc::clone(&self.active_ws_devices);
 
         let dev_dist = find_dev_dist_dir();
 
@@ -245,11 +272,13 @@ impl CompanionManager {
             emit_companion_changed(&app);
 
             let router = build_router(CompanionServerState {
-                app: app.clone(),
+                ui_bridge: Some(Arc::new(TauriCompanionUiBridge(app.clone()))),
                 app_state,
                 pairing,
                 ws_tx,
                 pair_rate: Arc::new(Mutex::new(VecDeque::new())),
+                auth_fail_rate: Arc::new(Mutex::new(VecDeque::new())),
+                active_ws_devices,
                 dev_dist_dir: dev_dist,
             });
 
@@ -266,6 +295,33 @@ impl CompanionManager {
                 emit_companion_changed(&app);
             }
         });
+    }
+}
+
+struct TauriCompanionUiBridge(AppHandle);
+
+impl CompanionUiBridge for TauriCompanionUiBridge {
+    fn emit_agents(&self, snap: &AgentCenterSnapshot) {
+        emit_agents_updated(&self.0, snap);
+    }
+
+    fn emit_companion(&self) {
+        emit_companion_changed(&self.0);
+    }
+
+    fn emit_widgets(&self, snap: &WidgetTelemetrySnapshot) {
+        emit_widgets_updated(&self.0, snap);
+    }
+
+    fn emit_vibe_toggled(&self) {
+        emit_vibe_toggled(&self.0);
+    }
+
+    fn load_embedded_asset(&self, clean_rel_path: &str) -> Option<Vec<u8>> {
+        self.0
+            .asset_resolver()
+            .get(clean_rel_path.to_string())
+            .map(|a| a.bytes.to_vec())
     }
 }
 

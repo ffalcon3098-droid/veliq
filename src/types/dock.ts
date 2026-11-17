@@ -92,6 +92,7 @@ export interface DockSettings {
   companionLanAccess: boolean;
   companionPort: number;
   companionMdnsEnabled: boolean;
+  companionAllowRemoteApprovals: boolean;
   enabledWidgets: string[];
   pinnedApps: PinnedApp[];
 }

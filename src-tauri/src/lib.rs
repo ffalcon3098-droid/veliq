@@ -386,10 +386,21 @@ pub fn run() {
 
             let pipe_app = app.handle().clone();
             let pipe_comp = Arc::clone(&companion_mgr);
+            let pipe_state = Arc::clone(&state);
+            let pipe_comp_check = Arc::clone(&companion_mgr);
+            let pipe_store_check = Arc::clone(&agent_store);
             let pipe_stop = Arc::clone(&cursor_shutdown);
             agents::pipe::start_pipe_server(
                 Arc::clone(&agent_store),
                 Arc::clone(&approval_hub),
+                move || {
+                    pipe_state
+                        .settings
+                        .read()
+                        .map(|s| s.companion_allow_remote_approvals)
+                        .unwrap_or(false)
+                        && pipe_comp_check.has_connected_approver(&pipe_store_check)
+                },
                 pipe_stop,
                 move |snap| {
                     emit_agents_updated(&pipe_app, &snap);

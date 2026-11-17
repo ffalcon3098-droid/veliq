@@ -25,19 +25,22 @@ use windows::Win32::System::Pipes::{
     PIPE_WAIT,
 };
 
-pub fn start_pipe_server<F>(
+pub fn start_pipe_server<F, R>(
     store: Arc<AgentStore>,
     approval_hub: Arc<PendingApprovalHub>,
+    can_remote_approve: R,
     shutdown: Arc<AtomicBool>,
     on_snapshot: F,
 ) where
     F: Fn(AgentCenterSnapshot) + Send + Sync + 'static,
+    R: Fn() -> bool + Send + Sync + 'static,
 {
     let pipe_wide: Vec<u16> = format!("{PIPE_NAME}\0").encode_utf16().collect();
     let sddl_wide: Vec<u16> = "D:(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)\0"
         .encode_utf16()
         .collect();
     let on_snapshot = Arc::new(on_snapshot);
+    let can_remote_approve = Arc::new(can_remote_approve);
 
     thread::Builder::new()
         .name("veliq-agent-pipe".to_string())
@@ -105,12 +108,19 @@ pub fn start_pipe_server<F>(
                     let raw_handle = handle.0 as isize;
                     let worker_store = Arc::clone(&store);
                     let worker_hub = Arc::clone(&approval_hub);
+                    let worker_remote = Arc::clone(&can_remote_approve);
                     let worker_cb = on_snapshot.clone();
                     let spawn_res = thread::Builder::new()
                         .name("veliq-pipe-client".to_string())
                         .spawn(move || {
                             let h = HANDLE(raw_handle as *mut _);
-                            handle_pipe_client(h, &worker_store, &worker_hub, &*worker_cb);
+                            handle_pipe_client(
+                                h,
+                                &worker_store,
+                                &worker_hub,
+                                &*worker_remote,
+                                &*worker_cb,
+                            );
                             unsafe {
                                 let _ = DisconnectNamedPipe(h);
                                 let _ = CloseHandle(h);
@@ -134,13 +144,15 @@ pub fn start_pipe_server<F>(
         .expect("Failed to spawn veliq-agent-pipe thread");
 }
 
-fn handle_pipe_client<F>(
+fn handle_pipe_client<F, R>(
     handle: HANDLE,
     store: &AgentStore,
     approval_hub: &PendingApprovalHub,
+    can_remote_approve: &R,
     on_snapshot: &F,
 ) where
     F: Fn(AgentCenterSnapshot),
+    R: Fn() -> bool,
 {
     let mut payload_bytes = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
@@ -176,6 +188,7 @@ fn handle_pipe_client<F>(
             match normalize_raw_payload(&provider, raw).and_then(|ev| {
                 let is_remote_apr = await_decision
                     && ev.event_type == AgentEventType::ApprovalRequested
+                    && can_remote_approve()
                     && store.has_active_approver_device();
                 let mut approval_id: Option<String> = None;
                 let mut rx = None;
@@ -187,8 +200,12 @@ fn handle_pipe_client<F>(
                         .unwrap_or("tool")
                         .to_string();
                     let summary = ev
-                        .task_title
-                        .clone()
+                        .metadata
+                        .get("approvalSummary")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                        .or_else(|| ev.task_title.clone())
                         .unwrap_or_else(|| format!("Approve {tool_name}"));
                     if let Ok(item) = store.open_pending_approval(
                         &ev.session_id,

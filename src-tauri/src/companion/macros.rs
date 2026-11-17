@@ -1,16 +1,14 @@
 use crate::agents::model::SafeMacroKind;
 use crate::agents::AgentStore;
 use crate::commands::AppState;
-use crate::events::emit_vibe_toggled;
 use crate::widgets::git::{git_wip_checkpoint, probe_git_workspace};
 use crate::widgets::logs::tail_log_file;
 use crate::windows::activation;
 use serde::Serialize;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use tauri::AppHandle;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -23,6 +21,24 @@ pub struct MacroExecResult {
     pub output_tail: String,
 }
 
+fn canonical_clean(path: &Path) -> Result<PathBuf, String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| "Authorized workspace directory does not exist".to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("Symlink workspaces are not allowed for remote execution".into());
+    }
+    if !meta.is_dir() {
+        return Err("Authorized workspace path is not a directory".into());
+    }
+    std::fs::canonicalize(path)
+        .map_err(|e| format!("Failed to resolve canonical workspace path: {e}"))
+}
+
+fn path_without_verbatim(path: &Path) -> String {
+    let s = path.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
 pub fn resolve_authorized_workspace(
     requested: Option<&str>,
     store: &AgentStore,
@@ -33,11 +49,16 @@ pub fn resolve_authorized_workspace(
         .projects
         .into_iter()
         .map(|p| p.workspace_path)
-        .chain(if tracked_git_repo.trim().is_empty() {
-            None
-        } else {
-            Some(tracked_git_repo.trim().to_string())
-        })
+        .filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("general"))
+        .chain(
+            if tracked_git_repo.trim().is_empty()
+                || tracked_git_repo.trim().eq_ignore_ascii_case("general")
+            {
+                None
+            } else {
+                Some(tracked_git_repo.trim().to_string())
+            },
+        )
         .collect();
 
     let candidate = requested
@@ -47,25 +68,25 @@ pub fn resolve_authorized_workspace(
         .or_else(|| known.first().cloned())
         .ok_or_else(|| "No authorized workspace configured".to_string())?;
 
-    let cand_norm = candidate
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase();
-    let is_known = known.iter().any(|k| {
-        k.trim()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_ascii_lowercase()
-            == cand_norm
-    });
+    if candidate.eq_ignore_ascii_case("general") {
+        return Err("`General` is not an executable filesystem workspace".into());
+    }
 
-    if !is_known {
+    let cand_canon = canonical_clean(Path::new(&candidate))?;
+    let mut matched_known = false;
+    for k in &known {
+        if let Ok(k_canon) = canonical_clean(Path::new(k.trim())) {
+            if k_canon == cand_canon {
+                matched_known = true;
+                break;
+            }
+        }
+    }
+
+    if !matched_known {
         return Err("Workspace is not in the authorized project registry".into());
     }
-    if !Path::new(&candidate).is_dir() {
-        return Err("Authorized workspace directory does not exist".into());
-    }
-    Ok(candidate)
+    Ok(path_without_verbatim(&cand_canon))
 }
 
 fn run_project_tool(workspace: &str, mode: &str) -> Result<(bool, String), String> {
@@ -109,7 +130,7 @@ pub fn execute_safe_macro(
     confirmed: bool,
     actor: &str,
     device_id: Option<&str>,
-    app: &AppHandle,
+    on_vibe_toggle: impl Fn(),
     state: &Arc<AppState>,
 ) -> Result<MacroExecResult, String> {
     let macros = state.agent_store.list_macros()?;
@@ -228,7 +249,7 @@ pub fn execute_safe_macro(
             }
         }
         SafeMacroKind::StartFocusTimer | SafeMacroKind::StopFocusTimer => {
-            emit_vibe_toggled(app);
+            on_vibe_toggle();
             MacroExecResult {
                 macro_id: tile.id.clone(),
                 ok: true,
@@ -264,11 +285,40 @@ pub fn execute_safe_macro(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::model::{AgentEvent, AgentEventType};
 
     #[test]
     fn rejects_unknown_workspace_paths() {
         let store = AgentStore::open_in_memory().unwrap();
         let err = resolve_authorized_workspace(Some("C:\\Windows\\System32"), &store, "");
         assert!(err.is_err());
+        assert!(resolve_authorized_workspace(Some("General"), &store, "General").is_err());
+    }
+
+    #[test]
+    fn resolves_registered_canonical_workspace_only() {
+        let store = AgentStore::open_in_memory().unwrap();
+        let tmp = std::env::temp_dir().join("veliq_macro_ws_test");
+        let _ = std::fs::create_dir_all(&tmp);
+        let ws = tmp.to_string_lossy().to_string();
+        store
+            .record_event(AgentEvent {
+                event_id: "ev-ws-1".into(),
+                provider: "claude_code".into(),
+                session_id: "sess-ws".into(),
+                project_id: None,
+                workspace_path: Some(ws.clone()),
+                event_type: AgentEventType::SessionStarted,
+                task_title: None,
+                timestamp: "2026-11-17T00:00:00Z".into(),
+                metadata: Default::default(),
+            })
+            .unwrap();
+
+        let resolved = resolve_authorized_workspace(Some(&format!("{ws}\\")), &store, "");
+        assert!(resolved.is_ok(), "expected registered dir to resolve: {resolved:?}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(resolve_authorized_workspace(Some(&ws), &store, "").is_err());
     }
 }

@@ -1127,11 +1127,14 @@ pub async fn decide_pending_approval(
     state: State<'_, Arc<AppState>>,
     companion: State<'_, Arc<CompanionManager>>,
 ) -> Result<AgentCenterSnapshot, String> {
-    let delivered = state.approval_hub.decide(&approval_id, allow);
     let label = if allow { "allow" } else { "deny" };
     let store = Arc::clone(&state.agent_store);
+    let hub = Arc::clone(&state.approval_hub);
     let snap = tauri::async_runtime::spawn_blocking(move || {
-        store.resolve_pending_approval(&approval_id, label)?;
+        store
+            .claim_pending_approval(&approval_id, label, None, None, false)
+            .map_err(|e| e.to_string())?;
+        let delivered = hub.decide(&approval_id, allow);
         store.record_audit(
             "desktop",
             None,
@@ -1198,7 +1201,7 @@ pub async fn run_safe_macro(
             confirmed,
             "desktop",
             None,
-            &app_handle,
+            || crate::events::emit_vibe_toggled(&app_handle),
             &state_arc,
         )
     })

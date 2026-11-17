@@ -84,6 +84,44 @@ fn sanitize_task_label(raw_label: Option<&str>, fallback: &str) -> Option<String
     }
 }
 
+/// Extracts a short, secret-redacted target summary strictly for permission confirmation UI.
+pub fn extract_sanitized_approval_summary(raw: &Value, tool_name: Option<&str>) -> String {
+    let tool = tool_name.unwrap_or("action");
+    let params = raw.get("params").unwrap_or(raw);
+    let input = raw.get("tool_input").or_else(|| params.get("tool_input"));
+
+    let raw_detail = input
+        .and_then(|v| {
+            pick_str(
+                v,
+                &["command", "CommandLine", "file_path", "path", "TargetFile", "url"],
+            )
+        })
+        .or_else(|| pick_str(params, &["command", "justification", "file_path"]));
+
+    let Some(detail) = raw_detail else {
+        return format!("Approve {tool}");
+    };
+    let single_line = detail.lines().next().unwrap_or("").trim();
+    // Redact common secret/token assignment forms before surfacing to confirmation UI
+    let redacted = if single_line.contains("Bearer ")
+        || single_line.contains("TOKEN=")
+        || single_line.contains("KEY=")
+        || single_line.contains("SECRET=")
+        || single_line.contains("PASSWORD=")
+    {
+        "[command/input contains redacted credentials]"
+    } else {
+        single_line
+    };
+    let short: String = redacted.chars().take(84).collect();
+    if short.is_empty() {
+        format!("Approve {tool}")
+    } else {
+        format!("{tool}: {short}")
+    }
+}
+
 /// Declares documented, non-simulated integration capabilities for each AI provider.
 pub fn capabilities_for_provider(provider: &str) -> ProviderCapabilities {
     match provider.trim().to_ascii_lowercase().as_str() {
@@ -315,6 +353,13 @@ pub fn normalize_raw_payload(provider_hint: &str, raw: Value) -> Result<AgentEve
     }
     if let Some(tool) = tool_name {
         metadata.insert("toolName".to_string(), Value::String(tool.to_string()));
+    }
+    if event_type == AgentEventType::ApprovalRequested {
+        let approval_summary = extract_sanitized_approval_summary(&raw, tool_name);
+        metadata.insert(
+            "approvalSummary".to_string(),
+            Value::String(approval_summary),
+        );
     }
     metadata.insert(
         "rawEvent".to_string(),

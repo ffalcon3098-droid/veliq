@@ -156,6 +156,9 @@ impl PairingCoordinator {
             .lock()
             .map_err(|_| "Pairing requests lock poisoned".to_string())?;
         reqs.retain(|_, r| r.meta.expires_epoch >= now);
+        if reqs.len() >= 16 {
+            return Err("Too many pending pairing requests; approve or clear existing requests first".into());
+        }
         reqs.insert(
             meta.req_id.clone(),
             PairRequestRecord {
