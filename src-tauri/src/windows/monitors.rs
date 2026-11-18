@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, MONITORINFOF_PRIMARY,
+    IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY,
 };
 
 pub fn get_monitors() -> Vec<MonitorInfo> {
@@ -106,17 +106,24 @@ pub fn is_fullscreen_window_on_monitor(monitor: &MonitorInfo, exclude_pid: u32) 
             }
         }
 
+        // A maximized app keeps its caption and stops at the work area. DWM's
+        // invisible resize border makes that rect look like 96% of the monitor,
+        // which was hiding the dock for ordinary apps. Exclusive fullscreen is
+        // a borderless window that reaches all four physical edges.
+        if IsZoomed(fg).as_bool() {
+            return false;
+        }
+
         let mut rect = RECT::default();
         if GetWindowRect(fg, &mut rect).is_err() {
             return false;
         }
-        let win_w = (rect.right - rect.left).max(0) as i64;
-        let win_h = (rect.bottom - rect.top).max(0) as i64;
-        let mon_area = (monitor.width as i64).saturating_mul(monitor.height as i64).max(1);
-        let covers_origin = rect.left <= monitor.x + 16 && rect.top <= monitor.y + 16;
-        // Fullscreen video covers almost the whole monitor. A maximized window
-        // stops above the dock, so it stays under this ratio.
-        covers_origin && win_w.saturating_mul(win_h).saturating_mul(100) >= mon_area.saturating_mul(96)
+        let mon_right = monitor.x.saturating_add(monitor.width);
+        let mon_bottom = monitor.y.saturating_add(monitor.height);
+        rect.left <= monitor.x + 12
+            && rect.top <= monitor.y + 12
+            && rect.right >= mon_right - 12
+            && rect.bottom >= mon_bottom - 12
     }
 }
 

@@ -6,25 +6,123 @@ use crate::windows::taskbar::TaskbarIntegrationController;
 use crate::windows::MonitorInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 use tracing::{debug, info, warn};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
+    CallWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowLongW, GetWindowRect,
+    SetWindowLongPtrW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWLP_WNDPROC, HTTRANSPARENT,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, WNDPROC, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WM_NCHITTEST,
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
+const HOVER_OVERFLOW_LOGICAL: f64 = 44.0;
+
+struct HoverHit {
+    prev: WNDPROC,
+    edge: u8,
+    band: i32,
+}
+
+static HOVER_HITS: Mutex<Option<HashMap<isize, HoverHit>>> = Mutex::new(None);
+
+unsafe extern "system" fn dock_hover_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCHITTEST {
+        let key = hwnd.0 as isize;
+        let hit = HOVER_HITS
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().and_then(|map| {
+                map.get(&key).map(|h| (h.edge, h.band, h.prev))
+            }));
+        if let Some((edge, band, prev)) = hit {
+            if band > 0 {
+                let mut rc = RECT::default();
+                if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    let packed = lparam.0 as u32;
+                    let sx = packed as i16 as i32;
+                    let sy = (packed >> 16) as i16 as i32;
+                    let local_x = sx - rc.left;
+                    let local_y = sy - rc.top;
+                    let width = rc.right - rc.left;
+                    let height = rc.bottom - rc.top;
+                    let in_band = match edge {
+                        1 => local_y >= height - band,
+                        2 => local_x >= width - band,
+                        3 => local_x < band,
+                        _ => local_y < band,
+                    };
+                    if in_band {
+                        return LRESULT(HTTRANSPARENT as isize);
+                    }
+                }
+            }
+            if let Some(proc) = prev {
+                return CallWindowProcW(Some(proc), hwnd, msg, wparam, lparam);
+            }
+        }
+    }
+    let prev = HOVER_HITS.lock().ok().and_then(|guard| {
+        guard.as_ref().and_then(|map| map.get(&(hwnd.0 as isize)).and_then(|h| h.prev))
+    });
+    if let Some(proc) = prev {
+        CallWindowProcW(Some(proc), hwnd, msg, wparam, lparam)
+    } else {
+        LRESULT(0)
+    }
+}
+
+fn install_hover_hitband(hwnd_val: isize, edge: &str, band_px: i32) {
+    let edge_code = match edge {
+        "top" => 1u8,
+        "left" => 2,
+        "right" => 3,
+        _ => 0,
+    };
+    let mut guard = match HOVER_HITS.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(hit) = map.get_mut(&hwnd_val) {
+        hit.edge = edge_code;
+        hit.band = band_px.max(0);
+        return;
+    }
+    let hwnd = HWND(hwnd_val as *mut _);
+    // SAFETY: subclasses our own dock HWND so the overflow band above the bar
+    // is click-through while the bar itself still receives input.
+    let prev_raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
+    let installed = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, dock_hover_wndproc as isize) };
+    if installed == 0 && prev_raw == 0 {
+        return;
+    }
+    let prev: WNDPROC = unsafe { std::mem::transmute(prev_raw) };
+    map.insert(
+        hwnd_val,
+        HoverHit {
+            prev,
+            edge: edge_code,
+            band: band_px.max(0),
+        },
+    );
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -744,6 +842,8 @@ impl MainThreadDockRuntime {
 
         let next_geom = (target_x, target_y, phys_width, phys_height);
         if let Ok(hwnd) = window.hwnd() {
+            let band_px = (hover_overflow_logical(input) * scale).round() as i32;
+            install_hover_hitband(hwnd.0 as isize, input.settings.position.as_str(), band_px);
             let mut cur_wr = RECT::default();
             let actual_geom = unsafe {
                 if GetWindowRect(HWND(hwnd.0 as *mut _), &mut cur_wr).is_ok() {
@@ -863,13 +963,31 @@ fn create_agent_center_window(
     }
 }
 
+fn bar_logical_thickness(input: &DockSyncInput) -> f64 {
+    // Match the painted icon row. A taller window becomes empty work-area
+    // below maximized apps, which reads as a gap above the dock.
+    (input.settings.icon_size as f64 + 8.0).clamp(40.0, 64.0)
+}
+
+fn hover_overflow_logical(input: &DockSyncInput) -> f64 {
+    if input.panel_state.kind == "dock-menu" {
+        0.0
+    } else {
+        HOVER_OVERFLOW_LOGICAL
+    }
+}
+
 fn model_bar_height(input: &DockSyncInput) -> f64 {
-    let bar = (input.settings.icon_size as f64 + 62.0).max(106.0);
+    let bar = bar_logical_thickness(input);
     if input.panel_state.kind == "dock-menu" {
         bar + 188.0
     } else {
         bar
     }
+}
+
+fn model_window_span(input: &DockSyncInput) -> f64 {
+    model_bar_height(input) + hover_overflow_logical(input)
 }
 
 fn model_slot_count(input: &DockSyncInput) -> u32 {
@@ -889,7 +1007,7 @@ fn model_logical_width(input: &DockSyncInput) -> u32 {
     for widget in &input.settings.enabled_widgets {
         width += match widget.as_str() {
             "agents" => 156,
-            "media" => 132,
+            "media" => 156,
             _ => 76,
         };
     }
@@ -908,7 +1026,7 @@ fn logical_dock_size(
     let screen_w = (monitor.width as f64 / scale).floor().max(320.0);
     let screen_h = (monitor.height as f64 / scale).floor().max(320.0);
     if is_vertical {
-        let logical_w = (input.settings.icon_size as f64 + 40.0).max(78.0);
+        let logical_w = bar_logical_thickness(input) + hover_overflow_logical(input);
         let logical_h = if is_full_width {
             screen_h
         } else {
@@ -924,7 +1042,7 @@ fn logical_dock_size(
         } else {
             (model_logical_width(input) as f64).clamp(280.0, screen_w - 16.0)
         };
-        (logical_w, model_bar_height(input))
+        (logical_w, model_window_span(input))
     }
 }
 
@@ -993,13 +1111,9 @@ fn reported_bar_thickness_px(
     input: &DockSyncInput,
     _label: &str,
     scale: f64,
-    is_vertical: bool,
+    _is_vertical: bool,
 ) -> i32 {
-    let logical = if is_vertical {
-        input.settings.icon_size as f64 + 40.0
-    } else {
-        (input.settings.icon_size as f64 + 62.0).max(106.0)
-    };
+    let logical = bar_logical_thickness(input);
     (logical * scale).round() as i32
 }
 
@@ -1063,14 +1177,7 @@ fn effective_logical_width(
 }
 
 fn reserved_height_px_for_dock(input: &DockSyncInput, _label: &str, scale: f64) -> i32 {
-    let is_vertical =
-        input.settings.position == "left" || input.settings.position == "right";
-    let logical = if is_vertical {
-        input.settings.icon_size as f64 + 40.0
-    } else {
-        (input.settings.icon_size as f64 + 62.0).max(106.0)
-    };
-    (logical * scale.max(1.0)).round() as i32
+    (bar_logical_thickness(input) * scale.max(1.0)).round() as i32
 }
 
 fn monitor_for_label(
@@ -1266,9 +1373,9 @@ mod tests {
         };
         input.content_logical_heights.insert("dock".to_string(), 68);
 
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 106);
-        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 133);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 41);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 51);
         input.settings.bottom_margin = 0;
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 106);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 41);
     }
 }
