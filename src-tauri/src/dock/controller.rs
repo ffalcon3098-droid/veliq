@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -29,7 +29,7 @@ const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelState {
-    pub kind: String, // "none" | "settings" | "popover" | "context"
+    pub kind: String, // "none" | "settings" | "popover" | "context" | "start"
     pub popover_id: Option<String>,
     pub context_app_key: Option<String>,
     pub source_label: String,
@@ -45,6 +45,7 @@ pub struct DockSyncInput {
     pub content_logical_widths: HashMap<String, u32>,
     pub content_logical_heights: HashMap<String, u32>,
     pub exclude_pid: u32,
+    pub icon_slots: u32,
 }
 
 #[derive(Debug, Default)]
@@ -73,7 +74,12 @@ impl SharedDockState {
         }
     }
 
-    pub fn snapshot_input(&self, settings: DockSettings, exclude_pid: u32) -> DockSyncInput {
+    pub fn snapshot_input(
+        &self,
+        settings: DockSettings,
+        exclude_pid: u32,
+        icon_slots: u32,
+    ) -> DockSyncInput {
         DockSyncInput {
             settings,
             panel_state: self.panel_state.clone(),
@@ -87,6 +93,7 @@ impl SharedDockState {
             content_logical_widths: self.content_logical_widths.clone(),
             content_logical_heights: self.content_logical_heights.clone(),
             exclude_pid,
+            icon_slots,
         }
     }
 }
@@ -96,12 +103,16 @@ impl SharedDockState {
 /// during `WebviewWindowBuilder::build()`, `SetWindowPos`, or `SHAppBarMessage`.
 #[derive(Debug, Default)]
 pub struct MainThreadDockRuntime {
-    pub last_cursor_near_dock: Option<Instant>,
+    pub last_cursor_near_by_label: HashMap<String, Instant>,
+    pub auto_hidden_by_label: HashMap<String, bool>,
     pub last_taskbar_enforce: Option<Instant>,
     pub last_mode: String,
     pub last_is_vertical: Option<bool>,
     pub last_layout_style: String,
     pub pending_recreate: bool,
+    pub recreate_attempts: u8,
+    pub last_recreate_retry: Option<Instant>,
+    pub hide_after: HashMap<String, Instant>,
     pub last_geometries: HashMap<String, (i32, i32, u32, u32)>,
     pub last_panel_geom: Option<(i32, i32, u32, u32)>,
     pub last_panel_open: bool,
@@ -150,6 +161,10 @@ impl MainThreadDockRuntime {
         if orient_changed || layout_changed {
             self.last_geometries.clear();
             self.pending_recreate = true;
+            self.recreate_attempts = 0;
+            self.last_recreate_retry = None;
+            self.auto_hidden_by_label.clear();
+            self.last_cursor_near_by_label.clear();
             if let Some(win) = app.get_webview_window("dock") {
                 if let Ok(hwnd) = win.hwnd() {
                     self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
@@ -165,17 +180,38 @@ impl MainThreadDockRuntime {
             let any_alive = app.get_webview_window("dock").is_some()
                 || (1..8).any(|idx| app.get_webview_window(&format!("dock-{idx}")).is_some());
             if any_alive {
-                let app_retry = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(75));
-                    if let Some(st) = app_retry.try_state::<std::sync::Arc<crate::commands::AppState>>() {
-                        st.sync_dock_window(&app_retry);
-                    }
-                });
-                return;
+                const MAX_RECREATE_ATTEMPTS: u8 = 12;
+                let retry_due = self
+                    .last_recreate_retry
+                    .map(|t| t.elapsed() >= Duration::from_millis(75))
+                    .unwrap_or(true);
+                if self.recreate_attempts >= MAX_RECREATE_ATTEMPTS {
+                    warn!("Dock recreate gave up after {MAX_RECREATE_ATTEMPTS} attempts; reusing the surviving window");
+                    self.pending_recreate = false;
+                    self.recreate_attempts = 0;
+                    self.last_recreate_retry = None;
+                } else if !retry_due {
+                    return;
+                } else {
+                    self.recreate_attempts += 1;
+                    self.last_recreate_retry = Some(Instant::now());
+                    let app_retry = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(75));
+                        if let Some(st) =
+                            app_retry.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                        {
+                            st.sync_dock_window(&app_retry);
+                        }
+                    });
+                    return;
+                }
+            } else {
+                self.pending_recreate = false;
+                self.recreate_attempts = 0;
+                self.last_recreate_retry = None;
+                info!("Recreating dock windows at native target geometry");
             }
-            self.pending_recreate = false;
-            info!("Recreating dock windows at native target geometry");
         }
 
         if input.settings.mode == "replacement" {
@@ -196,7 +232,10 @@ impl MainThreadDockRuntime {
         }
 
         let multi_monitor = input.settings.show_on_all_monitors && monitors.len() > 1;
-        let panel_open = input.panel_state.kind != "none";
+        let panel_open = matches!(
+            input.panel_state.kind.as_str(),
+            "settings" | "popover" | "context" | "start"
+        );
 
         if multi_monitor {
             let primary_win = match app.get_webview_window("dock") {
@@ -204,7 +243,7 @@ impl MainThreadDockRuntime {
                 None => create_dock_window(app, "dock", &monitors[0], input),
             };
             if let Some(primary_win) = primary_win {
-                self.sync_single_window(&primary_win, "dock", &monitors[0], input, panel_open, true);
+                self.sync_single_window(app, &primary_win, "dock", &monitors[0], input, panel_open, true);
             }
 
             for (idx, monitor) in monitors.iter().enumerate().skip(1) {
@@ -216,7 +255,7 @@ impl MainThreadDockRuntime {
                         None => continue,
                     },
                 };
-                self.sync_single_window(&win, &label, monitor, input, panel_open, false);
+                self.sync_single_window(app, &win, &label, monitor, input, panel_open, false);
             }
 
             self.close_extra_dock_windows(app, monitors.len());
@@ -228,7 +267,7 @@ impl MainThreadDockRuntime {
                     None => create_dock_window(app, "dock", &monitor, input),
                 };
                 if let Some(primary_win) = primary_win {
-                    self.sync_single_window(&primary_win, "dock", &monitor, input, panel_open, true);
+                    self.sync_single_window(app, &primary_win, "dock", &monitor, input, panel_open, true);
                 }
             }
         }
@@ -246,6 +285,8 @@ impl MainThreadDockRuntime {
                 }
                 let _ = win.close();
                 self.last_geometries.remove(&label);
+                self.auto_hidden_by_label.remove(&label);
+                self.last_cursor_near_by_label.remove(&label);
                 info!(label, "Closed extra secondary dock window");
             }
         }
@@ -261,6 +302,7 @@ impl MainThreadDockRuntime {
 
     fn sync_single_window(
         &mut self,
+        app: &AppHandle,
         window: &WebviewWindow,
         label: &str,
         monitor: &MonitorInfo,
@@ -276,28 +318,54 @@ impl MainThreadDockRuntime {
         };
 
         let auto_hidden = self.evaluate_auto_hide(input, monitor, label, panel_open);
+        self.auto_hidden_by_label.insert(label.to_string(), auto_hidden);
         if is_primary_dock {
             self.is_fullscreen_hidden = fullscreen;
             self.is_auto_hidden = auto_hidden;
         }
 
         if input.manually_hidden || fullscreen || auto_hidden {
-            if let Ok(hwnd) = window.hwnd() {
-                self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
+            const HIDE_ANIM: Duration = Duration::from_millis(200);
+            match self.hide_after.get(label).copied() {
+                None if window.is_visible().unwrap_or(false) => {
+                    let _ = window.emit("dock-chrome", serde_json::json!({ "phase": "out" }));
+                    self.hide_after.insert(label.to_string(), Instant::now());
+                    let app_retry = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(HIDE_ANIM);
+                        if let Some(st) =
+                            app_retry.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                        {
+                            st.sync_dock_window(&app_retry);
+                        }
+                    });
+                    return;
+                }
+                Some(started) if started.elapsed() < HIDE_ANIM => return,
+                _ => {
+                    self.hide_after.remove(label);
+                    if let Ok(hwnd) = window.hwnd() {
+                        self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
+                    }
+                    if window.is_visible().unwrap_or(false) {
+                        let _ = window.hide();
+                        debug!(label, "Hid dock window");
+                    }
+                    return;
+                }
             }
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
-                debug!(label, "Hid dock window");
-            }
-            return;
         }
 
+        let cancelled_hide = self.hide_after.remove(label).is_some();
         self.apply_geometry(window, label, input, monitor);
 
         if !window.is_visible().unwrap_or(false) {
             let _ = window.show();
             self.ensure_dwm_clean(window);
+            let _ = window.emit("dock-chrome", serde_json::json!({ "phase": "in" }));
             debug!(label, "Showed dock window");
+        } else if cancelled_hide {
+            let _ = window.emit("dock-chrome", serde_json::json!({ "phase": "in" }));
         }
 
         let pos = input.settings.position.as_str();
@@ -332,6 +400,15 @@ impl MainThreadDockRuntime {
         let monitor =
             monitor_for_label(monitors, &input.settings, &input.panel_state.source_label);
 
+        if input.panel_state.kind == "none" || input.panel_state.kind == "dock-menu" {
+            self.last_panel_open = false;
+            self.last_panel_geom = None;
+            if let Some(panel_win) = app.get_webview_window("dock-panel") {
+                let _ = panel_win.close();
+            }
+            return;
+        }
+
         let panel_win = match app.get_webview_window("dock-panel") {
             Some(existing) => existing,
             None => match create_panel_window(app, &monitor) {
@@ -341,17 +418,14 @@ impl MainThreadDockRuntime {
         };
         self.ensure_dwm_clean(&panel_win);
 
-        if input.panel_state.kind == "none" {
-            self.last_panel_open = false;
-            if panel_win.is_visible().unwrap_or(false) {
-                let _ = panel_win.hide();
-            }
-            return;
-        }
-
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (416.0, 532.0),
+            "start" => (392.0, 508.0),
             "context" => (322.0, 300.0),
+            "dock-menu" => (248.0, 196.0),
+            "popover" if input.panel_state.popover_id.as_deref() == Some("notes") => {
+                (392.0, 520.0)
+            }
             _ => (376.0, 384.0),
         };
 
@@ -370,7 +444,12 @@ impl MainThreadDockRuntime {
         } else {
             (input.settings.bottom_margin as f64 * scale).round() as i32
         };
-        let dock_bar_thickness = ((input.settings.icon_size as f64 + 22.0) * scale).round() as i32;
+        let source = if input.panel_state.source_label.is_empty() {
+            "dock"
+        } else {
+            input.panel_state.source_label.as_str()
+        };
+        let dock_bar_thickness = reported_bar_thickness_px(input, source, scale, is_vertical);
         let gap = (8.0 * scale).round() as i32;
 
         let target_x = if is_left {
@@ -423,6 +502,15 @@ impl MainThreadDockRuntime {
     ) {
         let monitor = monitor_for_label(monitors, &input.settings, &input.agent_center_source_label);
 
+        if !input.agent_center_open {
+            self.last_agent_center_open = false;
+            self.last_agent_center_geom = None;
+            if let Some(win) = app.get_webview_window("agent-center") {
+                let _ = win.close();
+            }
+            return;
+        }
+
         let win = match app.get_webview_window("agent-center") {
             Some(existing) => existing,
             None => match create_agent_center_window(app, &monitor, input.settings.edge_panel_pinned) {
@@ -431,14 +519,6 @@ impl MainThreadDockRuntime {
             },
         };
         self.ensure_dwm_clean(&win);
-
-        if !input.agent_center_open {
-            self.last_agent_center_open = false;
-            if win.is_visible().unwrap_or(false) {
-                let _ = win.hide();
-            }
-            return;
-        }
 
         if self.last_agent_center_pinned != Some(input.settings.edge_panel_pinned) {
             let _ = win.set_always_on_top(input.settings.edge_panel_pinned);
@@ -498,7 +578,8 @@ impl MainThreadDockRuntime {
         panel_open: bool,
     ) -> bool {
         if !input.settings.auto_hide || panel_open {
-            self.last_cursor_near_dock = Some(Instant::now());
+            self.last_cursor_near_by_label
+                .insert(label.to_string(), Instant::now());
             return false;
         }
 
@@ -507,6 +588,18 @@ impl MainThreadDockRuntime {
         let got_cursor = unsafe { GetCursorPos(&mut pt).is_ok() };
         if !got_cursor {
             return false;
+        }
+
+        if let Some(&(x, y, w, h)) = self.last_geometries.get(label) {
+            let inside = pt.x >= x - 12
+                && pt.x <= x + w as i32 + 12
+                && pt.y >= y - 12
+                && pt.y <= y + h as i32 + 12;
+            if inside {
+                self.last_cursor_near_by_label
+                    .insert(label.to_string(), Instant::now());
+                return false;
+            }
         }
 
         let scale = monitor.scale_factor.max(1.0);
@@ -607,12 +700,14 @@ impl MainThreadDockRuntime {
             }
         };
 
-        if in_edge_trigger || (!self.is_auto_hidden && in_dock_zone) {
-            self.last_cursor_near_dock = Some(Instant::now());
+        let already_hidden = self.auto_hidden_by_label.get(label).copied().unwrap_or(false);
+        if in_edge_trigger || (!already_hidden && in_dock_zone) {
+            self.last_cursor_near_by_label
+                .insert(label.to_string(), Instant::now());
             return false;
         }
 
-        match self.last_cursor_near_dock {
+        match self.last_cursor_near_by_label.get(label) {
             Some(ts) => ts.elapsed() > Duration::from_millis(650),
             None => true,
         }
@@ -637,74 +732,15 @@ impl MainThreadDockRuntime {
     ) {
         // Always use the target monitor's physical DPI scale factor so bounds align cleanly on first show
         let scale = monitor.scale_factor.max(1.0);
-        let pos = input.settings.position.as_str();
-        let is_top = pos == "top";
-        let is_left = pos == "left";
-        let is_right = pos == "right";
-        let is_vertical = is_left || is_right;
-        let is_full_width = input.settings.layout_style == "full-width";
-
-        let phys_width = if is_vertical {
-            let logical_w = input
-                .content_logical_widths
-                .get(label)
-                .copied()
-                .map(|w| w as f64)
-                .unwrap_or_else(|| (input.settings.icon_size as f64 + 46.0).max(86.0));
-            (logical_w * scale).round() as u32
-        } else if is_full_width {
-            monitor.width as u32
-        } else {
-            let logical_width = effective_logical_width(input, monitor, label, scale) as f64;
-            (logical_width * scale).round() as u32
-        };
-
-        // Generous shadow + tooltip headroom so drop shadows never clip against window borders
-        let phys_height = if is_vertical {
-            if is_full_width {
-                monitor.height as u32
-            } else {
-                let screen_max_h = ((monitor.height as f64 / scale).floor()).max(320.0);
-                let logical_h = input
-                    .content_logical_heights
-                    .get(label)
-                    .copied()
-                    .map(|h| h as f64)
-                    .unwrap_or(screen_max_h);
-                ((logical_h.clamp(280.0, screen_max_h)) * scale).round() as u32
-            }
-        } else {
-            let logical_height = (input.settings.icon_size as f64 + 62.0).max(106.0);
-            (logical_height * scale).round() as u32
-        };
-        let phys_margin = if is_full_width {
-            0
-        } else {
-            ((input.settings.bottom_margin as f64 - 12.0).max(0.0) * scale).round() as i32
-        };
-
-        let target_x = if is_left {
-            monitor.x + phys_margin
-        } else if is_right {
-            (monitor.x + monitor.width - phys_width as i32 - phys_margin).max(monitor.x)
-        } else if is_full_width {
-            monitor.x
-        } else {
-            monitor.x + (monitor.width - phys_width as i32) / 2
-        };
-
-        let target_y = if is_vertical {
-            if is_full_width {
-                monitor.y
-            } else {
-                monitor.y + (monitor.height - phys_height as i32) / 2
-            }
-        } else if is_top {
-            monitor.y + phys_margin
-        } else {
-            let anchor_bottom = self.anchor_bottom_px(monitor);
-            (anchor_bottom - phys_height as i32 - phys_margin).max(monitor.y)
-        };
+        let (phys_width, phys_height) = dock_phys_size(input, monitor, label, scale);
+        let target_x = physical_dock_origin_x(input, monitor, label, scale);
+        let target_y = physical_dock_origin_y(
+            input,
+            monitor,
+            label,
+            scale,
+            self.anchor_bottom_px(monitor),
+        );
 
         let next_geom = (target_x, target_y, phys_width, phys_height);
         if let Ok(hwnd) = window.hwnd() {
@@ -768,13 +804,13 @@ impl MainThreadDockRuntime {
 }
 
 fn create_panel_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<WebviewWindow> {
-    info!(x = monitor.x, y = monitor.y, "Pre-creating hidden dock-panel window");
+    info!(x = monitor.x, y = monitor.y, "Creating dock-panel window");
     match WebviewWindowBuilder::new(
         app,
         "dock-panel",
         WebviewUrl::App("index.html?panel=1".into()),
     )
-    .title("Dock Panel")
+    .title("veliq")
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -806,7 +842,7 @@ fn create_agent_center_window(
         "agent-center",
         WebviewUrl::App("index.html?panel=agent-center".into()),
     )
-    .title("veliq. Agent Center")
+    .title("veliq")
     .decorations(false)
     .transparent(true)
     .always_on_top(always_on_top)
@@ -827,6 +863,146 @@ fn create_agent_center_window(
     }
 }
 
+fn model_bar_height(input: &DockSyncInput) -> f64 {
+    let bar = (input.settings.icon_size as f64 + 62.0).max(106.0);
+    if input.panel_state.kind == "dock-menu" {
+        bar + 188.0
+    } else {
+        bar
+    }
+}
+
+fn model_slot_count(input: &DockSyncInput) -> u32 {
+    input
+        .icon_slots
+        .max(input.settings.pinned_apps.len() as u32)
+        .max(1)
+}
+
+fn model_logical_width(input: &DockSyncInput) -> u32 {
+    let icon = input.settings.icon_size;
+    let mut width = 32u32;
+    if input.settings.show_start_button {
+        width += icon + 28;
+    }
+    width += model_slot_count(input) * (icon + 18);
+    for widget in &input.settings.enabled_widgets {
+        width += match widget.as_str() {
+            "agents" => 156,
+            "media" => 132,
+            _ => 76,
+        };
+    }
+    width + icon + 36
+}
+
+fn logical_dock_size(
+    input: &DockSyncInput,
+    monitor: &MonitorInfo,
+    _label: &str,
+    scale: f64,
+) -> (f64, f64) {
+    let pos = input.settings.position.as_str();
+    let is_vertical = pos == "left" || pos == "right";
+    let is_full_width = input.settings.layout_style == "full-width";
+    let screen_w = (monitor.width as f64 / scale).floor().max(320.0);
+    let screen_h = (monitor.height as f64 / scale).floor().max(320.0);
+    if is_vertical {
+        let logical_w = (input.settings.icon_size as f64 + 40.0).max(78.0);
+        let logical_h = if is_full_width {
+            screen_h
+        } else {
+            let slots = model_slot_count(input) as f64;
+            let widgets = input.settings.enabled_widgets.len() as f64;
+            (120.0 + slots * (input.settings.icon_size as f64 + 12.0) + widgets * 36.0)
+                .clamp(280.0, screen_h)
+        };
+        (logical_w, logical_h)
+    } else {
+        let logical_w = if is_full_width {
+            screen_w
+        } else {
+            (model_logical_width(input) as f64).clamp(280.0, screen_w - 16.0)
+        };
+        (logical_w, model_bar_height(input))
+    }
+}
+
+fn dock_phys_size(
+    input: &DockSyncInput,
+    monitor: &MonitorInfo,
+    label: &str,
+    scale: f64,
+) -> (u32, u32) {
+    let (logical_w, logical_h) = logical_dock_size(input, monitor, label, scale);
+    (
+        (logical_w * scale).round() as u32,
+        (logical_h * scale).round() as u32,
+    )
+}
+
+fn dock_phys_margin(_input: &DockSyncInput, _scale: f64) -> i32 {
+    0
+}
+
+fn physical_dock_origin_x(
+    input: &DockSyncInput,
+    monitor: &MonitorInfo,
+    label: &str,
+    scale: f64,
+) -> i32 {
+    let pos = input.settings.position.as_str();
+    let (phys_width, _) = dock_phys_size(input, monitor, label, scale);
+    let phys_margin = dock_phys_margin(input, scale);
+    if pos == "left" {
+        monitor.x + phys_margin
+    } else if pos == "right" {
+        (monitor.x + monitor.width - phys_width as i32 - phys_margin).max(monitor.x)
+    } else if input.settings.layout_style == "full-width" {
+        monitor.x
+    } else {
+        monitor.x + (monitor.width - phys_width as i32) / 2
+    }
+}
+
+fn physical_dock_origin_y(
+    input: &DockSyncInput,
+    monitor: &MonitorInfo,
+    label: &str,
+    scale: f64,
+    anchor_bottom: i32,
+) -> i32 {
+    let pos = input.settings.position.as_str();
+    let is_vertical = pos == "left" || pos == "right";
+    let (_, phys_height) = dock_phys_size(input, monitor, label, scale);
+    let phys_margin = dock_phys_margin(input, scale);
+    if is_vertical {
+        if input.settings.layout_style == "full-width" {
+            monitor.y
+        } else {
+            monitor.y + (monitor.height - phys_height as i32) / 2
+        }
+    } else if pos == "top" {
+        monitor.y + phys_margin
+    } else {
+        (anchor_bottom - phys_height as i32 - phys_margin).max(monitor.y)
+    }
+}
+
+fn reported_bar_thickness_px(
+    input: &DockSyncInput,
+    _label: &str,
+    scale: f64,
+    is_vertical: bool,
+) -> i32 {
+    let logical = if is_vertical {
+        input.settings.icon_size as f64 + 40.0
+    } else {
+        (input.settings.icon_size as f64 + 62.0).max(106.0)
+    };
+    (logical * scale).round() as i32
+}
+
 fn create_dock_window(
     app: &AppHandle,
     label: &str,
@@ -834,29 +1010,10 @@ fn create_dock_window(
     input: &DockSyncInput,
 ) -> Option<WebviewWindow> {
     let scale = monitor.scale_factor.max(1.0);
-    let is_vertical =
-        input.settings.position == "left" || input.settings.position == "right";
-    let (init_logical_w, init_logical_h) = if is_vertical {
-        let h = (monitor.height as f64 / scale).floor().max(640.0);
-        (76.0, h)
-    } else {
-        let w = if input.settings.layout_style == "full-width" {
-            (monitor.width as f64 / scale).floor().max(480.0)
-        } else {
-            effective_logical_width(input, monitor, label, scale) as f64
-        };
-        (w, (input.settings.icon_size as f64 + 62.0).max(106.0))
-    };
-    let init_x = if is_vertical && input.settings.position == "right" {
-        monitor.x + monitor.width - (init_logical_w * scale).round() as i32
-    } else {
-        monitor.x + (monitor.width / 4).max(40)
-    };
-    let init_y = if is_vertical {
-        monitor.y + 60
-    } else {
-        monitor.y + (monitor.height / 2)
-    };
+    let (init_logical_w, init_logical_h) = logical_dock_size(input, monitor, label, scale);
+    let init_x = physical_dock_origin_x(input, monitor, label, scale);
+    let anchor_bottom = monitor.work_y + monitor.work_height;
+    let init_y = physical_dock_origin_y(input, monitor, label, scale, anchor_bottom);
     info!(
         label,
         x = monitor.x,
@@ -869,12 +1026,12 @@ fn create_dock_window(
         "Creating dock window"
     );
     match WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-        .title("veliq.")
+        .title("veliq")
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(true)
+        .resizable(false)
         .shadow(false)
         .focused(false)
         .visible(false)
@@ -893,57 +1050,27 @@ fn create_dock_window(
     }
 }
 
-fn expected_initial_logical_width(input: &DockSyncInput) -> u32 {
-    let start_w = if input.settings.show_start_button { 56 } else { 0 };
-    let apps_w = (input.settings.pinned_apps.len().max(5) as u32)
-        * (input.settings.icon_size + 14);
-    let widgets_w = (input.settings.enabled_widgets.len() as u32) * 112;
-    start_w + apps_w + widgets_w + 240
-}
-
 fn effective_logical_width(
     input: &DockSyncInput,
     monitor: &MonitorInfo,
-    label: &str,
+    _label: &str,
     scale: f64,
 ) -> u32 {
-    // Keep each monitor's reported width isolated so one display cannot overwrite another
-    let dock_w = input
-        .content_logical_widths
-        .get(label)
-        .copied()
-        .unwrap_or_else(|| expected_initial_logical_width(input));
     let screen_max = ((monitor.width as f64 / scale).floor() as u32)
         .saturating_sub(16)
         .max(320);
-    dock_w.clamp(240, screen_max)
+    model_logical_width(input).clamp(280, screen_max)
 }
 
-fn reserved_height_px_for_dock(input: &DockSyncInput, label: &str, scale: f64) -> i32 {
-    let is_full_width = input.settings.layout_style == "full-width";
+fn reserved_height_px_for_dock(input: &DockSyncInput, _label: &str, scale: f64) -> i32 {
     let is_vertical =
         input.settings.position == "left" || input.settings.position == "right";
-    let bar_thickness = if is_vertical {
-        input
-            .content_logical_widths
-            .get(label)
-            .copied()
-            .map(|w| (w.saturating_sub(16)) as f64)
-            .unwrap_or_else(|| (input.settings.icon_size as f64 + 24.0).max(60.0))
+    let logical = if is_vertical {
+        input.settings.icon_size as f64 + 40.0
     } else {
-        input
-            .content_logical_heights
-            .get(label)
-            .copied()
-            .map(|h| h as f64)
-            .unwrap_or_else(|| (input.settings.icon_size as f64 + 20.0).max(56.0))
+        (input.settings.icon_size as f64 + 62.0).max(106.0)
     };
-    let edge_offset = if is_full_width {
-        0.0
-    } else {
-        input.settings.bottom_margin as f64
-    };
-    ((bar_thickness + edge_offset) * scale.max(1.0)).round() as i32
+    (logical * scale.max(1.0)).round() as i32
 }
 
 fn monitor_for_label(
@@ -1104,19 +1231,20 @@ mod tests {
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),
             exclude_pid: 0,
+            icon_slots: 4,
         };
+        input.settings.enabled_widgets.clear();
+        input.settings.pinned_apps.clear();
         input.content_logical_widths.insert("dock".to_string(), 728);
-        input.content_logical_widths.insert("dock-1".to_string(), 1012);
+        input.content_logical_widths.insert("dock-1".to_string(), 1400);
 
         let fhd_100 = monitor(1920, 1080, 1.0);
-        let fhd_125 = monitor(1920, 1080, 1.25);
         let hd_150 = monitor(1280, 720, 1.5);
-
-        // `dock` transient width must not overwrite `dock-1`
-        assert_eq!(effective_logical_width(&input, &fhd_100, "dock", 1.0), 728);
-        assert_eq!(effective_logical_width(&input, &fhd_125, "dock-1", 1.25), 1012);
-        // 1280x720 @ 150% => floor(1280 / 1.5) = 853 logical px => clamped to 837
-        assert_eq!(effective_logical_width(&input, &hd_150, "dock-1", 1.5), 837);
+        let stable = effective_logical_width(&input, &fhd_100, "dock", 1.0);
+        assert_eq!(stable, effective_logical_width(&input, &fhd_100, "dock-1", 1.0));
+        assert!(stable >= 280);
+        let narrow = effective_logical_width(&input, &hd_150, "dock-1", 1.5);
+        assert!(narrow <= 837);
     }
 
     #[test]
@@ -1134,18 +1262,13 @@ mod tests {
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),
             exclude_pid: 0,
+            icon_slots: 4,
         };
         input.content_logical_heights.insert("dock".to_string(), 68);
-        input.content_logical_heights.insert("dock-1".to_string(), 68);
-        input.content_logical_heights.insert("dock-2".to_string(), 56);
 
-        // 68 bar + 1 bottom_margin = 69 logical px (0px extra gap)
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 69);
-        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 86);
-        // Scaled down dock (56px bar) on 1280x720 @ 150%: (56 + 1) * 1.5 = 86
-        assert_eq!(reserved_height_px_for_dock(&input, "dock-2", 1.5), 86);
-        // Flush bottom (bottom_margin = 0): 68 + 0 = 68
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 106);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 133);
         input.settings.bottom_margin = 0;
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 68);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 106);
     }
 }

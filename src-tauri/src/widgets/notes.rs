@@ -8,8 +8,19 @@ use tracing::warn;
 pub struct QuickNote {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub body: String,
     pub done: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    /// "todo" or "note". Older files omit this and stay todos.
+    #[serde(default = "default_note_kind")]
+    pub kind: String,
     pub created_at: u64,
+}
+
+fn default_note_kind() -> String {
+    "todo".to_string()
 }
 
 fn notes_path(app_data_dir: &PathBuf) -> PathBuf {

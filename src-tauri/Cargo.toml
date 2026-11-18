@@ -1,8 +1,8 @@
 [package]
 name = "veliq"
 version = "0.2.0"
-description = "veliq. - Windows 10/11 Multi-Monitor Desktop Dock & AI Agent Center"
-authors = ["Antigravity"]
+description = "veliq"
+authors = ["veliq"]
 edition = "2021"
 default-run = "veliq"
 
@@ -68,4 +68,6 @@ windows = { version = "0.58", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Security_Credentials",
     "Win32_System_Diagnostics_ToolHelp",
+    "Media_Control",
+    "Foundation",
 ] }

@@ -56,6 +56,7 @@ interface DockWidgetStripProps {
   latestNoteText?: string | null;
   onOpenAgentCenter: () => void;
   onTogglePopover: (popover: ActivePopover) => void;
+  media?: { active: boolean; title: string; artist: string; playing: boolean };
   onMediaControl: (action: "play_pause" | "next" | "prev") => void;
 }
 
@@ -136,6 +137,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   latestNoteText,
   onOpenAgentCenter,
   onTogglePopover,
+  media,
   onMediaControl,
 }) => {
   if (enabledWidgets.length === 0) return null;
@@ -211,7 +213,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               : ""
           }`}
           onClick={onOpenAgentCenter}
-          title="Open veliq. Agent Center (Ctrl+Alt+A)"
+          title={`${agentTileTitle} — ${agentTileSub}`}
         >
           {primaryAgent ? (
             <span
@@ -510,10 +512,21 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       )}
 
       {showMedia && (
-        <div className="widget-pill widget-media-pill" title="Media Controls">
+        <div
+          className="widget-pill widget-media-pill"
+          title={
+            media?.active
+              ? `${media.title}${media.artist ? ` — ${media.artist}` : ""}`
+              : "No media session"
+          }
+        >
+          {media?.active && media.title && (
+            <span className="widget-media-title">{media.playing ? "▶" : "❚❚"} {media.title}</span>
+          )}
           <button
             type="button"
             className="widget-media-btn"
+            disabled={!media?.active}
             onClick={() => onMediaControl("prev")}
             aria-label="Previous Track"
           >
@@ -522,6 +535,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           <button
             type="button"
             className="widget-media-btn widget-media-play"
+            disabled={!media?.active}
             onClick={() => onMediaControl("play_pause")}
             aria-label="Play or Pause"
           >
@@ -530,6 +544,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           <button
             type="button"
             className="widget-media-btn"
+            disabled={!media?.active}
             onClick={() => onMediaControl("next")}
             aria-label="Next Track"
           >

@@ -212,6 +212,13 @@ export interface SystemMetrics {
   bluetoothEnabled: boolean;
 }
 
+export interface MediaSnapshot {
+  active: boolean;
+  title: string;
+  artist: string;
+  playing: boolean;
+}
+
 export interface WidgetTelemetrySnapshot {
   system: SystemMetrics;
   weather: WeatherSnapshot;
@@ -220,12 +227,16 @@ export interface WidgetTelemetrySnapshot {
   git: GitWorkspaceStatus | null;
   docker: DockerSnapshot;
   logs: LogTailSnapshot;
+  media?: MediaSnapshot;
 }
 
 export interface QuickNote {
   id: string;
   text: string;
+  body?: string;
   done: boolean;
+  pinned?: boolean;
+  kind?: "todo" | "note";
   createdAt: number;
 }
 
@@ -450,8 +461,8 @@ export interface AgentCenterSnapshot {
 }
 
 export interface PanelState {
-  kind: "none" | "settings" | "popover" | "context";
-  popoverId: ActivePopover;
+  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu";
+  popoverId: ActivePopover | "search";
   contextAppKey: string | null;
   sourceLabel: string;
 }

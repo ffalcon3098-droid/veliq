@@ -193,6 +193,10 @@ export const dockBridge = {
     return invoke<AgentCenterSnapshot>("dismiss_agent_session", { sessionId });
   },
 
+  revealWorkspace(path: string): Promise<void> {
+    return invoke<void>("reveal_workspace", { path });
+  },
+
   focusAgentWorkspace(
     workspacePath: string | null | undefined,
     provider: string

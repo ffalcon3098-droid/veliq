@@ -1,13 +1,16 @@
 import React from "react";
+import { Search } from "lucide-react";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
 
 interface DockStartButtonProps {
   iconSize: number;
+  active?: boolean;
   onClick: () => void;
 }
 
 export const DockStartButton: React.FC<DockStartButtonProps> = ({
   iconSize,
+  active = false,
   onClick,
 }) => {
   const btnSize = Math.max(38, Math.round(iconSize * 0.88));
@@ -16,7 +19,7 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
   return (
     <button
       type="button"
-      className="dock-start-btn"
+      className={`dock-start-btn ${active ? "is-active" : ""}`}
       style={{ width: `${btnSize}px`, height: `${btnSize}px` }}
       onClick={onClick}
       aria-label="Start Menu"
@@ -37,3 +40,18 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
     </button>
   );
 };
+
+export const DockSearchButton: React.FC<{ active?: boolean; onClick: () => void }> = ({
+  active = false,
+  onClick,
+}) => (
+  <button
+    type="button"
+    className={`dock-search-btn ${active ? "is-active" : ""}`}
+    onClick={onClick}
+    aria-label="Search"
+  >
+    <DockTooltip text="Search" />
+    <Search size={14} strokeWidth={2.2} />
+  </button>
+);

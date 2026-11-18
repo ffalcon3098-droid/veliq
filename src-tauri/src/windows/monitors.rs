@@ -8,8 +8,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    GWL_STYLE, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, WS_CAPTION,
+    GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, MONITORINFOF_PRIMARY,
 };
 
 pub fn get_monitors() -> Vec<MonitorInfo> {
@@ -106,26 +106,17 @@ pub fn is_fullscreen_window_on_monitor(monitor: &MonitorInfo, exclude_pid: u32) 
             }
         }
 
-        // A normal maximized desktop window (e.g. Chrome/VS Code/ChatGPT) has WS_CAPTION
-        // and IsZoomed == true; it must NOT be treated as a fullscreen game/video!
-        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-        let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
-        if has_caption && IsZoomed(fg).as_bool() {
-            return false;
-        }
-
         let mut rect = RECT::default();
         if GetWindowRect(fg, &mut rect).is_err() {
             return false;
         }
-
-        // Only treat borderless / uncaptioned windows covering the full monitor as fullscreen.
-        let covers_left = rect.left <= monitor.x + 2;
-        let covers_top = rect.top <= monitor.y + 2;
-        let covers_right = rect.right >= monitor.x + monitor.width - 2;
-        let covers_bottom = rect.bottom >= monitor.y + monitor.height - 2;
-
-        !has_caption && covers_left && covers_top && covers_right && covers_bottom
+        let win_w = (rect.right - rect.left).max(0) as i64;
+        let win_h = (rect.bottom - rect.top).max(0) as i64;
+        let mon_area = (monitor.width as i64).saturating_mul(monitor.height as i64).max(1);
+        let covers_origin = rect.left <= monitor.x + 16 && rect.top <= monitor.y + 16;
+        // Fullscreen video covers almost the whole monitor. A maximized window
+        // stops above the dock, so it stays under this ratio.
+        covers_origin && win_w.saturating_mul(win_h).saturating_mul(100) >= mon_area.saturating_mul(96)
     }
 }
 

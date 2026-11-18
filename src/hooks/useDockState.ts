@@ -28,7 +28,7 @@ import type {
   WidgetTelemetrySnapshot,
 } from "../types/dock";
 
-const EMPTY_AGENTS: AgentCenterSnapshot = {
+export const EMPTY_AGENTS: AgentCenterSnapshot = {
   sessions: [],
   projects: [],
   tasks: [],
@@ -43,7 +43,7 @@ const EMPTY_AGENTS: AgentCenterSnapshot = {
   },
 };
 
-const DEFAULT_SETTINGS: DockSettings = {
+export const DEFAULT_SETTINGS: DockSettings = {
   iconSize: 44,
   maxWidth: 1450,
   bottomMargin: 10,
@@ -83,21 +83,7 @@ const DEFAULT_PANEL: PanelState = {
   sourceLabel: "dock",
 };
 
-export function useDockState() {
-  const [snapshot, setSnapshot] = useState<DockSnapshot>({
-    apps: [],
-    activeHwnd: null,
-    compositionEnabled: true,
-    isFullscreenHidden: false,
-  });
-  const [settings, setSettings] = useState<DockSettings>(DEFAULT_SETTINGS);
-  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
-  const [taskbarState, setTaskbarState] = useState<TaskbarStateInfo>({
-    windowsTaskbarAutoHide: false,
-    appbarRegistered: false,
-  });
-  const [panelState, setPanelState] = useState<PanelState>(DEFAULT_PANEL);
-  const [telemetry, setTelemetry] = useState<WidgetTelemetrySnapshot>({
+export const DEFAULT_TELEMETRY: WidgetTelemetrySnapshot = {
     system: {
       cpuPercent: 0,
       ramUsedGb: 0,
@@ -145,7 +131,23 @@ export function useDockState() {
       warnCount: 0,
       lines: [],
     },
+  };
+
+export function useDockState() {
+  const [snapshot, setSnapshot] = useState<DockSnapshot>({
+    apps: [],
+    activeHwnd: null,
+    compositionEnabled: true,
+    isFullscreenHidden: false,
   });
+  const [settings, setSettings] = useState<DockSettings>(DEFAULT_SETTINGS);
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+  const [taskbarState, setTaskbarState] = useState<TaskbarStateInfo>({
+    windowsTaskbarAutoHide: false,
+    appbarRegistered: false,
+  });
+  const [panelState, setPanelState] = useState<PanelState>(DEFAULT_PANEL);
+  const [telemetry, setTelemetry] = useState<WidgetTelemetrySnapshot>(DEFAULT_TELEMETRY);
   const [notes, setNotes] = useState<QuickNote[]>([]);
   const [snippets, setSnippets] = useState<PromptSnippet[]>([]);
   const [pickedColor, setPickedColor] = useState<PickedColor | null>(null);
@@ -540,6 +542,20 @@ export function useDockState() {
     await dockBridge.openPanel("none");
   }, []);
 
+  const openDockMenu = useCallback(async () => {
+    try {
+      if (panelState.kind === "dock-menu") {
+        await dockBridge.openPanel("none");
+      } else {
+        await dockBridge.openPanel("dock-menu");
+      }
+    } catch (err) {
+      showTransientStatus(
+        err instanceof Error ? err.message : "Failed to open dock menu"
+      );
+    }
+  }, [panelState.kind, showTransientStatus]);
+
   const openContextMenu = useCallback(
     async (group: AppGroup | null) => {
       if (!group) {
@@ -692,14 +708,17 @@ export function useDockState() {
     [showTransientStatus]
   );
 
-  const addNote = useCallback(async (text: string) => {
+  const addNote = useCallback(async (text: string, body = "", kind: "todo" | "note" = "todo") => {
     const trimmed = text.trim();
     if (!trimmed) return;
     const next: QuickNote[] = [
       {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         text: trimmed,
+        body: body.trim(),
         done: false,
+        pinned: false,
+        kind,
         createdAt: Date.now(),
       },
       ...notesRef.current,
@@ -708,10 +727,22 @@ export function useDockState() {
     setNotes(saved);
   }, []);
 
+  const updateNote = useCallback(async (id: string, patch: Partial<QuickNote>) => {
+    const next = notesRef.current.map((n) => (n.id === id ? { ...n, ...patch, id: n.id } : n));
+    const saved = await dockBridge.saveNotesList(next);
+    setNotes(saved);
+  }, []);
+
   const toggleNote = useCallback(async (id: string) => {
     const next = notesRef.current.map((n) =>
       n.id === id ? { ...n, done: !n.done } : n
     );
+    const saved = await dockBridge.saveNotesList(next);
+    setNotes(saved);
+  }, []);
+
+  const clearDoneNotes = useCallback(async () => {
+    const next = notesRef.current.filter((n) => !n.done);
     const saved = await dockBridge.saveNotesList(next);
     setNotes(saved);
   }, []);
@@ -1013,12 +1044,33 @@ export function useDockState() {
     }
   }, [showTransientStatus]);
 
-  const openStartMenu = useCallback(async () => {
+  const openStartMenu = useCallback(
+    async (focusSearch = false) => {
+      try {
+        const already =
+          panelState.kind === "start" &&
+          (panelState.popoverId === "search") === focusSearch;
+        if (already) {
+          await dockBridge.openPanel("none");
+          return;
+        }
+        await dockBridge.openPanel("start", focusSearch ? "search" : null);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to open Start Menu"
+        );
+      }
+    },
+    [panelState.kind, panelState.popoverId, showTransientStatus]
+  );
+
+  const openWindowsStart = useCallback(async () => {
     try {
+      await dockBridge.openPanel("none");
       await dockBridge.openStartMenu();
     } catch (err) {
       showTransientStatus(
-        err instanceof Error ? err.message : "Failed to open Start Menu"
+        err instanceof Error ? err.message : "Failed to open Windows Start"
       );
     }
   }, [showTransientStatus]);
@@ -1154,8 +1206,10 @@ export function useDockState() {
   }, []);
 
   const settingsOpen = panelState.kind === "settings";
+  const startOpen = panelState.kind === "start";
+  const startFocusSearch = startOpen && panelState.popoverId === "search";
   const activePopover: ActivePopover =
-    panelState.kind === "popover" ? panelState.popoverId : null;
+    panelState.kind === "popover" && panelState.popoverId !== "search" ? panelState.popoverId : null;
   const contextApp: AppGroup | null =
     panelState.kind === "context" && panelState.contextAppKey
       ? snapshot.apps.find((a) => a.appKey === panelState.contextAppKey) ?? null
@@ -1168,6 +1222,8 @@ export function useDockState() {
     taskbarState,
     panelState,
     settingsOpen,
+    startOpen,
+    startFocusSearch,
     contextApp,
     activePopover,
     telemetry,
@@ -1193,6 +1249,7 @@ export function useDockState() {
     statusMessage,
     activateAppGroup,
     openContextMenu,
+    openDockMenu,
     closePanel,
     togglePin,
     reorderPinned,
@@ -1204,6 +1261,8 @@ export function useDockState() {
     setActivePopover,
     mediaControl,
     addNote,
+    updateNote,
+    clearDoneNotes,
     toggleNote,
     deleteNote,
     setPomodoroRunning: togglePomodoroRunning,
@@ -1238,6 +1297,7 @@ export function useDockState() {
     setGitHubToken,
     openTaskbarSettings,
     openStartMenu,
+    openWindowsStart,
     refreshTaskbarState,
     syncContentWidth,
     initialized,

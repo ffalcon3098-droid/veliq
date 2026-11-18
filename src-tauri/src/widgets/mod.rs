@@ -2,6 +2,7 @@ pub mod docker;
 pub mod eyedropper;
 pub mod git;
 pub mod logs;
+pub mod media;
 pub mod notes;
 pub mod ports;
 pub mod snippets;
@@ -12,6 +13,7 @@ use crate::integrations::weather::WeatherSnapshot;
 use docker::DockerSnapshot;
 use git::GitWorkspaceStatus;
 use logs::LogTailSnapshot;
+use media::MediaSnapshot;
 use ports::PortsSnapshot;
 use serde::Serialize;
 use system::SystemMetrics;
@@ -26,4 +28,5 @@ pub struct WidgetTelemetrySnapshot {
     pub git: Option<GitWorkspaceStatus>,
     pub docker: DockerSnapshot,
     pub logs: LogTailSnapshot,
+    pub media: MediaSnapshot,
 }

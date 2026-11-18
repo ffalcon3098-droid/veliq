@@ -63,6 +63,7 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
       onClick={() => onActivate(group)}
       onContextMenu={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         onContextMenu(group);
       }}
       onDragStart={(e) => {

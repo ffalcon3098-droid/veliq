@@ -95,13 +95,13 @@ const AuthQaImage: React.FC<{
   );
 };
 
-export const CompanionApp: React.FC = () => {
+export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false }) => {
   const queryPairCode = useMemo(
     () => new URLSearchParams(window.location.search).get("pair") ?? "",
     []
   );
   const [token, setToken] = useState<string>(
-    () => localStorage.getItem(TOKEN_STORAGE_KEY) ?? ""
+    () => preview ? "" : localStorage.getItem(TOKEN_STORAGE_KEY) ?? ""
   );
   const [mode, setMode] = useState<CompanionMode>(() =>
     window.innerWidth >= 760 ? "desk" : "pocket"
@@ -328,6 +328,10 @@ export const CompanionApp: React.FC = () => {
 
   const submitPair = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (preview) {
+      setPairStatusMsg("This preview is not connected to a desktop host. Pairing is available in VELIQ on your local network.");
+      return;
+    }
     setPairStatusMsg(null);
     const res = await fetch("/api/pair/request", {
       method: "POST",

@@ -25,7 +25,7 @@ use crate::widgets::git::{git_wip_checkpoint, probe_git_workspace};
 use crate::widgets::notes::{load_notes, save_notes, QuickNote};
 use crate::widgets::ports::{kill_dev_process, scan_listening_dev_ports};
 use crate::widgets::snippets::{load_snippets, save_snippets, PromptSnippet};
-use crate::widgets::system::send_media_key;
+
 use crate::widgets::WidgetTelemetrySnapshot;
 use crate::windows::activation::{self, ActivationResult};
 use crate::windows::monitors::get_monitors as query_monitors;
@@ -102,12 +102,27 @@ impl AppState {
                 .read()
                 .expect("Settings read lock poisoned")
                 .clone();
+            let icon_slots = state_arc
+                .registry
+                .read()
+                .map(|reg| {
+                    let mut keys = std::collections::HashSet::new();
+                    for win in &reg.windows {
+                        keys.insert(win.app_key.clone());
+                    }
+                    for pinned in &settings.pinned_apps {
+                        keys.insert(pinned.app_key.to_lowercase());
+                    }
+                    keys.len() as u32
+                })
+                .unwrap_or(1)
+                .max(1);
             let input = {
                 let ds = state_arc
                     .dock_state
                     .lock()
                     .expect("SharedDockState lock poisoned");
-                ds.snapshot_input(settings.clone(), state_arc.exclude_pid)
+                ds.snapshot_input(settings.clone(), state_arc.exclude_pid, icon_slots)
             };
 
             let comp = MainThreadDockRuntime::composition_supported(&settings);
@@ -226,8 +241,46 @@ pub async fn close_window(
 }
 
 #[tauri::command]
-pub async fn launch_app(exe_path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || activation::launch_app(&exe_path))
+pub async fn launch_app(
+    exe_path: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let allowed = {
+        let settings = state.settings.read().map_err(|e| e.to_string())?;
+        let registry = state.registry.read().map_err(|e| e.to_string())?;
+        let target = std::path::Path::new(exe_path.trim());
+        let canon = target
+            .canonicalize()
+            .map_err(|_| "Executable path is not a file.".to_string())?;
+        if !canon.is_file() {
+            return Err("Executable path is not a file.".into());
+        }
+        let ext = canon
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .eq_ignore_ascii_case("exe");
+        if !ext {
+            return Err("Only .exe files can be launched from the dock.".into());
+        }
+        let canon_txt = canon.to_string_lossy().to_lowercase();
+        let known = registry
+            .windows
+            .iter()
+            .any(|w| w.exe_path.eq_ignore_ascii_case(canon.to_string_lossy().as_ref()))
+            || settings.pinned_apps.iter().any(|p| {
+                std::path::Path::new(&p.exe_path)
+                    .canonicalize()
+                    .map(|c| c.to_string_lossy().to_lowercase() == canon_txt)
+                    .unwrap_or(false)
+            });
+        if !known {
+            return Err("That program is not on the dock.".into());
+        }
+        canon
+    };
+    let path = allowed.to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || activation::launch_app(&path))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -508,9 +561,12 @@ pub fn get_widget_telemetry(state: State<'_, Arc<AppState>>) -> WidgetTelemetryS
 
 #[tauri::command]
 pub async fn media_control(action: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || send_media_key(&action))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::media::control_media_session(&action)
+            .or_else(|_| crate::widgets::system::send_media_key(&action))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -735,6 +791,52 @@ pub async fn dismiss_agent_session(
         .map_err(|e| e.to_string())??;
     emit_agents_updated(&app, &snap);
     Ok(snap)
+}
+
+#[tauri::command]
+pub fn reveal_workspace(
+    path: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Workspace path is empty.".into());
+    }
+    let canon = std::path::Path::new(path)
+        .canonicalize()
+        .map_err(|_| "Workspace path does not exist.".to_string())?;
+    if !canon.is_dir() {
+        return Err("Workspace path is not a folder.".into());
+    }
+    let settings = state.settings.read().map_err(|e| e.to_string())?;
+    let snap = state.agent_store.snapshot().map_err(|e| e.to_string())?;
+    let canon_txt = canon.to_string_lossy().to_lowercase();
+    let known = settings
+        .tracked_git_repo
+        .trim()
+        .eq_ignore_ascii_case(canon.to_string_lossy().as_ref())
+        || snap.projects.iter().any(|p| {
+            std::path::Path::new(&p.workspace_path)
+                .canonicalize()
+                .map(|c| c.to_string_lossy().to_lowercase() == canon_txt)
+                .unwrap_or(false)
+        })
+        || snap.sessions.iter().any(|s| {
+            s.workspace_path.as_deref().is_some_and(|p| {
+                std::path::Path::new(p)
+                    .canonicalize()
+                    .map(|c| c.to_string_lossy().to_lowercase() == canon_txt)
+                    .unwrap_or(false)
+            })
+        });
+    if !known {
+        return Err("That folder is not a known workspace.".into());
+    }
+    std::process::Command::new("explorer")
+        .arg(&canon)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]

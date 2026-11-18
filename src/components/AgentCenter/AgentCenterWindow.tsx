@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileWarning,
   FolderGit2,
+  FolderOpen,
   GitBranch,
   Globe,
   Pause,
@@ -128,9 +129,10 @@ export const AgentCenterWindow: React.FC = () => {
     toggleAgentCenter,
     focusAgentWorkspace,
     dismissAgentSession,
-    addAgentTask,
-    toggleAgentTask,
-    deleteAgentTask,
+    notes,
+    addNote,
+    toggleNote,
+    deleteNote,
     installAgentHook,
     uninstallAgentHook,
     generatePairingQr,
@@ -152,6 +154,7 @@ export const AgentCenterWindow: React.FC = () => {
   } = useDockState();
 
   const [tab, setTab] = useState<EdgeTab>("agents");
+  const [statusFilter, setStatusFilter] = useState<"all" | AgentStatus>("all");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [taskTitle, setTaskTitle] = useState("");
   const [gitRepoDraft, setGitRepoDraft] = useState(settings.trackedGitRepo);
@@ -183,17 +186,16 @@ export const AgentCenterWindow: React.FC = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleAgentCenter]);
 
-  const { sessions, projects, tasks, analytics } = agentSnapshot;
+  const { sessions, projects, analytics } = agentSnapshot;
 
   const filteredSessions = useMemo(() => {
-    if (selectedProjectId === "all") return sessions;
-    return sessions.filter((s) => s.projectId === selectedProjectId);
-  }, [sessions, selectedProjectId]);
-
-  const filteredTasks = useMemo(() => {
-    if (selectedProjectId === "all") return tasks;
-    return tasks.filter((t) => t.projectId === selectedProjectId);
-  }, [tasks, selectedProjectId]);
+    const byProject =
+      selectedProjectId === "all"
+        ? sessions
+        : sessions.filter((s) => s.projectId === selectedProjectId);
+    if (statusFilter === "all") return byProject;
+    return byProject.filter((s) => s.status === statusFilter);
+  }, [sessions, selectedProjectId, statusFilter]);
 
   const activeWorkspacePath = useMemo(() => {
     if (selectedProjectId !== "all") {
@@ -203,12 +205,6 @@ export const AgentCenterWindow: React.FC = () => {
     if (settings.trackedGitRepo.trim()) return settings.trackedGitRepo.trim();
     return projects[0]?.workspacePath ?? "";
   }, [selectedProjectId, projects, settings.trackedGitRepo]);
-
-  const projectNames = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const p of projects) m.set(p.id, p.name);
-    return m;
-  }, [projects]);
 
   const copyText = (txt: string, label: string) => {
     navigator.clipboard?.writeText(txt).catch(() => {});
@@ -387,6 +383,44 @@ export const AgentCenterWindow: React.FC = () => {
 
         {tab === "agents" && (
           <div className="agent-edge-section">
+            <div className="agent-filter-row">
+              {(
+                [
+                  ["all", "All"],
+                  ["working", "Working"],
+                  ["needs_approval", "Approval"],
+                  ["error", "Error"],
+                  ["done", "Done"],
+                ] as const
+              ).map(([id, label]) => {
+                const count =
+                  id === "all"
+                    ? sessions.filter(
+                        (s) =>
+                          selectedProjectId === "all" ||
+                          s.projectId === selectedProjectId
+                      ).length
+                    : sessions.filter(
+                        (s) =>
+                          s.status === id &&
+                          (selectedProjectId === "all" ||
+                            s.projectId === selectedProjectId)
+                      ).length;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`agent-filter-chip ${
+                      statusFilter === id ? "is-selected" : ""
+                    }`}
+                    onClick={() => setStatusFilter(id)}
+                  >
+                    {label}
+                    <span>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
             {(agentSnapshot.pendingApprovals ?? []).map((apr) => (
               <div
                 key={apr.id}
@@ -513,6 +547,36 @@ export const AgentCenterWindow: React.FC = () => {
                       >
                         <ExternalLink size={11} /> Focus IDE
                       </button>
+                      {s.workspacePath && (
+                        <button
+                          type="button"
+                          className="settings-btn"
+                          onClick={() =>
+                            dockBridge
+                              .revealWorkspace(s.workspacePath!)
+                              .catch((err) =>
+                                setCopiedMsg(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Could not open folder"
+                                )
+                              )
+                          }
+                        >
+                          <FolderOpen size={11} /> Folder
+                        </button>
+                      )}
+                      {s.currentTask && s.workspacePath && (
+                        <button
+                          type="button"
+                          className="settings-btn"
+                          onClick={() =>
+                            addNote(s.currentTask!, s.workspacePath!, "todo")
+                          }
+                        >
+                          <Plus size={11} /> Save task
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="settings-icon-btn"
@@ -680,16 +744,13 @@ export const AgentCenterWindow: React.FC = () => {
             </div>
 
             <div className="agent-dev-card">
-              <span className="agent-provider-name">Project Tasks</span>
+              <span className="agent-provider-name">Tasks</span>
               <form
                 className="notes-input-row"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!taskTitle.trim()) return;
-                  addAgentTask(
-                    activeWorkspacePath || "General",
-                    taskTitle.trim()
-                  );
+                  addNote(taskTitle.trim(), activeWorkspacePath || "", "todo");
                   setTaskTitle("");
                 }}
               >
@@ -711,32 +772,28 @@ export const AgentCenterWindow: React.FC = () => {
                 </button>
               </form>
               <div className="notes-list">
-                {filteredTasks.length === 0 ? (
+                {notes.filter((n) => (n.kind ?? "todo") !== "note").length === 0 ? (
                   <span className="notes-empty">No tasks yet.</span>
                 ) : (
-                  filteredTasks.map((t) => (
+                  notes
+                    .filter((n) => (n.kind ?? "todo") !== "note")
+                    .map((n) => (
                     <div
-                      key={t.id}
-                      className={`note-row ${t.done ? "is-done" : ""}`}
+                      key={n.id}
+                      className={`note-row ${n.done ? "is-done" : ""}`}
                     >
                       <button
                         type="button"
                         className="note-check-btn"
-                        onClick={() => toggleAgentTask(t.id)}
+                        onClick={() => toggleNote(n.id)}
                       >
-                        {t.done && <Check size={11} />}
+                        {n.done && <Check size={11} />}
                       </button>
-                      <span className="note-text">
-                        {t.title}
-                        <small className="agent-task-proj">
-                          {" "}
-                          · {projectNames.get(t.projectId) ?? "General"}
-                        </small>
-                      </span>
+                      <span className="note-text">{n.text}</span>
                       <button
                         type="button"
                         className="note-del-btn"
-                        onClick={() => deleteAgentTask(t.id)}
+                        onClick={() => deleteNote(n.id)}
                       >
                         <Trash2 size={12} />
                       </button>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Bluetooth,
-  Check,
+
   Copy,
   KeyRound,
   Laptop,
@@ -41,6 +41,7 @@ import {
   partitionEnabledWidgets,
 } from "../../widgets/registry";
 import { AgentCenterPopover } from "./AgentCenterPopover";
+import { NotesBoard } from "../Notes/NotesBoard";
 
 interface DockWidgetPopoverProps {
   activePopover: Exclude<ActivePopover, null>;
@@ -97,9 +98,11 @@ interface DockWidgetPopoverProps {
   onUpdateGitHubUser: (username: string) => void;
   onSaveGitHubToken: (token: string) => void;
   onRefreshIntegrations: () => void;
-  onAddNote: (text: string) => void;
+  onAddNote: (text: string, body?: string, kind?: "todo" | "note") => void;
+  onUpdateNote: (id: string, patch: Partial<QuickNote>) => void;
   onToggleNote: (id: string) => void;
   onDeleteNote: (id: string) => void;
+  onClearDoneNotes: () => void;
   onTogglePomodoro: () => void;
   onResetPomodoro: (minutes: number) => void;
   onClose: () => void;
@@ -158,13 +161,15 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   onSaveGitHubToken,
   onRefreshIntegrations,
   onAddNote,
+  onUpdateNote,
   onToggleNote,
   onDeleteNote,
+  onClearDoneNotes,
   onTogglePomodoro,
   onResetPomodoro,
   onClose,
 }) => {
-  const [noteInput, setNoteInput] = useState("");
+
   const [snipTitle, setSnipTitle] = useState("");
   const [snipBody, setSnipBody] = useState("");
   const [cityDraft, setCityDraft] = useState(weatherCity);
@@ -200,7 +205,9 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
   return (
     <div
+      key={activePopover}
       className="widget-popover"
+      data-popover={activePopover}
       role="dialog"
       aria-label={titleMap[activePopover]}
     >
@@ -932,62 +939,14 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       )}
 
       {activePopover === "notes" && (
-        <div className="popover-notes">
-          <div className="agent-session-top">
-            <span className="settings-hint">
-              {notes.filter((n) => !n.done).length} active ·{" "}
-              {notes.filter((n) => n.done).length} done
-            </span>
-          </div>
-          <form
-            className="notes-input-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!noteInput.trim()) return;
-              onAddNote(noteInput);
-              setNoteInput("");
-            }}
-          >
-            <input
-              type="text"
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-              placeholder="Add a quick note..."
-              className="notes-input"
-            />
-            <button type="submit" className="notes-add-btn" aria-label="Add Note">
-              <Plus size={14} />
-            </button>
-          </form>
-
-          <div className="notes-list">
-            {notes.length === 0 ? (
-              <span className="notes-empty">No notes yet.</span>
-            ) : (
-              notes.map((n) => (
-                <div key={n.id} className={`note-row ${n.done ? "is-done" : ""}`}>
-                  <button
-                    type="button"
-                    className="note-check-btn"
-                    onClick={() => onToggleNote(n.id)}
-                    aria-label="Toggle Note"
-                  >
-                    {n.done && <Check size={11} />}
-                  </button>
-                  <span className="note-text">{n.text}</span>
-                  <button
-                    type="button"
-                    className="note-del-btn"
-                    onClick={() => onDeleteNote(n.id)}
-                    aria-label="Delete Note"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <NotesBoard
+          notes={notes}
+          onAdd={onAddNote}
+          onToggle={onToggleNote}
+          onUpdate={onUpdateNote}
+          onDelete={onDeleteNote}
+          onClearDone={onClearDoneNotes}
+        />
       )}
     </div>
   );

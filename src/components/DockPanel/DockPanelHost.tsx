@@ -3,6 +3,8 @@ import { useDockState } from "../../hooks/useDockState";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
 import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
+import { StartMenu } from "../StartMenu/StartMenu";
+
 
 export const DockPanelHost: React.FC = () => {
   const {
@@ -11,6 +13,10 @@ export const DockPanelHost: React.FC = () => {
     monitors,
     taskbarState,
     settingsOpen,
+    setSettingsOpen,
+    startOpen,
+    startFocusSearch,
+    openWindowsStart,
     contextApp,
     activePopover,
     telemetry,
@@ -33,6 +39,8 @@ export const DockPanelHost: React.FC = () => {
     closeWindow,
     updateSettings,
     addNote,
+    updateNote,
+    clearDoneNotes,
     toggleNote,
     deleteNote,
     addSnippet,
@@ -84,6 +92,24 @@ export const DockPanelHost: React.FC = () => {
           onRefresh={refresh}
           onClose={closePanel}
           onQuit={quit}
+        />
+      )}
+
+      {startOpen && (
+        <StartMenu
+          apps={snapshot.apps}
+          focusSearch={startFocusSearch}
+          onLaunch={(exe) => {
+            void launchApp(exe);
+            void closePanel();
+          }}
+          onOpenSettings={() => {
+            void setSettingsOpen(true);
+          }}
+          onOpenWindowsStart={() => {
+            void openWindowsStart();
+          }}
+          onClose={closePanel}
         />
       )}
 
@@ -141,6 +167,8 @@ export const DockPanelHost: React.FC = () => {
           onSaveGitHubToken={setGitHubToken}
           onRefreshIntegrations={refreshIntegrations}
           onAddNote={addNote}
+          onUpdateNote={updateNote}
+          onClearDoneNotes={clearDoneNotes}
           onToggleNote={toggleNote}
           onDeleteNote={deleteNote}
           onTogglePomodoro={() => setPomodoroRunning(!pomodoroRunning)}

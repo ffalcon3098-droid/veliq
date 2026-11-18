@@ -1,14 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useDockState } from "../../hooks/useDockState";
 import { DockAppGroup } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
-import { DockStartButton } from "../DockStartButton/DockStartButton";
+import { DockSearchButton, DockStartButton } from "../DockStartButton/DockStartButton";
 import { DockUtilityArea } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
+import { DockBarMenu } from "../DockMenu/DockBarMenu";
 
 const VIEWPORT_HORIZ_PADDING = 64;
 
 export const DockShell: React.FC = () => {
+  const state = useDockState();
+  return <DockShellView state={state} nativeChrome />;
+};
+
+export type DockShellState = Pick<ReturnType<typeof useDockState>,
+  | "snapshot" | "settings" | "settingsOpen" | "activePopover" | "telemetry"
+  | "notes" | "pomodoroSeconds" | "pomodoroRunning" | "vibeActive" | "vibeSeconds"
+  | "agentSnapshot" | "statusMessage" | "activateAppGroup" | "openContextMenu" | "openDockMenu" | "panelState" | "openTaskbarSettings" | "quit"
+  | "reorderPinned" | "setSettingsOpen" | "setActivePopover" | "toggleAgentCenter"
+  | "mediaControl" | "openStartMenu" | "startOpen" | "startFocusSearch"
+  | "syncContentWidth" | "initialized"
+>;
+
+export function DockShellView({ state, nativeChrome = false }: {
+  state: DockShellState;
+  nativeChrome?: boolean;
+}) {
   const {
     snapshot,
     settings,
@@ -24,29 +43,65 @@ export const DockShell: React.FC = () => {
     statusMessage,
     activateAppGroup,
     openContextMenu,
+    openDockMenu,
+    panelState,
+    openTaskbarSettings,
+    quit,
     reorderPinned,
     setSettingsOpen,
     setActivePopover,
     toggleAgentCenter,
     mediaControl,
     openStartMenu,
+    startOpen,
+    startFocusSearch,
     syncContentWidth,
     initialized,
-  } = useDockState();
+  } = state;
 
   const barRef = useRef<HTMLElement | null>(null);
   const lastReportedRef = useRef<string>("");
+  const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
   const [fitScale, setFitScale] = useState(1);
+  const [chromePhase, setChromePhase] = useState<"in" | "out">("in");
+
+  useEffect(() => {
+    if (!nativeChrome) return;
+    let unlisten: (() => void) | undefined;
+    listen<{ phase?: string }>("dock-chrome", (event) => {
+      setChromePhase(event.payload.phase === "out" ? "out" : "in");
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [nativeChrome]);
 
   useEffect(() => {
     const el = barRef.current;
     if (!el || !initialized) return;
 
+    const report = (targetW: number, targetH: number, key: string) => {
+      const prev = lastSizeRef.current;
+      if (
+        prev &&
+        Math.abs(prev.w - targetW) < 40 &&
+        Math.abs(prev.h - targetH) < 6
+      ) {
+        return;
+      }
+      if (lastReportedRef.current === key) return;
+      lastReportedRef.current = key;
+      lastSizeRef.current = { w: targetW, h: targetH };
+      syncContentWidth(targetW, targetH);
+    };
+
     const measureAndSync = () => {
       const isVertical =
         settings.position === "left" || settings.position === "right";
-      const naturalHeight = Math.ceil(Math.max(el.scrollHeight, el.offsetHeight) || 54);
-      const naturalWidth = Math.ceil(Math.max(el.scrollWidth, el.offsetWidth) || 320);
+      const naturalHeight = Math.ceil(el.offsetHeight || 54);
+      const naturalWidth = Math.ceil(el.offsetWidth || 320);
 
       if (isVertical) {
         const vertBarW = Math.ceil(el.offsetWidth || 50);
@@ -57,30 +112,27 @@ export const DockShell: React.FC = () => {
             ? Math.max(0.55, Number((availH / naturalHeight).toFixed(4)))
             : 1;
         setFitScale((prev) => (Math.abs(prev - vScale) > 0.005 ? vScale : prev));
-        const targetW = Math.ceil(vertBarW * vScale) + 16;
+        const targetW = Math.ceil(vertBarW) + 16;
         const targetH =
           settings.layoutStyle === "full-width"
-            ? Math.ceil(window.innerHeight)
+            ? availH
             : Math.ceil(naturalHeight * vScale) + 32;
-        const key = `vert:${settings.position}:${targetW}:${targetH}:${Math.round(window.innerHeight)}`;
-        if (lastReportedRef.current !== key) {
-          lastReportedRef.current = key;
-          syncContentWidth(targetW, targetH);
-        }
+        report(targetW, targetH, `vert:${settings.position}:${settings.layoutStyle}:${targetW}:${targetH}`);
         return;
       }
 
       if (settings.layoutStyle === "full-width") {
         setFitScale(1);
-        const key = `full:${Math.round(window.innerWidth)}:${naturalHeight}`;
-        if (lastReportedRef.current !== key) {
-          lastReportedRef.current = key;
-          syncContentWidth(Math.ceil(window.innerWidth), naturalHeight);
-        }
+        report(Math.ceil(window.innerWidth), naturalHeight, `full:${naturalHeight}`);
         return;
       }
 
       if (naturalWidth <= 0) return;
+
+      if (!nativeChrome) {
+        setFitScale(Math.min(1, Math.max(1, window.innerWidth - 16) / naturalWidth));
+        return;
+      }
 
       const availBarWidth = Math.max(240, window.innerWidth - VIEWPORT_HORIZ_PADDING);
       const horizScale = naturalWidth > availBarWidth ? availBarWidth / naturalWidth : 1;
@@ -93,30 +145,35 @@ export const DockShell: React.FC = () => {
 
       const targetWindowWidth = naturalWidth + VIEWPORT_HORIZ_PADDING;
       const scaledBarHeight = Math.ceil(naturalHeight * nextScale);
-      const key = `${targetWindowWidth}:${scaledBarHeight}:${Math.round(window.innerWidth)}:${window.devicePixelRatio}`;
-      if (lastReportedRef.current !== key) {
-        lastReportedRef.current = key;
-        syncContentWidth(targetWindowWidth, scaledBarHeight);
-      }
+      report(
+        targetWindowWidth,
+        scaledBarHeight,
+        `${targetWindowWidth}:${scaledBarHeight}:${window.devicePixelRatio}`,
+      );
     };
 
-    const raf = window.requestAnimationFrame(measureAndSync);
-    const settleTimer = window.setTimeout(measureAndSync, 90);
-    const resizeObs = new ResizeObserver(measureAndSync);
+    let debounce = 0;
+    const schedule = () => {
+      window.clearTimeout(debounce);
+      debounce = window.setTimeout(measureAndSync, 160);
+    };
+    const raf = window.requestAnimationFrame(schedule);
+    const resizeObs = new ResizeObserver(schedule);
     resizeObs.observe(el);
 
-    const mutObs = new MutationObserver(measureAndSync);
-    mutObs.observe(el, { childList: true, subtree: true, characterData: true });
-    window.addEventListener("resize", measureAndSync);
+    const mutObs = new MutationObserver(schedule);
+    mutObs.observe(el, { childList: true, subtree: true });
+    window.addEventListener("resize", schedule);
 
     return () => {
       window.cancelAnimationFrame(raf);
-      window.clearTimeout(settleTimer);
+      window.clearTimeout(debounce);
       resizeObs.disconnect();
       mutObs.disconnect();
-      window.removeEventListener("resize", measureAndSync);
+      window.removeEventListener("resize", schedule);
     };
   }, [
+    nativeChrome,
     initialized,
     snapshot.apps.length,
     settings.iconSize,
@@ -165,16 +222,34 @@ export const DockShell: React.FC = () => {
   const openNotesCount = openNotes.length;
   const latestNoteText = openNotes[0]?.text ?? notes[0]?.text ?? null;
 
-  const edgePad =
-    settings.layoutStyle === "full-width"
-      ? 0
-      : Math.max(0, Math.min(12, settings.bottomMargin));
+  const edgePad = 0;
 
   return (
     <div
-      className={`dock-viewport ${positionClass} ${layoutClass}`}
+      className={`dock-viewport ${positionClass} ${layoutClass} chrome-${chromePhase}`}
       style={{ "--dock-edge-pad": `${edgePad}px` } as React.CSSProperties}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void openDockMenu();
+      }}
     >
+      {panelState.kind === "dock-menu" && (
+        <DockBarMenu
+          onSettings={() => {
+            void setSettingsOpen(true);
+          }}
+          onTaskbar={() => {
+            void openTaskbarSettings();
+            void openDockMenu();
+          }}
+          onStart={() => {
+            void openStartMenu(false);
+          }}
+          onQuit={() => {
+            void quit();
+          }}
+        />
+      )}
       {statusMessage && (
         <div className="dock-toast" role="status">
           {statusMessage}
@@ -205,7 +280,12 @@ export const DockShell: React.FC = () => {
           <>
             <DockStartButton
               iconSize={settings.iconSize}
-              onClick={openStartMenu}
+              active={startOpen && !startFocusSearch}
+              onClick={() => openStartMenu(false)}
+            />
+            <DockSearchButton
+              active={startOpen && startFocusSearch}
+              onClick={() => openStartMenu(true)}
             />
             <DockDivider />
           </>
@@ -242,6 +322,7 @@ export const DockShell: React.FC = () => {
               latestNoteText={latestNoteText}
               onOpenAgentCenter={() => toggleAgentCenter()}
               onTogglePopover={setActivePopover}
+              media={telemetry.media}
               onMediaControl={mediaControl}
             />
           </>
@@ -261,4 +342,4 @@ export const DockShell: React.FC = () => {
       </nav>
     </div>
   );
-};
+}

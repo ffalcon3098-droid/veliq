@@ -193,19 +193,34 @@ pub fn run() {
                 .name("dock-autohide-watcher".to_string())
                 .spawn(move || {
                     while !cursor_stop.load(Ordering::Relaxed) {
-                        let (auto_hide, is_replacement) = cursor_state
+                        let (auto_hide, hide_on_fullscreen, is_replacement) = cursor_state
                             .settings
                             .read()
-                            .map(|s| (s.auto_hide, s.mode == "replacement"))
-                            .unwrap_or((false, false));
+                            .map(|s| (s.auto_hide, s.hide_on_fullscreen, s.mode == "replacement"))
+                            .unwrap_or((false, true, false));
                         if is_replacement {
                             crate::windows::taskbar::TaskbarIntegrationController::enforce_taskbar_hidden_fast();
                         }
+                        if hide_on_fullscreen {
+                            let monitors = crate::windows::monitors::get_monitors();
+                            let covered = monitors.iter().any(|m| {
+                                crate::windows::monitors::is_fullscreen_window_on_monitor(
+                                    m,
+                                    cursor_state.exclude_pid,
+                                )
+                            });
+                            let previous = cursor_state
+                                .is_fullscreen_hidden
+                                .load(Ordering::Relaxed);
+                            if covered != previous {
+                                cursor_state.sync_dock_window(&cursor_app);
+                            }
+                        }
                         if auto_hide {
                             cursor_state.sync_dock_window(&cursor_app);
-                            thread::sleep(Duration::from_millis(if is_replacement { 80 } else { 160 }));
+                            thread::sleep(Duration::from_millis(if is_replacement { 160 } else { 240 }));
                         } else if is_replacement {
-                            thread::sleep(Duration::from_millis(50));
+                            thread::sleep(Duration::from_millis(400));
                         } else {
                             thread::sleep(Duration::from_millis(1000));
                         }
@@ -259,6 +274,13 @@ pub fn run() {
                             let sys = sampler.sample();
                             if let Ok(mut guard) = widget_state.telemetry.write() {
                                 guard.system = sys;
+                            }
+                            changed = true;
+                        }
+                        if tick % 2 == 0 {
+                            let media = crate::widgets::media::read_media_session();
+                            if let Ok(mut guard) = widget_state.telemetry.write() {
+                                guard.media = media;
                             }
                             changed = true;
                         }
@@ -535,6 +557,7 @@ pub fn run() {
             commands::delete_agent_task,
             commands::dismiss_agent_session,
             commands::focus_agent_workspace,
+            commands::reveal_workspace,
             commands::record_focus_session,
             commands::toggle_agent_center,
             commands::get_agent_center_open,
@@ -638,7 +661,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("veliq.")
+        .tooltip("veliq")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "toggle_center" => {
                 if let Some(state) = app.try_state::<Arc<AppState>>() {

@@ -6,14 +6,20 @@ use windows::Win32::Devices::Bluetooth::{
     BluetoothFindFirstRadio, BluetoothFindRadioClose, BluetoothIsConnectable,
     BLUETOOTH_FIND_RADIO_PARAMS,
 };
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, SendMessageW,
+    GW_HWNDNEXT, WM_APPCOMMAND,
+};
 use windows::Win32::System::Power::{
     GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY,
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 
@@ -229,6 +235,37 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
         _ => return Err(format!("Unsupported media action: {action}")),
     };
 
+    let app_cmd: isize = match action {
+        "play_pause" => 14,
+        "next" => 11,
+        "prev" => 12,
+        _ => 0,
+    };
+    unsafe {
+        let self_pid = GetCurrentProcessId();
+        let mut hwnd = GetForegroundWindow();
+        for _ in 0..16 {
+            if hwnd.0.is_null() {
+                break;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != 0 && pid != self_pid && IsWindowVisible(hwnd).as_bool() {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_APPCOMMAND,
+                    WPARAM(hwnd.0 as usize),
+                    LPARAM(app_cmd << 16),
+                );
+                break;
+            }
+            hwnd = match GetWindow(hwnd, GW_HWNDNEXT) {
+                Ok(next) => next,
+                Err(_) => break,
+            };
+        }
+    }
+
     let inputs = [
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -236,7 +273,7 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
                 ki: KEYBDINPUT {
                     wVk: vk,
                     wScan: 0,
-                    dwFlags: Default::default(),
+                    dwFlags: KEYEVENTF_EXTENDEDKEY,
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -248,7 +285,7 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
                 ki: KEYBDINPUT {
                     wVk: vk,
                     wScan: 0,
-                    dwFlags: KEYEVENTF_KEYUP,
+                    dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
                     time: 0,
                     dwExtraInfo: 0,
                 },
