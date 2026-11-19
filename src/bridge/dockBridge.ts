@@ -22,6 +22,7 @@ import type {
   QuickNote,
   TaskbarStateInfo,
   WidgetTelemetrySnapshot,
+  WorkLayoutNotice,
 } from "../types/dock";
 
 const EVENT_WINDOWS_UPDATED = "dock://windows-updated";
@@ -35,6 +36,7 @@ const EVENT_NOTES_UPDATED = "dock://notes-updated";
 const EVENT_SNIPPETS_UPDATED = "dock://snippets-updated";
 const EVENT_HOOKS_UPDATED = "dock://hooks-updated";
 const EVENT_COMPANION_UPDATED = "dock://companion-updated";
+const EVENT_WORK_LAYOUT = "dock://work-layout";
 
 export const dockBridge = {
   getSnapshot(): Promise<DockSnapshot> {
@@ -456,6 +458,19 @@ export const dockBridge = {
   onCompanionUpdated(handler: () => void): Promise<UnlistenFn> {
     return listen<void>(EVENT_COMPANION_UPDATED, () => {
       handler();
+    });
+  },
+
+  listWorkLayouts(): Promise<{
+    activeId: string;
+    layouts: { id: string; name: string; noteIds?: string[] }[];
+  }> {
+    return invoke("list_work_layouts");
+  },
+
+  onWorkLayout(handler: (notice: WorkLayoutNotice) => void): Promise<UnlistenFn> {
+    return listen<WorkLayoutNotice>(EVENT_WORK_LAYOUT, (event) => {
+      handler(event.payload);
     });
   },
 };

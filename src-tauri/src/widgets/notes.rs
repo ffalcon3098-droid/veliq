@@ -17,6 +17,25 @@ pub struct QuickNote {
     #[serde(default = "default_note_kind")]
     pub kind: String,
     pub created_at: u64,
+    /// Work layout that owns this note. Empty notes stay visible on every saved desk that listed them.
+    #[serde(default)]
+    pub layout_id: String,
+}
+
+pub fn assign_notes_to_layout(app_data_dir: &PathBuf, layout_id: &str) -> Result<Vec<String>, String> {
+    if layout_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut notes = load_notes(app_data_dir);
+    let mut ids = Vec::new();
+    for note in &mut notes {
+        if note.layout_id.is_empty() || note.layout_id == layout_id {
+            note.layout_id = layout_id.to_string();
+            ids.push(note.id.clone());
+        }
+    }
+    save_notes(app_data_dir, &notes)?;
+    Ok(ids)
 }
 
 fn default_note_kind() -> String {

@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the dock window",
-  "windows": ["dock", "dock-*", "dock-panel", "agent-center"],
+  "windows": ["dock", "dock-*", "dock-panel", "agent-center", "layout-orbit"],
   "permissions": [
     "core:default",
     "core:event:default",

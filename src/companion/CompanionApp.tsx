@@ -34,9 +34,9 @@ import type {
 } from "../types/dock";
 import { QaCanvas } from "./qaCanvas";
 
-type CompanionMode = "desk" | "pocket" | "qa" | "macros";
+type CompanionMode = "now" | "do" | "note";
 
-interface CompanionSnapshotPayload {
+export interface CompanionSnapshotPayload {
   hostName: string;
   version: string;
   device: CompanionDeviceInfo;
@@ -95,20 +95,19 @@ const AuthQaImage: React.FC<{
   );
 };
 
-export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false }) => {
+export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: CompanionSnapshotPayload }> = ({ preview = false, demoSnapshot }) => {
   const queryPairCode = useMemo(
     () => new URLSearchParams(window.location.search).get("pair") ?? "",
     []
   );
   const [token, setToken] = useState<string>(
-    () => preview ? "" : localStorage.getItem(TOKEN_STORAGE_KEY) ?? ""
+    () => (preview || demoSnapshot) ? "" : localStorage.getItem(TOKEN_STORAGE_KEY) ?? ""
   );
-  const [mode, setMode] = useState<CompanionMode>(() =>
-    window.innerWidth >= 760 ? "desk" : "pocket"
-  );
-  const [snapshot, setSnapshot] = useState<CompanionSnapshotPayload | null>(
+  const [mode, setMode] = useState<CompanionMode>("now");
+  const [hostSnapshot, setSnapshot] = useState<CompanionSnapshotPayload | null>(
     null
   );
+  const snapshot = demoSnapshot ?? hostSnapshot;
   const [connected, setConnected] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [wakeLocked, setWakeLocked] = useState(false);
@@ -118,7 +117,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
   // Pairing flow state
   const [pairCode, setPairCode] = useState(queryPairCode);
   const [deviceName, setDeviceName] = useState(() =>
-    window.innerWidth >= 760 ? "Developer Tablet" : "Developer Phone"
+    preview ? "" : window.innerWidth >= 760 ? "Developer Tablet" : "Developer Phone"
   );
   const [deviceType, setDeviceType] = useState<"phone" | "tablet">(() =>
     window.innerWidth >= 760 ? "tablet" : "phone"
@@ -181,6 +180,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
   };
 
   const authFetch = async (url: string, init: RequestInit = {}) => {
+    if (demoSnapshot) return new Response(JSON.stringify({ error: "This workspace is an interactive demo." }), { status: 403, headers: { "Content-Type": "application/json" } });
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
     const res = await fetch(url, { ...init, headers });
@@ -328,7 +328,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
 
   const submitPair = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (preview) {
+    if (preview || demoSnapshot) {
       setPairStatusMsg("This preview is not connected to a desktop host. Pairing is available in VELIQ on your local network.");
       return;
     }
@@ -397,6 +397,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
   };
 
   const startVoiceCapture = () => {
+    if (demoSnapshot) { setBanner("Voice capture is available when paired with the desktop app."); return; }
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
@@ -441,7 +442,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
     }
     setMacroResult(data);
     if (m.kind === "capture_bug_report") {
-      setMode("qa");
+      setMode("note");
     }
   };
 
@@ -490,7 +491,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
   };
 
   // Unpaired view
-  if (!token) {
+  if (!token && !demoSnapshot) {
     return (
       <div className="cmp-shell">
         <form className="cmp-card cmp-pair-card" onSubmit={submitPair}>
@@ -594,7 +595,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
           </span>
         </div>
         <div className="cmp-row-gap">
-          {!alertsEnabled && (
+          {!demoSnapshot && !alertsEnabled && (
             <button
               type="button"
               className="cmp-btn"
@@ -604,61 +605,26 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
               Alerts
             </button>
           )}
-          <button
-            type="button"
-            className="cmp-btn"
-            onClick={() => setOledBurnInSafe((v) => !v)}
-            title="Toggle OLED Burn-In Guard"
-          >
-            <Moon size={14} />
-          </button>
-          <button
-            type="button"
-            className={`cmp-btn ${wakeLocked ? "cmp-btn-primary" : ""}`}
-            onClick={toggleWakeLock}
-            title="Keep screen awake"
-          >
-            <Monitor size={14} />
-          </button>
           <span
             className={`cmp-status-pill ${
-              connected ? "is-online" : "is-offline"
+              !demoSnapshot && connected ? "is-online" : "is-offline"
             }`}
           >
-            {connected ? <Wifi size={12} /> : <WifiOff size={12} />}
-            {connected ? "TLS Live" : "Reconnecting..."}
+            {!demoSnapshot && connected ? <Wifi size={12} /> : <WifiOff size={12} />}
+            {demoSnapshot ? "Preview" : connected ? "Live" : "Offline"}
           </span>
         </div>
       </header>
 
-      <nav className="cmp-mode-nav">
-        <button
-          type="button"
-          className={`cmp-mode-btn ${mode === "desk" ? "is-active" : ""}`}
-          onClick={() => setMode("desk")}
-        >
-          <Monitor size={14} /> Desk
+      <nav className="cmp-tab-nav" aria-label="Companion sections">
+        <button type="button" className={mode === "now" ? "is-active" : ""} onClick={() => setMode("now")}>
+          Now
         </button>
-        <button
-          type="button"
-          className={`cmp-mode-btn ${mode === "pocket" ? "is-active" : ""}`}
-          onClick={() => setMode("pocket")}
-        >
-          <Smartphone size={14} /> Pocket
+        <button type="button" className={mode === "do" ? "is-active" : ""} onClick={() => setMode("do")}>
+          Do
         </button>
-        <button
-          type="button"
-          className={`cmp-mode-btn ${mode === "qa" ? "is-active" : ""}`}
-          onClick={() => setMode("qa")}
-        >
-          <Bug size={14} /> QA
-        </button>
-        <button
-          type="button"
-          className={`cmp-mode-btn ${mode === "macros" ? "is-active" : ""}`}
-          onClick={() => setMode("macros")}
-        >
-          <Grid size={14} /> Macros
+        <button type="button" className={mode === "note" ? "is-active" : ""} onClick={() => setMode("note")}>
+          Note
         </button>
       </nav>
 
@@ -668,7 +634,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
         </div>
       )}
 
-      {mode === "desk" && (
+      {mode === "now" && (
         <div className="cmp-grid-desk">
           <section className="cmp-card">
             <div className="cmp-card-head">
@@ -728,7 +694,10 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
                 <Bot size={15} color="#38bdf8" /> Live AI Agents ({sessions.length})
               </span>
             </div>
-            {sessions.slice(0, 6).map((s) => (
+            {sessions.length === 0 && (
+              <span className="cmp-muted">No agents running. Refresh from the desktop host.</span>
+            )}
+            {sessions.slice(0, 3).map((s) => (
               <div key={s.id} className="cmp-session-item">
                 <div className="cmp-card-head">
                   <strong>{s.provider}</strong>
@@ -743,55 +712,29 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
             ))}
           </section>
 
-          <section className="cmp-card">
-            <div className="cmp-card-head">
-              <span className="cmp-card-title">
-                <Cpu size={15} color="#34d399" /> Workstation & Build Health
-              </span>
-            </div>
-            <span className="cmp-muted">
-              CPU: {Math.round(snapshot?.telemetry.system.cpuPercent ?? 0)}% · RAM:{" "}
-              {Math.round(snapshot?.telemetry.system.ramPercent ?? 0)}%
-            </span>
+          <section className="cmp-card cmp-now-primary">
             {snapshot?.telemetry.git?.isGitRepo && (
               <span className="cmp-muted">
-                <GitBranch size={12} /> {snapshot.telemetry.git.repoName} (
-                {snapshot.telemetry.git.branch}) · ~
-                {snapshot.telemetry.git.dirtyCount} dirty
+                <GitBranch size={12} /> {snapshot.telemetry.git.repoName} · {snapshot.telemetry.git.branch} · {snapshot.telemetry.git.dirtyCount} dirty
               </span>
             )}
             <span className="cmp-muted">
-              Your Focus Today: {formatMins(agents?.analytics.userFocusSecondsToday ?? 0)} ·
-              Agent Exec: {formatMins(agents?.analytics.agentWorkSecondsToday ?? 0)}
+              {agents?.analytics.workingCount ?? 0} working · {agents?.analytics.needsApprovalCount ?? 0} waiting
             </span>
-            <span className="cmp-muted">
-              Log Errors: {snapshot?.telemetry.logs.errorCount ?? 0} · Warnings:{" "}
-              {snapshot?.telemetry.logs.warnCount ?? 0}
-            </span>
-            <div className="cmp-row-gap">
-              {(snapshot?.macros ?? [])
-                .filter((m) => m.kind === "start_focus_timer" || m.kind === "run_tests")
-                .slice(0, 2)
-                .map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="cmp-btn cmp-btn-primary"
-                    onClick={() => executeMacro(m, true)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-            </div>
-          </section>
-
-          <section className="cmp-card">
-            <span className="cmp-card-title">Recent Audit & Activity</span>
-            {(snapshot?.recentAudit ?? []).slice(0, 5).map((a) => (
-              <span key={a.id} className="cmp-muted">
-                [{a.actor}] {a.action} → {a.outcome}
-              </span>
-            ))}
+            {demoSnapshot && (
+              <span className="cmp-muted">Host is off. This screen is a preview.</span>
+            )}
+            <button
+              type="button"
+              className="cmp-btn cmp-btn-primary cmp-btn-block"
+              onClick={() => {
+                const primary = (snapshot?.macros ?? []).find((m) => m.kind === "run_tests")
+                  ?? (snapshot?.macros ?? [])[0];
+                if (primary) executeMacro(primary, false);
+              }}
+            >
+              {(snapshot?.macros ?? []).find((m) => m.kind === "run_tests")?.label ?? "Run tests"}
+            </button>
           </section>
 
           <section className="cmp-card">
@@ -819,7 +762,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
         </div>
       )}
 
-      {mode === "pocket" && (
+      {false && (
         <div className="cmp-grid-desk">
           {approvals.length > 0 && (
             <section className="cmp-card">
@@ -941,7 +884,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
         </div>
       )}
 
-      {mode === "qa" && (
+      {mode === "note" && (
         <div className="cmp-grid-desk">
           <form className="cmp-card" onSubmit={submitQaIssue}>
             <span className="cmp-card-title">
@@ -1049,7 +992,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
         </div>
       )}
 
-      {mode === "macros" && (
+      {mode === "do" && (
         <div className="cmp-grid-desk">
           <section className="cmp-card" style={{ gridColumn: "1 / -1" }}>
             <div className="cmp-card-head">
@@ -1077,7 +1020,7 @@ export const CompanionApp: React.FC<{ preview?: boolean }> = ({ preview = false 
               ))}
             </select>
             <div className="cmp-macro-grid">
-              {(snapshot?.macros ?? []).map((m) => (
+              {(snapshot?.macros ?? []).slice(0, 6).map((m) => (
                 <button
                   key={m.id}
                   type="button"

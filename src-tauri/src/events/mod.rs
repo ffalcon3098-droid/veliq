@@ -19,6 +19,23 @@ pub const EVENT_EYEDROPPER_PREVIEW: &str = "dock://eyedropper-preview";
 pub const EVENT_NOTES_UPDATED: &str = "dock://notes-updated";
 pub const EVENT_SNIPPETS_UPDATED: &str = "dock://snippets-updated";
 pub const EVENT_HOOKS_UPDATED: &str = "dock://hooks-updated";
+pub const EVENT_WORK_LAYOUT: &str = "dock://work-layout";
+pub const EVENT_LAYOUT_ORBIT: &str = "dock://layout-orbit";
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutOrbitNotice {
+    pub open: bool,
+    pub phase: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkLayoutNotice {
+    pub active_id: String,
+    pub name: String,
+    pub note_ids: Vec<String>,
+}
 
 pub fn emit_windows_updated(app: &AppHandle, snapshot: &DockSnapshot) {
     if let Err(err) = app.emit(EVENT_WINDOWS_UPDATED, snapshot) {
@@ -77,5 +94,17 @@ pub fn emit_snippets_updated(app: &AppHandle, snippets: &[PromptSnippet]) {
 pub fn emit_hooks_updated(app: &AppHandle, hooks: &[ProviderHookStatus]) {
     if let Err(err) = app.emit(EVENT_HOOKS_UPDATED, hooks) {
         warn!(error = %err, "Failed to emit dock://hooks-updated");
+    }
+}
+
+pub fn emit_work_layout(app: &AppHandle, notice: &WorkLayoutNotice) {
+    if let Err(err) = app.emit(EVENT_WORK_LAYOUT, notice) {
+        warn!(error = %err, "Failed to emit dock://work-layout");
+    }
+}
+
+pub fn emit_layout_orbit(app: &AppHandle, notice: &LayoutOrbitNotice) {
+    if let Err(err) = app.emit(EVENT_LAYOUT_ORBIT, notice) {
+        warn!(error = %err, "Failed to emit dock://layout-orbit");
     }
 }

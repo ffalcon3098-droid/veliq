@@ -6,6 +6,7 @@ use crate::windows::taskbar::TaskbarIntegrationController;
 use crate::windows::MonitorInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
@@ -22,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowLongW, GetWindowRect,
     SetWindowLongPtrW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWLP_WNDPROC, HTTRANSPARENT,
     HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SWP_NOZORDER, WNDPROC, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW,
+    SWP_NOZORDER, SWP_SHOWWINDOW, WNDPROC, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WM_NCHITTEST,
 };
 
@@ -36,6 +37,8 @@ struct HoverHit {
 }
 
 static HOVER_HITS: Mutex<Option<HashMap<isize, HoverHit>>> = Mutex::new(None);
+static LAYOUT_ORBIT_CREATING: AtomicBool = AtomicBool::new(false);
+static PANEL_CREATING: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn dock_hover_wndproc(
     hwnd: HWND,
@@ -139,6 +142,10 @@ pub struct DockSyncInput {
     pub panel_state: PanelState,
     pub agent_center_open: bool,
     pub agent_center_source_label: String,
+    pub layout_orbit_open: bool,
+    pub layout_orbit_source_label: String,
+    pub layout_orbit_anchor_x: f64,
+    pub layout_orbit_anchor_y: f64,
     pub manually_hidden: bool,
     pub content_logical_widths: HashMap<String, u32>,
     pub content_logical_heights: HashMap<String, u32>,
@@ -151,6 +158,13 @@ pub struct SharedDockState {
     pub manually_hidden: bool,
     pub agent_center_open: bool,
     pub agent_center_source_label: String,
+    pub layout_orbit_open: bool,
+    pub layout_orbit_source_label: String,
+    pub layout_orbit_opened_at: Option<Instant>,
+    pub layout_orbit_anchor_x: f64,
+    pub layout_orbit_anchor_y: f64,
+    pub layout_orbit_origin_x: f64,
+    pub layout_orbit_origin_y: f64,
     pub panel_state: PanelState,
     pub panel_opened_at: Option<std::time::Instant>,
     pub panel_closed_at: Option<(std::time::Instant, String, Option<String>)>,
@@ -187,6 +201,14 @@ impl SharedDockState {
             } else {
                 self.agent_center_source_label.clone()
             },
+            layout_orbit_open: self.layout_orbit_open,
+            layout_orbit_source_label: if self.layout_orbit_source_label.is_empty() {
+                "dock".to_string()
+            } else {
+                self.layout_orbit_source_label.clone()
+            },
+            layout_orbit_anchor_x: self.layout_orbit_anchor_x,
+            layout_orbit_anchor_y: self.layout_orbit_anchor_y,
             manually_hidden: self.manually_hidden,
             content_logical_widths: self.content_logical_widths.clone(),
             content_logical_heights: self.content_logical_heights.clone(),
@@ -217,6 +239,9 @@ pub struct MainThreadDockRuntime {
     pub last_agent_center_geom: Option<(i32, i32, u32, u32)>,
     pub last_agent_center_open: bool,
     pub last_agent_center_pinned: Option<bool>,
+    pub last_layout_orbit_geom: Option<(i32, i32, u32, u32)>,
+    pub last_layout_orbit_open: bool,
+    pub last_layout_orbit_origin: Option<(f64, f64)>,
     pub configured_dwm_hwnds: HashSet<isize>,
     pub is_auto_hidden: bool,
     pub is_fullscreen_hidden: bool,
@@ -372,6 +397,7 @@ impl MainThreadDockRuntime {
 
         self.sync_panel_window(app, input, &monitors);
         self.sync_agent_center_window(app, input, &monitors);
+        self.sync_layout_orbit_window(app, input, &monitors);
     }
 
     fn close_extra_dock_windows(&mut self, app: &AppHandle, active_count: usize) {
@@ -501,6 +527,7 @@ impl MainThreadDockRuntime {
         if input.panel_state.kind == "none" || input.panel_state.kind == "dock-menu" {
             self.last_panel_open = false;
             self.last_panel_geom = None;
+            PANEL_CREATING.store(false, Ordering::SeqCst);
             if let Some(panel_win) = app.get_webview_window("dock-panel") {
                 let _ = panel_win.close();
             }
@@ -509,10 +536,34 @@ impl MainThreadDockRuntime {
 
         let panel_win = match app.get_webview_window("dock-panel") {
             Some(existing) => existing,
-            None => match create_panel_window(app, &monitor) {
-                Some(created) => created,
-                None => return,
-            },
+            None => {
+                // WebviewWindowBuilder::build waits on the event loop. Calling it
+                // from this main-thread sync deadlocks and the dock stops taking clicks.
+                if PANEL_CREATING
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    let app_handle = app.clone();
+                    let mon = monitor.clone();
+                    info!("Spawning dock-panel create");
+                    std::thread::spawn(move || {
+                        let created = create_panel_window(&app_handle, &mon).is_some();
+                        let app_back = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            PANEL_CREATING.store(false, Ordering::SeqCst);
+                            if !created {
+                                return;
+                            }
+                            if let Some(st) = app_back
+                                .try_state::<std::sync::Arc<crate::commands::AppState>>()
+                            {
+                                st.sync_dock_window(&app_back);
+                            }
+                        });
+                    });
+                }
+                return;
+            }
         };
         self.ensure_dwm_clean(&panel_win);
 
@@ -661,6 +712,154 @@ impl MainThreadDockRuntime {
 
         let just_opened = !self.last_agent_center_open;
         self.last_agent_center_open = true;
+        if just_opened || !win.is_visible().unwrap_or(false) {
+            let _ = win.show();
+            self.ensure_dwm_clean(&win);
+            let _ = win.set_focus();
+        }
+    }
+
+    fn sync_layout_orbit_window(
+        &mut self,
+        app: &AppHandle,
+        input: &DockSyncInput,
+        monitors: &[MonitorInfo],
+    ) {
+        let source = if input.layout_orbit_source_label.is_empty() {
+            "dock"
+        } else {
+            input.layout_orbit_source_label.as_str()
+        };
+        let monitor = monitor_for_label(monitors, &input.settings, source);
+
+        if !input.layout_orbit_open {
+            self.last_layout_orbit_open = false;
+            LAYOUT_ORBIT_CREATING.store(false, Ordering::SeqCst);
+            self.last_layout_orbit_geom = None;
+            self.last_layout_orbit_origin = None;
+            if let Some(win) = app.get_webview_window("layout-orbit") {
+                let _ = win.close();
+            }
+            return;
+        }
+
+        let scale = monitor.scale_factor.max(1.0);
+        let logical = 520.0;
+        let phys = (logical * scale).round() as u32;
+        let pad = (16.0 * scale).round() as i32;
+        let gap = (12.0 * scale).round() as i32;
+        let span = (model_window_span(input) * scale).round() as i32;
+        let pos = input.settings.position.as_str();
+        let (target_x, target_y) = if pos == "right" {
+            (
+                monitor.x + monitor.width - span - gap - phys as i32,
+                (monitor.y + (monitor.height - phys as i32) / 2).max(monitor.y + pad),
+            )
+        } else if pos == "top" {
+            (
+                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + pad),
+                monitor.y + span + gap,
+            )
+        } else if pos == "left" {
+            (
+                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + span + gap),
+                (monitor.y + monitor.height - phys as i32 - pad).max(monitor.y + pad),
+            )
+        } else {
+            (
+                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + pad),
+                (self.anchor_bottom_px(&monitor) - span - gap - phys as i32).max(monitor.y + pad),
+            )
+        };
+
+        let next_geom = (target_x, target_y, phys, phys);
+        let Some(win) = app.get_webview_window("layout-orbit") else {
+            // Building a webview on the event-loop thread deadlocks: the native
+            // window appears hidden and the dock stops handling clicks.
+            if LAYOUT_ORBIT_CREATING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let app_handle = app.clone();
+                info!(target_x, target_y, phys, "Spawning layout orbit create");
+                std::thread::spawn(move || {
+                    let created = create_layout_orbit_window(&app_handle);
+                    if let Some(window) = created.as_ref() {
+                        let _ = window.set_position(Position::Physical(PhysicalPosition::new(
+                            target_x, target_y,
+                        )));
+                        let _ = window.set_size(Size::Physical(PhysicalSize::new(phys, phys)));
+                        let _ = window.show();
+                        let _ = window.set_always_on_top(true);
+                        let _ = window.set_focus();
+                    }
+                    let created = created.is_some();
+                    let app_back = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        LAYOUT_ORBIT_CREATING.store(false, Ordering::SeqCst);
+                        if !created {
+                            if let Some(st) =
+                                app_back.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                            {
+                                if let Ok(mut ds) = st.dock_state.lock() {
+                                    ds.layout_orbit_open = false;
+                                }
+                            }
+                            return;
+                        }
+                        if let Some(st) =
+                            app_back.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                        {
+                            st.sync_dock_window(&app_back);
+                        }
+                    });
+                });
+            }
+            return;
+        };
+        self.ensure_dwm_clean(&win);
+
+        let geom_changed = self.last_layout_orbit_geom != Some(next_geom);
+        let was_hidden = !win.is_visible().unwrap_or(false);
+        if geom_changed || was_hidden {
+            if let Ok(hwnd) = win.hwnd() {
+                set_webview_bounds_clean(
+                    &win,
+                    hwnd.0 as isize,
+                    target_x,
+                    target_y,
+                    phys,
+                    phys,
+                );
+                unsafe {
+                    let _ = SetWindowPos(
+                        HWND(hwnd.0 as *mut _),
+                        HWND_TOPMOST,
+                        target_x,
+                        target_y,
+                        phys as i32,
+                        phys as i32,
+                        SWP_SHOWWINDOW,
+                    );
+                }
+                self.last_layout_orbit_geom = Some(next_geom);
+                info!(
+                    source,
+                    target_x,
+                    target_y,
+                    phys,
+                    visible = win.is_visible().unwrap_or(false),
+                    "Placed layout orbit"
+                );
+            }
+        }
+
+        let (anchor_x, anchor_y) = orbit_anchor_px(self, input, source, target_x, target_y, phys);
+        let origin = orbit_stage_origin(anchor_x, anchor_y, target_x, target_y, phys);
+        self.last_layout_orbit_origin = Some(origin);
+
+        let just_opened = !self.last_layout_orbit_open;
+        self.last_layout_orbit_open = true;
         if just_opened || !win.is_visible().unwrap_or(false) {
             let _ = win.show();
             self.ensure_dwm_clean(&win);
@@ -926,6 +1125,63 @@ fn create_panel_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<Webview
         Ok(w) => Some(w),
         Err(err) => {
             warn!(error = %err, "Failed to create dock-panel window");
+            None
+        }
+    }
+}
+
+fn orbit_anchor_px(
+    runtime: &MainThreadDockRuntime,
+    input: &DockSyncInput,
+    source: &str,
+    target_x: i32,
+    target_y: i32,
+    phys: u32,
+) -> (f64, f64) {
+    if input.layout_orbit_anchor_x != 0.0 || input.layout_orbit_anchor_y != 0.0 {
+        return (input.layout_orbit_anchor_x, input.layout_orbit_anchor_y);
+    }
+    if let Some(&(x, y, w, h)) = runtime.last_geometries.get(source) {
+        return (x as f64 + w as f64 - 28.0, y as f64 + h as f64 - 22.0);
+    }
+    (
+        target_x as f64 + phys as f64 * 0.7,
+        target_y as f64 + phys as f64 + 36.0,
+    )
+}
+
+fn orbit_stage_origin(anchor_x: f64, anchor_y: f64, target_x: i32, target_y: i32, phys: u32) -> (f64, f64) {
+    let phys = phys as f64;
+    let stage = phys * (464.0 / 520.0);
+    let stage_x = target_x as f64 + phys * (28.0 / 520.0);
+    let stage_y = target_y as f64 + phys * (28.0 / 520.0);
+    let ox = ((anchor_x - stage_x) / stage * 100.0).clamp(-140.0, 240.0);
+    let oy = ((anchor_y - stage_y) / stage * 100.0).clamp(-140.0, 240.0);
+    (ox, oy)
+}
+
+fn create_layout_orbit_window(app: &AppHandle) -> Option<WebviewWindow> {
+    info!("Creating layout orbit window");
+    match WebviewWindowBuilder::new(
+        app,
+        "layout-orbit",
+        WebviewUrl::App("index.html?panel=layout-orbit".into()),
+    )
+    .title("veliq")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(false)
+    .visible(false)
+    .inner_size(520.0, 520.0)
+    .build()
+    {
+        Ok(window) => Some(window),
+        Err(err) => {
+            warn!(error = %err, "Failed to create layout orbit window");
             None
         }
     }
@@ -1334,6 +1590,10 @@ mod tests {
             panel_state: PanelState::default(),
             agent_center_open: false,
             agent_center_source_label: String::new(),
+            layout_orbit_open: false,
+            layout_orbit_source_label: String::new(),
+            layout_orbit_anchor_x: 0.0,
+            layout_orbit_anchor_y: 0.0,
             manually_hidden: false,
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),
@@ -1365,6 +1625,10 @@ mod tests {
             panel_state: PanelState::default(),
             agent_center_open: false,
             agent_center_source_label: String::new(),
+            layout_orbit_open: false,
+            layout_orbit_source_label: String::new(),
+            layout_orbit_anchor_x: 0.0,
+            layout_orbit_anchor_y: 0.0,
             manually_hidden: false,
             content_logical_widths: HashMap::new(),
             content_logical_heights: HashMap::new(),

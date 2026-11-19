@@ -21,6 +21,7 @@ export const DockPanelHost: React.FC = () => {
     activePopover,
     telemetry,
     notes,
+    workLayout,
     snippets,
     pickedColor,
     eyedropperActive,
@@ -133,6 +134,9 @@ export const DockPanelHost: React.FC = () => {
           weatherCity={settings.weatherCity}
           githubUsername={settings.githubUsername}
           notes={notes}
+          layoutId={workLayout.activeId}
+          layoutName={workLayout.name}
+          layoutNoteIds={workLayout.noteIds}
           pomodoroSeconds={pomodoroSeconds}
           pomodoroRunning={pomodoroRunning}
           vibeActive={vibeActive}

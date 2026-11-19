@@ -62,6 +62,9 @@ interface DockWidgetPopoverProps {
   weatherCity: string;
   githubUsername: string;
   notes: QuickNote[];
+  layoutId?: string;
+  layoutName?: string;
+  layoutNoteIds?: string[];
   pomodoroSeconds: number;
   pomodoroRunning: boolean;
   vibeActive: boolean;
@@ -133,6 +136,9 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   weatherCity,
   githubUsername,
   notes,
+  layoutId = "",
+  layoutName = "",
+  layoutNoteIds = [],
   pomodoroSeconds,
   pomodoroRunning,
   vibeActive,
@@ -941,6 +947,9 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       {activePopover === "notes" && (
         <NotesBoard
           notes={notes}
+          layoutId={layoutId}
+          layoutName={layoutName}
+          noteIds={layoutNoteIds}
           onAdd={onAddNote}
           onToggle={onToggleNote}
           onUpdate={onUpdateNote}

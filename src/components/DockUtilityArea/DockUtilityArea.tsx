@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import { DockLayoutFan } from "../DockLayouts/DockLayoutFan";
 
 interface DockUtilityAreaProps {
   iconSize: number;
@@ -34,6 +35,7 @@ export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
 
   return (
     <div className="dock-utility-area">
+      <DockLayoutFan />
       <button
         type="button"
         className={`dock-clock-btn ${calendarOpen ? "is-active" : ""}`}

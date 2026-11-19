@@ -13,7 +13,10 @@ use agents::{AgentStore, PendingApprovalHub};
 use commands::{cleanup_main_runtime, AppState};
 use companion::CompanionManager;
 use dock::controller::SharedDockState;
-use events::{emit_agents_updated, emit_vibe_toggled, emit_widgets_updated, emit_windows_updated};
+use events::{
+    emit_agents_updated, emit_layout_orbit, emit_vibe_toggled, emit_widgets_updated,
+    emit_windows_updated, LayoutOrbitNotice,
+};
 use integrations::github::fetch_github_activity;
 use integrations::weather::fetch_weather;
 use settings::load_settings;
@@ -586,6 +589,19 @@ pub fn run() {
             commands::add_qa_issue_cmd,
             commands::get_qa_attachment_data_url,
             commands::log_ui_error,
+            commands::list_work_layouts,
+            commands::layout_window_previews,
+            commands::ensure_resume_layout,
+            commands::stamp_resume_layout,
+            commands::save_work_layout,
+            commands::rename_work_layout,
+            commands::delete_work_layout,
+            commands::apply_work_layout,
+            commands::update_work_layout,
+            commands::work_layout_drift,
+            commands::toggle_layout_orbit,
+            commands::layout_orbit_origin,
+            commands::finish_layout_orbit,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())
@@ -628,6 +644,34 @@ pub fn run() {
                         if let Some(panel) = closed_panel {
                             crate::events::emit_panel_changed(app_handle, &panel);
                             state.sync_dock_window(app_handle);
+                        }
+                    }
+                }
+                RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Focused(false),
+                    ..
+                } if label == "layout-orbit" => {
+                    if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                        let allow = state
+                            .dock_state
+                            .lock()
+                            .map(|ds| {
+                                ds.layout_orbit_open
+                                    && ds
+                                        .layout_orbit_opened_at
+                                        .map(|opened| opened.elapsed() >= Duration::from_millis(1400))
+                                        .unwrap_or(false)
+                            })
+                            .unwrap_or(false);
+                        if allow {
+                            emit_layout_orbit(
+                                app_handle,
+                                &LayoutOrbitNotice {
+                                    open: true,
+                                    phase: "hide".into(),
+                                },
+                            );
                         }
                     }
                 }

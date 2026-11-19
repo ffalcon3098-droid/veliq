@@ -238,6 +238,13 @@ export interface QuickNote {
   pinned?: boolean;
   kind?: "todo" | "note";
   createdAt: number;
+  layoutId?: string;
+}
+
+export interface WorkLayoutNotice {
+  activeId: string;
+  name: string;
+  noteIds: string[];
 }
 
 export type ActivePopover =
@@ -461,7 +468,7 @@ export interface AgentCenterSnapshot {
 }
 
 export interface PanelState {
-  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu";
+  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu" | "layouts";
   popoverId: ActivePopover | "search";
   contextAppKey: string | null;
   sourceLabel: string;

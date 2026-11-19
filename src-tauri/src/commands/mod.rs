@@ -13,11 +13,15 @@ use crate::dock::controller::{MainThreadDockRuntime, PanelState, SharedDockState
 use crate::events::{
     emit_agents_updated, emit_eyedropper_preview, emit_hooks_updated, emit_notes_updated,
     emit_panel_changed, emit_settings_updated, emit_snippets_updated, emit_widgets_updated,
-    emit_windows_updated,
+    emit_windows_updated, emit_work_layout, emit_layout_orbit, LayoutOrbitNotice, WorkLayoutNotice,
 };
 use crate::integrations::github::{fetch_github_activity, GITHUB_SECRET_KEY};
 use crate::integrations::weather::fetch_weather;
 use crate::security::{delete_secret, store_secret};
+use crate::settings::layouts::{
+    create_layout, delete_layout, layout_settings, load_layouts, overwrite_layout, rename_layout,
+    WorkLayoutFile,
+};
 use crate::settings::{apply_windows_autostart, save_settings, DockSettings, PinnedApp};
 use crate::widgets::docker::{control_docker_container, scan_docker_containers};
 use crate::widgets::eyedropper::{wait_and_pick_screen_color, PickedColor};
@@ -36,7 +40,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 thread_local! {
     static MAIN_RUNTIME: RefCell<MainThreadDockRuntime> = RefCell::new(MainThreadDockRuntime::new());
@@ -130,7 +134,7 @@ impl AppState {
                 .composition_enabled
                 .store(comp, Ordering::Relaxed);
 
-            MAIN_RUNTIME.with(|cell| {
+            let orbit_origin = MAIN_RUNTIME.with(|cell| {
                 if let Ok(mut rt) = cell.try_borrow_mut() {
                     rt.sync_all(&app_handle, &input);
                     state_arc
@@ -139,8 +143,20 @@ impl AppState {
                     state_arc
                         .appbar_registered
                         .store(rt.taskbar.state_info().appbar_registered, Ordering::Relaxed);
+                    rt.last_layout_orbit_origin
+                } else {
+                    None
                 }
             });
+            if let Some((origin_x, origin_y)) = orbit_origin {
+                if let Ok(mut ds) = state_arc.dock_state.lock() {
+                    ds.layout_orbit_origin_x = origin_x;
+                    ds.layout_orbit_origin_y = origin_y;
+                    if ds.layout_orbit_open {
+                        ds.layout_orbit_opened_at = Some(std::time::Instant::now());
+                    }
+                }
+            }
         });
     }
 
@@ -512,7 +528,7 @@ pub fn set_dock_content_width(
     state: State<'_, Arc<AppState>>,
 ) {
     let label = window.label().to_string();
-    if label == "dock-panel" || label == "agent-center" {
+    if label == "dock-panel" || label == "agent-center" || label == "layout-orbit" {
         return;
     }
     let changed = {
@@ -1436,6 +1452,626 @@ pub async fn get_qa_attachment_data_url(
 #[tauri::command]
 pub fn log_ui_error(window: tauri::WebviewWindow, message: String) {
     tracing::warn!(window = %window.label(), error = %message, "Frontend UI error");
+}
+
+struct LayoutShot {
+    windows: Vec<crate::windows::placement::LayoutWindow>,
+    previews: Vec<Option<Vec<u8>>>,
+    focus_label: String,
+    focus_exe: String,
+    focus_title: String,
+}
+
+fn refresh_layout_registry(state: &AppState) {
+    crate::windows::tracking::WindowTracker::refresh_registry(&state.registry, state.exclude_pid);
+}
+
+fn capture_layout_shot(state: &AppState) -> LayoutShot {
+    refresh_layout_registry(state);
+    let registry = state.registry.read().expect("Registry read lock poisoned");
+    let mut windows = Vec::new();
+    let mut hwnds = Vec::new();
+    let mut focus_label = String::new();
+    let mut focus_exe = String::new();
+    let mut focus_title = String::new();
+    let mut fallback: Option<(String, String, String)> = None;
+    let focus_hwnd = if registry
+        .windows
+        .iter()
+        .any(|window| Some(window.hwnd) == registry.active_hwnd)
+    {
+        registry.active_hwnd
+    } else {
+        registry.last_user_hwnd
+    };
+    for window in &registry.windows {
+        if window.pid == state.exclude_pid || window.exe_path.trim().is_empty() {
+            continue;
+        }
+        if crate::windows::placement::layout_skips_exe(&window.exe_path) {
+            continue;
+        }
+        let Some(frame) = crate::windows::placement::read_frame(window.hwnd) else {
+            continue;
+        };
+        if Some(window.hwnd) == focus_hwnd {
+            focus_label = window.app_name.clone();
+            focus_exe = window.exe_path.clone();
+            focus_title = window.title.clone();
+        } else if fallback.is_none() && !frame.minimized {
+            fallback = Some((
+                window.app_name.clone(),
+                window.exe_path.clone(),
+                window.title.clone(),
+            ));
+        }
+        windows.push(crate::windows::placement::LayoutWindow {
+            exe_path: window.exe_path.clone(),
+            title: window.title.clone(),
+            app_name: window.app_name.clone(),
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height,
+            minimized: frame.minimized,
+            maximized: frame.maximized,
+            show_cmd: frame.show_cmd,
+            placement_flags: frame.placement_flags,
+            min_x: frame.min_x,
+            min_y: frame.min_y,
+            visual_x: frame.visual_x,
+            visual_y: frame.visual_y,
+            visual_width: frame.visual_width,
+            visual_height: frame.visual_height,
+        });
+        hwnds.push(if frame.minimized { 0 } else { window.hwnd });
+        if windows.len() == 24 {
+            break;
+        }
+    }
+    if focus_exe.is_empty() {
+        if let Some((label, exe, title)) = fallback {
+            focus_label = label;
+            focus_exe = exe;
+            focus_title = title;
+        }
+    }
+    drop(registry);
+    let previews = hwnds
+        .iter()
+        .take(12)
+        .map(|hwnd| {
+            if *hwnd == 0 {
+                None
+            } else {
+                crate::windows::preview::capture_window_png(*hwnd)
+            }
+        })
+        .collect();
+    LayoutShot {
+        windows,
+        previews,
+        focus_label,
+        focus_exe,
+        focus_title,
+    }
+}
+
+fn store_shot_previews(state: &AppState, id: &str, previews: &[Option<Vec<u8>>]) {
+    crate::settings::layouts::store_window_previews(&state.app_data_dir, id, previews);
+}
+
+fn stamp_current_resume(state: &AppState) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let shot = capture_layout_shot(state);
+    let previews = shot.previews;
+    let file = crate::settings::layouts::stamp_resume(
+        &state.app_data_dir,
+        &settings,
+        &shot.focus_label,
+        &shot.focus_exe,
+        &shot.focus_title,
+        shot.windows,
+    )?;
+    store_shot_previews(state, crate::settings::layouts::RESUME_ID, &previews);
+    Ok(file)
+}
+
+fn live_windows(state: &AppState) -> Vec<crate::windows::placement::LiveWindow> {
+    let registry = state.registry.read().expect("Registry read lock poisoned");
+    registry
+        .windows
+        .iter()
+        .filter(|window| window.pid != state.exclude_pid)
+        .map(|window| crate::windows::placement::LiveWindow {
+            hwnd: window.hwnd,
+            exe_path: window.exe_path.clone(),
+            title: window.title.clone(),
+        })
+        .collect()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutWindowPreview {
+    pub app_name: String,
+    pub title: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub minimized: bool,
+    pub focused: bool,
+    pub image: String,
+}
+
+#[tauri::command]
+pub fn layout_window_previews(
+    id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Vec<LayoutWindowPreview> {
+    use base64::Engine;
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let file = load_layouts(&state.app_data_dir, &settings);
+    let Some(layout) = file.layouts.iter().find(|layout| layout.id == id).cloned() else {
+        return Vec::new();
+    };
+    let focus_key = crate::windows::placement::norm_exe(&layout.focus_exe);
+    refresh_layout_registry(&state);
+    let pairs = crate::windows::placement::pair_windows(&layout.windows, &live_windows(&state));
+    layout
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| {
+            let mut png = crate::settings::layouts::read_window_preview(&state.app_data_dir, &id, index);
+            if png.is_none() {
+                if let Some((_, hwnd)) = pairs.iter().find(|(saved, _)| *saved == index) {
+                    if let Some(bytes) = crate::windows::preview::capture_window_png(*hwnd) {
+                        crate::settings::layouts::write_window_preview(&state.app_data_dir, &id, index, &bytes);
+                        png = Some(bytes);
+                    }
+                }
+            }
+            let image = png
+                .map(|bytes| {
+                    format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    )
+                })
+                .unwrap_or_default();
+            let live_frame = pairs
+                .iter()
+                .find(|(saved, _)| *saved == index)
+                .and_then(|(_, hwnd)| crate::windows::placement::read_frame(*hwnd));
+            let (x, y, width, height) = if let Some(frame) = live_frame.as_ref() {
+                if !frame.minimized && frame.visual_width > 40 {
+                    (frame.visual_x, frame.visual_y, frame.visual_width, frame.visual_height)
+                } else {
+                    (window.x, window.y, window.width, window.height)
+                }
+            } else if !window.minimized && window.visual_width > 40 {
+                (
+                    window.visual_x,
+                    window.visual_y,
+                    window.visual_width,
+                    window.visual_height,
+                )
+            } else {
+                (window.x, window.y, window.width, window.height)
+            };
+            let focused = !focus_key.is_empty()
+                && crate::windows::placement::norm_exe(&window.exe_path) == focus_key
+                && (layout.focus_title.is_empty() || window.title.eq_ignore_ascii_case(&layout.focus_title));
+            LayoutWindowPreview {
+                app_name: window.app_name.clone(),
+                title: window.title.clone(),
+                x,
+                y,
+                width,
+                height,
+                minimized: window.minimized,
+                focused,
+                image,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn list_work_layouts(state: State<'_, Arc<AppState>>) -> WorkLayoutFile {
+    let settings = state.settings.read().expect("Settings read lock poisoned");
+    load_layouts(&state.app_data_dir, &settings)
+}
+
+#[tauri::command]
+pub fn ensure_resume_layout(state: State<'_, Arc<AppState>>) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let file = load_layouts(&state.app_data_dir, &settings);
+    let empty = file
+        .layouts
+        .iter()
+        .find(|layout| layout.id == crate::settings::layouts::RESUME_ID)
+        .map(|layout| layout.windows.is_empty())
+        .unwrap_or(true);
+    if !empty {
+        return Ok(file);
+    }
+    stamp_current_resume(&state)
+}
+
+#[tauri::command]
+pub fn stamp_resume_layout(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let file = stamp_current_resume(&state)?;
+    publish_work_layout(&app, &file);
+    Ok(file)
+}
+
+fn publish_work_layout(app: &AppHandle, file: &WorkLayoutFile) {
+    let Some(layout) = file.layouts.iter().find(|layout| layout.id == file.active_id) else {
+        return;
+    };
+    emit_work_layout(
+        app,
+        &WorkLayoutNotice {
+            active_id: layout.id.clone(),
+            name: layout.name.clone(),
+            note_ids: layout.note_ids.clone(),
+        },
+    );
+}
+
+fn publish_notes(app: &AppHandle, state: &AppState) {
+    let notes = load_notes(&state.app_data_dir);
+    emit_notes_updated(app, &notes);
+}
+
+#[tauri::command]
+pub fn save_work_layout(
+    name: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let shot = capture_layout_shot(&state);
+    let previews = shot.previews;
+    let file = create_layout(
+        &state.app_data_dir,
+        &settings,
+        &name,
+        &shot.focus_label,
+        &shot.focus_exe,
+        &shot.focus_title,
+        shot.windows,
+    )?;
+    store_shot_previews(&state, &file.active_id, &previews);
+    publish_notes(&app, &state);
+    publish_work_layout(&app, &file);
+    Ok(file)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutApplyReport {
+    pub file: WorkLayoutFile,
+    pub placed: u32,
+    pub missing: u32,
+    pub launched: u32,
+    pub focus_label: String,
+}
+
+#[tauri::command]
+pub fn update_work_layout(
+    id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    if id == crate::settings::layouts::RESUME_ID {
+        return stamp_resume_layout(app, state);
+    }
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let shot = capture_layout_shot(&state);
+    let previews = shot.previews;
+    let file = overwrite_layout(
+        &state.app_data_dir,
+        &settings,
+        &id,
+        &shot.focus_label,
+        &shot.focus_exe,
+        &shot.focus_title,
+        shot.windows,
+    )?;
+    store_shot_previews(&state, &id, &previews);
+    publish_notes(&app, &state);
+    publish_work_layout(&app, &file);
+    Ok(file)
+}
+
+#[tauri::command]
+pub fn rename_work_layout(
+    id: String,
+    name: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned");
+    let file = rename_layout(&state.app_data_dir, &settings, &id, &name)?;
+    publish_work_layout(&app, &file);
+    Ok(file)
+}
+
+#[tauri::command]
+pub fn delete_work_layout(
+    id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let file = delete_layout(&state.app_data_dir, &settings, &id)?;
+    let next = layout_settings(&file, &file.active_id, settings)?;
+    state.persist_and_broadcast_settings(&app, next, true)?;
+    publish_work_layout(&app, &file);
+    Ok(file)
+}
+
+#[tauri::command]
+pub fn work_layout_drift(state: State<'_, Arc<AppState>>) -> bool {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let file = load_layouts(&state.app_data_dir, &settings);
+    let Some(layout) = file.layouts.iter().find(|layout| layout.id == file.active_id) else {
+        return false;
+    };
+    let shot = capture_layout_shot(&state);
+    crate::windows::placement::desks_differ(&layout.windows, &shot.windows)
+}
+
+#[tauri::command]
+pub fn apply_work_layout(
+    id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<LayoutApplyReport, String> {
+    if id != crate::settings::layouts::RESUME_ID {
+        stamp_current_resume(&state)?;
+    }
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    let mut file = load_layouts(&state.app_data_dir, &settings);
+    let layout = file
+        .layouts
+        .iter()
+        .find(|layout| layout.id == id)
+        .cloned()
+        .ok_or("Düzen yok")?;
+    let next = layout_settings(&file, &id, settings)?;
+    file.active_id = id;
+    crate::settings::layouts::save_layouts(&state.app_data_dir, &file)?;
+    state.persist_and_broadcast_settings(&app, next, true)?;
+
+    let launched = launch_missing_programs(&state, &layout.windows);
+    refresh_layout_registry(&state);
+    let live = live_windows(&state);
+    let pairs = crate::windows::placement::pair_windows(&layout.windows, &live);
+    let mut placed = 0u32;
+    for (index, hwnd) in &pairs {
+        if crate::windows::placement::place_window(*hwnd, &layout.windows[*index]) {
+            placed += 1;
+        }
+    }
+    let focus_key = crate::windows::placement::norm_exe(&layout.focus_exe);
+    let focused = pairs.iter().rev().find(|(index, _)| {
+        let saved = &layout.windows[*index];
+        crate::windows::placement::norm_exe(&saved.exe_path) == focus_key
+            && !focus_key.is_empty()
+            && (layout.focus_title.is_empty() || saved.title.eq_ignore_ascii_case(&layout.focus_title))
+    }).or_else(|| {
+        pairs.iter().rev().find(|(index, _)| {
+            !focus_key.is_empty()
+                && crate::windows::placement::norm_exe(&layout.windows[*index].exe_path) == focus_key
+        })
+    });
+    let focus_hwnd = focused.map(|(_, hwnd)| *hwnd).or_else(|| {
+        pairs
+            .iter()
+            .find(|(index, _)| !layout.windows[*index].minimized)
+            .map(|(_, hwnd)| *hwnd)
+    });
+    if let Some(hwnd) = focus_hwnd {
+        let _ = crate::windows::activation::activate_window(hwnd);
+    }
+    tracing::info!(
+        id = %layout.id,
+        placed,
+        launched,
+        saved = layout.windows.len(),
+        focus = %layout.focus_label,
+        "Applied work layout"
+    );
+    publish_work_layout(&app, &file);
+    let missing = (layout.windows.len() as u32).saturating_sub(placed);
+    Ok(LayoutApplyReport {
+        file,
+        placed,
+        missing,
+        launched,
+        focus_label: layout.focus_label,
+    })
+}
+
+fn launch_missing_programs(state: &AppState, windows: &[crate::windows::placement::LayoutWindow]) -> u32 {
+    let running = live_windows(state);
+    let mut launched = 0u32;
+    let mut started = std::collections::HashSet::new();
+    let mut expected = Vec::new();
+    for window in windows {
+        if crate::windows::placement::layout_skips_exe(&window.exe_path) {
+            continue;
+        }
+        let key = crate::windows::placement::norm_exe(&window.exe_path);
+        if key.is_empty() {
+            continue;
+        }
+        let already = running.iter().any(|live| crate::windows::placement::norm_exe(&live.exe_path) == key);
+        let explorer = std::path::Path::new(&window.exe_path)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .eq_ignore_ascii_case("explorer");
+        if explorer {
+            let open = running.iter().any(|live| {
+                crate::windows::placement::norm_exe(&live.exe_path) == key
+                    && live.title.eq_ignore_ascii_case(&window.title)
+            });
+            if open || launched >= 8 {
+                continue;
+            }
+            let folder = std::path::Path::new(window.title.trim());
+            if folder.is_dir() {
+                if let Some(exe) = launchable_saved_exe(&window.exe_path) {
+                    let mut cmd = std::process::Command::new(exe);
+                    cmd.arg(window.title.trim());
+                    if cmd.spawn().is_ok() {
+                        launched += 1;
+                        expected.push(key.clone());
+                    }
+                }
+            }
+            continue;
+        }
+        if already || !started.insert(key.clone()) || launched >= 8 {
+            continue;
+        }
+        if let Some(exe) = launchable_saved_exe(&window.exe_path) {
+            if crate::windows::activation::launch_app(&exe).is_ok() {
+                launched += 1;
+                expected.push(key);
+            }
+        }
+    }
+    if !expected.is_empty() {
+        for _ in 0..8 {
+            refresh_layout_registry(state);
+            std::thread::sleep(std::time::Duration::from_millis(220));
+            let live = live_windows(state);
+            let pending = expected.iter().any(|key| {
+                !live
+                    .iter()
+                    .any(|item| crate::windows::placement::norm_exe(&item.exe_path) == *key)
+            });
+            if !pending {
+                break;
+            }
+        }
+    }
+    launched
+}
+
+fn launchable_saved_exe(path: &str) -> Option<String> {
+    if crate::windows::placement::layout_skips_exe(path) {
+        return None;
+    }
+    let canon = std::path::Path::new(path.trim()).canonicalize().ok()?;
+    if !canon.is_file() {
+        return None;
+    }
+    let ext = canon.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    if !ext.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    let text = canon.to_string_lossy();
+    let text = text.trim_start_matches(r"\\?\").to_string();
+    if crate::windows::placement::layout_skips_exe(&text) {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+#[tauri::command]
+pub fn toggle_layout_orbit(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    anchor_x: Option<f64>,
+    anchor_y: Option<f64>,
+) {
+    let open_now = state
+        .dock_state
+        .lock()
+        .map(|ds| ds.layout_orbit_open)
+        .unwrap_or(false);
+    let shown = app
+        .get_webview_window("layout-orbit")
+        .and_then(|win| win.is_visible().ok())
+        .unwrap_or(false);
+    if open_now && shown {
+        emit_layout_orbit(
+            &app,
+            &LayoutOrbitNotice {
+                open: true,
+                phase: "hide".into(),
+            },
+        );
+        return;
+    }
+    {
+        let mut ds = state.dock_state.lock().expect("SharedDockState lock poisoned");
+        ds.layout_orbit_open = true;
+        ds.layout_orbit_opened_at = Some(std::time::Instant::now());
+        let label = window.label().to_string();
+        if label.starts_with("dock") {
+            ds.layout_orbit_source_label = label;
+        }
+        let scale = window.scale_factor().unwrap_or(1.0);
+        if let (Some(ax), Some(ay), Ok(pos)) = (anchor_x, anchor_y, window.outer_position()) {
+            ds.layout_orbit_anchor_x = pos.x as f64 + ax * scale;
+            ds.layout_orbit_anchor_y = pos.y as f64 + ay * scale;
+        }
+    }
+    emit_layout_orbit(
+        &app,
+        &LayoutOrbitNotice {
+            open: true,
+            phase: "show".into(),
+        },
+    );
+    state.sync_dock_window(&app);
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutOrbitOrigin {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[tauri::command]
+pub fn layout_orbit_origin(state: State<'_, Arc<AppState>>) -> LayoutOrbitOrigin {
+    let ds = state.dock_state.lock().expect("SharedDockState lock poisoned");
+    LayoutOrbitOrigin {
+        x: ds.layout_orbit_origin_x,
+        y: ds.layout_orbit_origin_y,
+    }
+}
+
+#[tauri::command]
+pub fn finish_layout_orbit(app: AppHandle, state: State<'_, Arc<AppState>>) {
+    {
+        let mut ds = state.dock_state.lock().expect("SharedDockState lock poisoned");
+        ds.layout_orbit_open = false;
+        ds.layout_orbit_opened_at = None;
+    }
+    emit_layout_orbit(
+        &app,
+        &LayoutOrbitNotice {
+            open: false,
+            phase: "hidden".into(),
+        },
+    );
+    state.sync_dock_window(&app);
 }
 
 #[tauri::command]

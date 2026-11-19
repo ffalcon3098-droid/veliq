@@ -1,4 +1,6 @@
 pub mod activation;
+pub mod placement;
+pub mod preview;
 pub mod enumeration;
 pub mod icon_service;
 pub mod monitors;
@@ -67,6 +69,8 @@ pub struct DockSnapshot {
 pub struct WindowRegistry {
     pub windows: Vec<WindowInfo>,
     pub active_hwnd: Option<isize>,
+    /// Last foreground window that belongs to another program. The orbit and the dock are not it.
+    pub last_user_hwnd: Option<isize>,
     pub icon_cache: HashMap<String, Option<String>>,
     pub app_order: Vec<String>,
 }
@@ -98,6 +102,15 @@ impl WindowRegistry {
             if !self.app_order.contains(&w.app_key) {
                 self.app_order.push(w.app_key.clone());
             }
+        }
+
+        if scanned.iter().any(|window| Some(window.hwnd) == active_hwnd) {
+            self.last_user_hwnd = active_hwnd;
+        } else if self
+            .last_user_hwnd
+            .is_some_and(|hwnd| !scanned.iter().any(|window| window.hwnd == hwnd))
+        {
+            self.last_user_hwnd = None;
         }
 
         self.windows = scanned;

@@ -26,6 +26,7 @@ import type {
   QuickNote,
   TaskbarStateInfo,
   WidgetTelemetrySnapshot,
+  WorkLayoutNotice,
 } from "../types/dock";
 
 export const EMPTY_AGENTS: AgentCenterSnapshot = {
@@ -211,6 +212,13 @@ export function useDockState() {
   };
   const notesRef = useRef(notes);
   notesRef.current = notes;
+  const [workLayout, setWorkLayout] = useState<WorkLayoutNotice>({
+    activeId: "",
+    name: "",
+    noteIds: [],
+  });
+  const workLayoutRef = useRef(workLayout);
+  workLayoutRef.current = workLayout;
   const snippetsRef = useRef(snippets);
   snippetsRef.current = snippets;
 
@@ -431,6 +439,24 @@ export function useDockState() {
         const unlistenEyedropper = await dockBridge.onEyedropperPreview((c) => {
           if (mounted) setPickedColor(c);
         });
+        const layoutFile = await dockBridge.listWorkLayouts().catch(() => null);
+        if (mounted && layoutFile) {
+          const active = layoutFile.layouts.find((layout) => layout.id === layoutFile.activeId);
+          if (active) {
+            const notice = {
+              activeId: active.id,
+              name: active.name,
+              noteIds: active.noteIds ?? [],
+            };
+            workLayoutRef.current = notice;
+            setWorkLayout(notice);
+          }
+        }
+        const unlistenLayout = await dockBridge.onWorkLayout((notice) => {
+          if (!mounted) return;
+          workLayoutRef.current = notice;
+          setWorkLayout(notice);
+        });
         const unlistenCompanion = await dockBridge.onCompanionUpdated(async () => {
           if (!mounted) return;
           const [st, devs, pairs, audit] = await Promise.all([
@@ -459,7 +485,8 @@ export function useDockState() {
           unlistenLiveReq,
           unlistenVibeHotkey,
           unlistenEyedropper,
-          unlistenCompanion
+          unlistenCompanion,
+          unlistenLayout
         );
         if (!isPrimaryDockHost) {
           emit("dock://request-live-sync", {}).catch(() => {});
@@ -541,6 +568,17 @@ export function useDockState() {
   const closePanel = useCallback(async () => {
     await dockBridge.openPanel("none");
   }, []);
+
+  const openPanel = useCallback(
+    async (kind: PanelState["kind"]) => {
+      try {
+        await dockBridge.openPanel(kind);
+      } catch (err) {
+        showTransientStatus(err instanceof Error ? err.message : "Panel açılamadı");
+      }
+    },
+    [showTransientStatus]
+  );
 
   const openDockMenu = useCallback(async () => {
     try {
@@ -719,6 +757,7 @@ export function useDockState() {
         done: false,
         pinned: false,
         kind,
+        layoutId: workLayoutRef.current.activeId,
         createdAt: Date.now(),
       },
       ...notesRef.current,
@@ -1228,6 +1267,7 @@ export function useDockState() {
     activePopover,
     telemetry,
     notes,
+    workLayout,
     snippets,
     pickedColor,
     eyedropperActive,
@@ -1250,6 +1290,7 @@ export function useDockState() {
     activateAppGroup,
     openContextMenu,
     openDockMenu,
+    openPanel,
     closePanel,
     togglePin,
     reorderPinned,
