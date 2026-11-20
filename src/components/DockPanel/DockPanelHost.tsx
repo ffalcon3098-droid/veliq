@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { useDockState } from "../../hooks/useDockState";
+import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
 import { DockFolderPopover } from "../DockFolders/DockFolderPopover";
 import { DockSettings } from "../DockSettings/DockSettings";
@@ -13,6 +14,7 @@ export const DockPanelHost: React.FC = () => {
     monitors,
     taskbarState,
     settingsOpen,
+    panelState,
     contextApp,
     activeFolder,
     activePopover,
@@ -87,14 +89,20 @@ export const DockPanelHost: React.FC = () => {
 
   return (
     <div
-      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}`}
+      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen ? " is-studio" : ""}`}
+      data-studio-surface={resolveEffectiveSurface(settings.studioSurface)}
     >
       {settingsOpen && (
         <DockSettings
           settings={settings}
+          requestedCategory={
+            panelState.kind === "settings" ? panelState.popoverId : null
+          }
           monitors={monitors}
           taskbarState={taskbarState}
           compositionEnabled={snapshot.compositionEnabled}
+          apps={snapshot.apps}
+          onTogglePin={togglePin}
           onUpdate={updateSettings}
           onOpenTaskbarSettings={openTaskbarSettings}
           onRefresh={refresh}

@@ -1,8 +1,10 @@
 import React from "react";
-import { LayoutGrid, Power, Settings, SlidersHorizontal } from "lucide-react";
+import { LayoutGrid, Pencil, Power, Settings, SlidersHorizontal } from "lucide-react";
+import { useI18n } from "../../i18n/useI18n";
 
 interface DockBarMenuProps {
   onSettings: () => void;
+  onEditDock?: () => void;
   onTaskbar: () => void;
   onStart: () => void;
   onQuit: () => void;
@@ -10,26 +12,36 @@ interface DockBarMenuProps {
 
 export const DockBarMenu: React.FC<DockBarMenuProps> = ({
   onSettings,
+  onEditDock,
   onTaskbar,
   onStart,
   onQuit,
-}) => (
-  <div className="dock-context-menu dock-bar-menu" role="menu" aria-label="Dock">
-    <button type="button" className="context-action" onClick={onSettings}>
-      <Settings size={14} />
-      <span>Dock settings</span>
-    </button>
-    <button type="button" className="context-action" onClick={onTaskbar}>
-      <SlidersHorizontal size={14} />
-      <span>Taskbar settings</span>
-    </button>
-    <button type="button" className="context-action" onClick={onStart}>
-      <LayoutGrid size={14} />
-      <span>Start</span>
-    </button>
-    <button type="button" className="context-action is-danger" onClick={onQuit}>
-      <Power size={14} />
-      <span>Quit veliq</span>
-    </button>
-  </div>
-);
+}) => {
+  const { t } = useI18n();
+  return (
+    <div className="dock-context-menu dock-bar-menu" role="menu" aria-label="Dock">
+      <button type="button" className="context-action" onClick={onSettings}>
+        <Settings size={14} />
+        <span>{t("dockMenu.dockSettings")}</span>
+      </button>
+      {onEditDock && (
+        <button type="button" className="context-action" onClick={onEditDock}>
+          <Pencil size={14} />
+          <span>{t("dockMenu.editDock")}</span>
+        </button>
+      )}
+      <button type="button" className="context-action" onClick={onTaskbar}>
+        <SlidersHorizontal size={14} />
+        <span>{t("dockMenu.taskbarSettings")}</span>
+      </button>
+      <button type="button" className="context-action" onClick={onStart}>
+        <LayoutGrid size={14} />
+        <span>{t("dockMenu.start")}</span>
+      </button>
+      <button type="button" className="context-action is-danger" onClick={onQuit}>
+        <Power size={14} />
+        <span>{t("dockMenu.quit")}</span>
+      </button>
+    </div>
+  );
+};

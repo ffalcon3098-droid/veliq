@@ -26,4 +26,12 @@ describe("WIDGET_REGISTRY", () => {
     // Media (no popover) is never sent to popover overflow menu
     expect(overflowDefs.some((d) => d.id === "media")).toBe(false);
   });
+
+  it("preserves user custom widget ordering from Edit Dock", () => {
+    const { inlineIds } = partitionEnabledWidgets(
+      ["notes", "weather", "ports", "system"],
+      4
+    );
+    expect(inlineIds).toEqual(["notes", "weather", "ports", "system"]);
+  });
 });

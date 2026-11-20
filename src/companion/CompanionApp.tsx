@@ -469,7 +469,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
         <form className="cmp-card cmp-pair-card" onSubmit={submitPair}>
           <div className="cmp-card-head">
             <strong className="cmp-card-title">
-              <ShieldAlert size={16} color="#38bdf8" /> Pair with veliq. Host
+              <ShieldAlert size={16} color="var(--cyan)" /> Pair with veliq. Host
             </strong>
             <span className="cmp-badge">TLS</span>
           </div>
@@ -663,7 +663,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
           <section className="cmp-card">
             <div className="cmp-card-head">
               <span className="cmp-card-title">
-                <Bot size={15} color="#38bdf8" /> Live AI Agents ({sessions.length})
+                <Bot size={15} color="var(--cyan)" /> Live AI Agents ({sessions.length})
               </span>
             </div>
             {sessions.length === 0 && (
@@ -712,7 +712,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
           <section className="cmp-card">
             <div className="cmp-card-head">
               <span className="cmp-card-title">
-                <CheckCircle2 size={15} color="#38bdf8" /> Active Tasks (
+                <CheckCircle2 size={15} color="var(--cyan)" /> Active Tasks (
                 {tasks.filter((t) => !t.done).length})
               </span>
             </div>
@@ -774,7 +774,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
 
           <section className="cmp-card">
             <span className="cmp-card-title">
-              <Mic size={15} color="#38bdf8" /> Voice / Quick Task Request
+              <Mic size={15} color="var(--cyan)" /> Voice / Quick Task Request
             </span>
             <form className="cmp-row-gap" onSubmit={handleAddTask}>
               <select
@@ -812,7 +812,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
 
           <section className="cmp-card">
             <span className="cmp-card-title">
-              <Bot size={15} color="#38bdf8" /> Sessions (Capability-Aware)
+              <Bot size={15} color="var(--cyan)" /> Sessions (Capability-Aware)
             </span>
             {sessions.map((s) => (
               <div key={s.id} className="cmp-session-item">
@@ -969,7 +969,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
           <section className="cmp-card" style={{ gridColumn: "1 / -1" }}>
             <div className="cmp-card-head">
               <span className="cmp-card-title">
-                <Grid size={15} color="#38bdf8" /> AI Macro Pad (Allowlisted Safe Commands)
+                <Grid size={15} color="var(--cyan)" /> AI Macro Pad (Allowlisted Safe Commands)
               </span>
               <button
                 type="button"

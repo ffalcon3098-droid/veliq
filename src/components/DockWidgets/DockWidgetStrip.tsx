@@ -38,6 +38,7 @@ import { partitionEnabledWidgets } from "../../widgets/registry";
 
 interface DockWidgetStripProps {
   enabledWidgets: string[];
+  renderMode?: "all" | "agents-only" | "widgets-only";
   agentAnalytics: AgentAnalyticsSummary;
   agentSessions?: AgentSession[];
   system: SystemMetrics;
@@ -119,6 +120,7 @@ function WeatherGlyph({ code }: { code: number }) {
 
 export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   enabledWidgets,
+  renderMode = "all",
   agentAnalytics,
   agentSessions = [],
   system,
@@ -140,9 +142,18 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   media,
   onMediaControl,
 }) => {
-  if (enabledWidgets.length === 0) return null;
+  const effectiveIds =
+    renderMode === "agents-only"
+      ? enabledWidgets.includes("agents")
+        ? ["agents"]
+        : []
+      : renderMode === "widgets-only"
+        ? enabledWidgets.filter((id) => id !== "agents")
+        : enabledWidgets;
 
-  const { inlineIds, overflowDefs } = partitionEnabledWidgets(enabledWidgets, 7);
+  if (effectiveIds.length === 0) return null;
+
+  const { inlineIds, overflowDefs } = partitionEnabledWidgets(effectiveIds, 7);
   const showAgents = inlineIds.includes("agents");
   const showVibe = inlineIds.includes("vibe");
   const showPorts = inlineIds.includes("ports");

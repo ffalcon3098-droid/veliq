@@ -29,6 +29,144 @@ pub struct DockFolder {
     pub app_keys: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockZoneLayout {
+    #[serde(default)]
+    pub left: Vec<String>,
+    #[serde(default)]
+    pub center: Vec<String>,
+    #[serde(default)]
+    pub right: Vec<String>,
+}
+
+impl Default for DockZoneLayout {
+    fn default() -> Self {
+        Self {
+            left: vec!["start".to_string(), "apps".to_string()],
+            center: Vec::new(),
+            right: vec![
+                "agents".to_string(),
+                "widgets".to_string(),
+                "layouts".to_string(),
+                "clock".to_string(),
+                "settings".to_string(),
+            ],
+        }
+    }
+}
+
+fn default_app_grouping() -> String {
+    "combined".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementSurfaceStyle {
+    pub radius: u32,
+    pub opacity: u32,
+    pub shadow: u32,
+}
+
+impl ElementSurfaceStyle {
+    pub fn sanitized(mut self) -> Self {
+        self.radius = self.radius.clamp(0, 28);
+        self.opacity = self.opacity.clamp(50, 100);
+        self.shadow = self.shadow.clamp(0, 100);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementAppearanceConfig {
+    #[serde(default = "default_bar_surface")]
+    pub bar: ElementSurfaceStyle,
+    #[serde(default = "default_menus_surface")]
+    pub menus: ElementSurfaceStyle,
+    #[serde(default = "default_widgets_surface")]
+    pub widgets: ElementSurfaceStyle,
+}
+
+fn default_bar_surface() -> ElementSurfaceStyle {
+    ElementSurfaceStyle {
+        radius: 18,
+        opacity: 92,
+        shadow: 65,
+    }
+}
+
+fn default_menus_surface() -> ElementSurfaceStyle {
+    ElementSurfaceStyle {
+        radius: 16,
+        opacity: 96,
+        shadow: 75,
+    }
+}
+
+fn default_widgets_surface() -> ElementSurfaceStyle {
+    ElementSurfaceStyle {
+        radius: 12,
+        opacity: 88,
+        shadow: 50,
+    }
+}
+
+impl Default for ElementAppearanceConfig {
+    fn default() -> Self {
+        Self {
+            bar: default_bar_surface(),
+            menus: default_menus_surface(),
+            widgets: default_widgets_surface(),
+        }
+    }
+}
+
+impl ElementAppearanceConfig {
+    pub fn sanitized(self) -> Self {
+        Self {
+            bar: self.bar.sanitized(),
+            menus: self.menus.sanitized(),
+            widgets: self.widgets.sanitized(),
+        }
+    }
+}
+
+fn sanitize_hex_color(raw: Option<String>) -> Option<String> {
+    let trimmed = raw?.trim().to_string();
+    let hex = trimmed.strip_prefix('#').unwrap_or(&trimmed);
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", hex.to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
+fn sanitize_dock_zones(mut layout: DockZoneLayout) -> DockZoneLayout {
+    let mut seen = std::collections::HashSet::new();
+    let mut clean_vec = |items: Vec<String>| -> Vec<String> {
+        items
+            .into_iter()
+            .filter(|id| {
+                matches!(
+                    id.as_str(),
+                    "start" | "apps" | "agents" | "widgets" | "layouts" | "clock" | "settings"
+                ) && seen.insert(id.clone())
+            })
+            .collect()
+    };
+    layout.left = clean_vec(layout.left);
+    layout.center = clean_vec(layout.center);
+    layout.right = clean_vec(layout.right);
+    if !seen.contains("apps") {
+        if layout.center.is_empty() && layout.right.is_empty() && layout.left.is_empty() {
+            return DockZoneLayout::default();
+        }
+        layout.left.push("apps".to_string());
+    }
+    layout
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockSettings {
@@ -54,6 +192,10 @@ pub struct DockSettings {
     pub reserve_workspace: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_studio_surface")]
+    pub studio_surface: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default)]
     pub start_with_windows: bool,
     #[serde(default = "default_weather_city")]
@@ -90,6 +232,18 @@ pub struct DockSettings {
     pub pinned_apps: Vec<PinnedApp>,
     #[serde(default)]
     pub app_folders: Vec<DockFolder>,
+    #[serde(default)]
+    pub dock_layout: DockZoneLayout,
+    #[serde(default = "default_app_grouping")]
+    pub app_grouping: String,
+    #[serde(default)]
+    pub accent_color: Option<String>,
+    #[serde(default)]
+    pub match_wallpaper_accent: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default)]
+    pub element_appearance: ElementAppearanceConfig,
 }
 
 fn default_companion_port() -> u16 {
@@ -122,6 +276,14 @@ fn default_enabled_widgets() -> Vec<String> {
 
 fn default_theme() -> String {
     "dark-glass".to_string()
+}
+
+fn default_studio_surface() -> String {
+    "parchment".to_string()
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 fn default_mode() -> String {
@@ -157,6 +319,8 @@ impl Default for DockSettings {
             show_on_all_monitors: true,
             reserve_workspace: true,
             theme: default_theme(),
+            studio_surface: default_studio_surface(),
+            language: default_language(),
             start_with_windows: false,
             weather_city: default_weather_city(),
             github_username: String::new(),
@@ -175,6 +339,12 @@ impl Default for DockSettings {
             enabled_widgets: default_enabled_widgets(),
             pinned_apps: Vec::new(),
             app_folders: Vec::new(),
+            dock_layout: DockZoneLayout::default(),
+            app_grouping: default_app_grouping(),
+            accent_color: None,
+            match_wallpaper_accent: false,
+            reduced_motion: false,
+            element_appearance: ElementAppearanceConfig::default(),
         }
     }
 }
@@ -198,6 +368,18 @@ impl DockSettings {
                 | "solid-dark"
         ) {
             self.theme = default_theme();
+        }
+        if !matches!(
+            self.studio_surface.as_str(),
+            "parchment" | "nocturne" | "timeline"
+        ) {
+            self.studio_surface = default_studio_surface();
+        }
+        if !matches!(
+            self.language.as_str(),
+            "en" | "tr" | "es" | "de"
+        ) {
+            self.language = default_language();
         }
         if !matches!(self.mode.as_str(), "standard" | "replacement") {
             self.mode = default_mode();
@@ -247,6 +429,12 @@ impl DockSettings {
             })
             .take(16)
             .collect();
+        if !matches!(self.app_grouping.as_str(), "combined" | "split") {
+            self.app_grouping = default_app_grouping();
+        }
+        self.dock_layout = sanitize_dock_zones(self.dock_layout);
+        self.accent_color = sanitize_hex_color(self.accent_color);
+        self.element_appearance = self.element_appearance.sanitized();
         self
     }
 }
@@ -398,6 +586,7 @@ mod tests {
             max_width: 9999,
             bottom_margin: -50,
             theme: "invalid-theme".to_string(),
+            language: "fr".to_string(),
             ..DockSettings::default()
         }
         .sanitized();
@@ -406,6 +595,16 @@ mod tests {
         assert_eq!(s.max_width, 1800);
         assert_eq!(s.bottom_margin, 0);
         assert_eq!(s.theme, "dark-glass");
+        assert_eq!(s.language, "en");
+
+        for valid_lang in ["en", "tr", "es", "de"] {
+            let kept = DockSettings {
+                language: valid_lang.to_string(),
+                ..DockSettings::default()
+            }
+            .sanitized();
+            assert_eq!(kept.language, valid_lang);
+        }
 
         for valid_theme in [
             "split-islands",
@@ -420,5 +619,47 @@ mod tests {
             .sanitized();
             assert_eq!(kept.theme, valid_theme);
         }
+
+        let zl = DockSettings {
+            app_grouping: "weird".to_string(),
+            dock_layout: DockZoneLayout {
+                left: vec!["agents".into(), "bogus".into(), "agents".into()],
+                center: vec!["apps".into()],
+                right: vec!["layouts".into(), "clock".into()],
+            },
+            ..DockSettings::default()
+        }
+        .sanitized();
+        assert_eq!(zl.app_grouping, "combined");
+        assert_eq!(zl.dock_layout.left, vec!["agents"]);
+        assert_eq!(zl.dock_layout.center, vec!["apps"]);
+        assert_eq!(zl.dock_layout.right, vec!["layouts", "clock"]);
+
+        let alpora = DockSettings {
+            studio_surface: "timeline".to_string(),
+            accent_color: Some(" #3a7ca5 ".to_string()),
+            reduced_motion: true,
+            element_appearance: ElementAppearanceConfig {
+                bar: ElementSurfaceStyle { radius: 99, opacity: 12, shadow: 400 },
+                menus: ElementSurfaceStyle { radius: 8, opacity: 90, shadow: 40 },
+                widgets: ElementSurfaceStyle { radius: 4, opacity: 120, shadow: 10 },
+            },
+            ..DockSettings::default()
+        }
+        .sanitized();
+        assert_eq!(alpora.studio_surface, "timeline");
+        assert_eq!(alpora.accent_color.as_deref(), Some("#3A7CA5"));
+        assert!(alpora.reduced_motion);
+        assert_eq!(alpora.element_appearance.bar.radius, 28);
+        assert_eq!(alpora.element_appearance.bar.opacity, 50);
+        assert_eq!(alpora.element_appearance.bar.shadow, 100);
+        assert_eq!(alpora.element_appearance.widgets.opacity, 100);
+
+        let bad_hex = DockSettings {
+            accent_color: Some("not-a-color".to_string()),
+            ..DockSettings::default()
+        }
+        .sanitized();
+        assert_eq!(bad_hex.accent_color, None);
     }
 }

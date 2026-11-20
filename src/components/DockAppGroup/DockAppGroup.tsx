@@ -12,6 +12,7 @@ export interface AppLiveMeta {
 interface DockAppGroupProps {
   apps: AppGroup[];
   folders?: DockFolder[];
+  appGrouping?: "combined" | "split";
   iconSize: number;
   isVertical?: boolean;
   liveMetaByApp?: Record<string, AppLiveMeta>;
@@ -39,6 +40,7 @@ interface DragSession {
 export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   apps,
   folders = [],
+  appGrouping = "combined",
   iconSize,
   isVertical = false,
   liveMetaByApp,
@@ -220,6 +222,14 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
     }
   };
 
+  const splitAfterIndex = useMemo(() => {
+    if (appGrouping !== "split") return -1;
+    const firstUnpinned = slots.findIndex(
+      (s) => s.kind === "app" && !s.group.isPinned
+    );
+    return firstUnpinned > 0 ? firstUnpinned : -1;
+  }, [appGrouping, slots]);
+
   const hoveredIndex = hoveredKey && !drag?.active
     ? slots.findIndex((s) => s.key === hoveredKey)
     : -1;
@@ -239,23 +249,33 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   return (
     <div className="dock-items">
       {slots.map((slot, idx) => {
+        const splitSep =
+          idx === splitAfterIndex ? (
+            <span
+              key={`split-${slot.key}`}
+              className="dock-apps-split-sep"
+              aria-hidden="true"
+            />
+          ) : null;
         if (slot.kind === "folder") {
           return (
-            <DockFolderIcon
-              key={slot.key}
-              folder={slot.folder}
-              members={slot.members}
-              iconSize={iconSize}
-              hoverScale={getHoverScale(idx)}
-              draggedApp={draggedApp}
-              isDropTarget={
-                dropState?.kind === "folder" && dropState.targetKey === slot.folder.id
-              }
-              liveMetaByApp={liveMetaByApp}
-              registerRef={registerSlotRef(slot.key)}
-              onHover={setHoveredKey}
-              onOpen={(id) => onOpenFolder?.(id)}
-            />
+            <React.Fragment key={slot.key}>
+              {splitSep}
+              <DockFolderIcon
+                folder={slot.folder}
+                members={slot.members}
+                iconSize={iconSize}
+                hoverScale={getHoverScale(idx)}
+                draggedApp={draggedApp}
+                isDropTarget={
+                  dropState?.kind === "folder" && dropState.targetKey === slot.folder.id
+                }
+                liveMetaByApp={liveMetaByApp}
+                registerRef={registerSlotRef(slot.key)}
+                onHover={setHoveredKey}
+                onOpen={(id) => onOpenFolder?.(id)}
+              />
+            </React.Fragment>
           );
         }
         const { group } = slot;
@@ -265,36 +285,38 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
             ? dropState.intent
             : null;
         return (
-          <DockAppIcon
-            key={group.appKey}
-            group={group}
-            iconSize={iconSize}
-            hoverScale={getHoverScale(idx)}
-            isDragging={Boolean(drag?.active && drag.sourceKey === group.appKey)}
-            draggedApp={draggedApp}
-            dropIntent={intentForThis}
-            livePort={meta?.port}
-            liveAgent={meta?.agent}
-            registerRef={registerSlotRef(slot.key)}
-            onHover={setHoveredKey}
-            onActivate={(g) => {
-              if (!suppressClickRef.current) {
-                onActivate(g);
-              }
-            }}
-            onContextMenu={onContextMenu}
-            onPointerStart={(e, g) => {
-              if (e.button !== 0) return;
-              setDrag({
-                sourceKey: g.appKey,
-                startX: e.clientX,
-                startY: e.clientY,
-                x: e.clientX,
-                y: e.clientY,
-                active: false,
-              });
-            }}
-          />
+          <React.Fragment key={group.appKey}>
+            {splitSep}
+            <DockAppIcon
+              group={group}
+              iconSize={iconSize}
+              hoverScale={getHoverScale(idx)}
+              isDragging={Boolean(drag?.active && drag.sourceKey === group.appKey)}
+              draggedApp={draggedApp}
+              dropIntent={intentForThis}
+              livePort={meta?.port}
+              liveAgent={meta?.agent}
+              registerRef={registerSlotRef(slot.key)}
+              onHover={setHoveredKey}
+              onActivate={(g) => {
+                if (!suppressClickRef.current) {
+                  onActivate(g);
+                }
+              }}
+              onContextMenu={onContextMenu}
+              onPointerStart={(e, g) => {
+                if (e.button !== 0) return;
+                setDrag({
+                  sourceKey: g.appKey,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  x: e.clientX,
+                  y: e.clientY,
+                  active: false,
+                });
+              }}
+            />
+          </React.Fragment>
         );
       })}
 

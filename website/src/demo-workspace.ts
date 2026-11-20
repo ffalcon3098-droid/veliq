@@ -63,6 +63,13 @@ export function useDemoWorkspace() {
   };
   const telemetry: WidgetTelemetrySnapshot = {
     ...DEFAULT_TELEMETRY,
+    ports: {
+      lanIp: '192.168.1.42',
+      ports: [
+        { port: 1420, pid: 4120, processName: 'vite', exePath: null, localUrl: 'http://localhost:1420', lanUrl: 'http://192.168.1.42:1420', killable: true },
+        { port: 3000, pid: 8820, processName: 'node', exePath: null, localUrl: 'http://localhost:3000', lanUrl: 'http://192.168.1.42:3000', killable: true },
+      ],
+    },
     git: { workspacePath: 'Atlas', repoName: 'Atlas', branch: 'feature/workspace',
       dirtyCount: finished ? 3 : 2, ahead: 1, behind: 0, lastCommit: 'Tidy workspace controls', isGitRepo: true },
   };

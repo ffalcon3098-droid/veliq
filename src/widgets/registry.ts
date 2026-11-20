@@ -136,16 +136,23 @@ export interface PartitionedWidgets {
 }
 
 /**
- * Splits enabled widgets by registry priority so the dock stays compact on smaller viewports.
+ * Splits enabled widgets in user-configured order so custom widget ordering in Edit Dock
+ * is preserved while keeping compact docks within `maxInline`.
  */
 export function partitionEnabledWidgets(
   enabledIds: string[],
   maxInline = 7
 ): PartitionedWidgets {
-  const enabledSet = new Set(enabledIds);
-  const ordered = WIDGET_REGISTRY.filter((w) => enabledSet.has(w.id)).sort(
-    (a, b) => a.priority - b.priority
-  );
+  const byId = new Map(WIDGET_REGISTRY.map((w) => [w.id, w]));
+  const seen = new Set<string>();
+  const ordered: WidgetDefinition[] = [];
+  for (const id of enabledIds) {
+    const def = byId.get(id);
+    if (def && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(def);
+    }
+  }
   const inline = ordered.slice(0, maxInline).map((w) => w.id);
   const overflow = ordered.slice(maxInline).filter((w) => w.hasPopover);
   return { inlineIds: inline, overflowDefs: overflow };

@@ -1,0 +1,73 @@
+:root,
+[data-studio-surface="parchment"] {
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+  user-select: none;
+  -webkit-user-select: none;
+
+  /* veliq. Atelier — Parchment (Warm Editorial Paper & Plum Ink) */
+  --at-paper: #f9f7f3;
+  --at-vellum: #f2efe9;
+  --at-card: #fefdfb;
+  --at-tint: #f1eef8;
+  --at-hover: #f5f3fa;
+  --at-ink: #2e2b3b;
+  --at-muted: #706b80;
+  --at-dim: #9b96aa;
+  --at-accent: #6c6396;
+  --at-accent-hover: #5a5282;
+  --at-accent-ink: #fdfcff;
+  --at-accent-soft: rgba(152, 142, 198, 0.14);
+  --at-rule: rgba(46, 43, 59, 0.08);
+  --at-rule-strong: rgba(46, 43, 59, 0.14);
+  --at-select-border: rgba(108, 99, 150, 0.34);
+  --at-select-shadow: 0 4px 14px rgba(108, 99, 150, 0.09);
+  --at-shadow: 0 20px 52px rgba(46, 43, 59, 0.14);
+  --at-bp-bg: #f1eee8;
+  --at-bp-dot: rgba(108, 99, 150, 0.18);
+  --at-bp-win: #fefdfb;
+  --at-ok: #2f6b53;
+  --at-ok-bg: #e7f3ec;
+  --at-warn: #845622;
+  --at-warn-bg: #f8eedc;
+  --at-err: #984454;
+  --at-err-bg: #f9ecee;
+  --at-info: #316475;
+  --at-info-bg: #e9f2f5;
+  --at-serif: Georgia, "Palatino Linotype", "Book Antiqua", Cambria, serif;
+  --at-sans: "Segoe UI Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  --at-mono: "Cascadia Code", "Consolas", monospace;
+}
+
+[data-studio-surface="nocturne"] {
+  color-scheme: dark;
+
+  --at-paper: #1f1d29;
+  --at-vellum: #191823;
+  --at-card: #272534;
+  --at-tint: #322f44;
+  --at-hover: #2d2a3d;
+  --at-ink: #efeae2;
+  --at-muted: #aaa4ba;
+  --at-dim: #7b758c;
+  --at-accent: #beb4e2;
+  --at-accent-hover: #cfc7ee;
+  --at-accent-ink: #1c1a26;
+  --at-accent-soft: rgba(190, 180, 226, 0.12);
+  --at-rule: rgba(239, 234, 226, 0.08);
+  --at-rule-strong: rgba(239, 234, 226, 0.15);
+  --at-select-border: rgba(190, 180, 226, 0.36);
+  --at-select-shadow: 0 4px 16px rgba(12, 10, 20, 0.28);
+  --at-shadow: 0 24px 60px rgba(10, 8, 18, 0.56);
+  --at-bp-bg: #191823;
+  --at-bp-dot: rgba(239, 234, 226, 0.13);
+  --at-bp-win: #292638;
+  --at-ok: #a6dbc1;
+  --at-ok-bg: rgba(47, 107, 83, 0.3);
+  --at-warn: #edd3a8;
+  --at-warn-bg: rgba(132, 86, 34, 0.32);
+  --at-err: #eba8b5;
+  --at-err-bg: rgba(152, 68, 84, 0.32);
+  --at-info: #add4e2;
+  --at-info-bg: rgba(49, 100, 117, 0.32);
+}

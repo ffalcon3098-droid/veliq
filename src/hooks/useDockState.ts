@@ -3,6 +3,10 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ambientEngine, type AmbientPreset } from "../audio/ambientEngine";
 import { dockBridge } from "../bridge/dockBridge";
+import {
+  applyAtelierRuntimeTokens,
+  DEFAULT_ELEMENT_APPEARANCE,
+} from "../utils/atelierTheme";
 import type {
   ActivationResult,
   ActivePopover,
@@ -60,6 +64,8 @@ export const DEFAULT_SETTINGS: DockSettings = {
   showOnAllMonitors: true,
   reserveWorkspace: true,
   theme: "dark-glass",
+  studioSurface: "parchment",
+  language: "en",
   startWithWindows: false,
   weatherCity: "Istanbul",
   githubUsername: "",
@@ -78,6 +84,16 @@ export const DEFAULT_SETTINGS: DockSettings = {
   enabledWidgets: ["agents", "system", "weather", "media", "pomodoro", "notes"],
   pinnedApps: [],
   appFolders: [],
+  dockLayout: {
+    left: ["start", "apps"],
+    center: [],
+    right: ["agents", "widgets", "layouts", "clock", "settings"],
+  },
+  appGrouping: "combined",
+  accentColor: null,
+  matchWallpaperAccent: false,
+  reducedMotion: false,
+  elementAppearance: DEFAULT_ELEMENT_APPEARANCE,
 };
 
 const DEFAULT_PANEL: PanelState = {
@@ -218,12 +234,32 @@ export function useDockState() {
   const [workLayout, setWorkLayout] = useState<WorkLayoutNotice>({
     activeId: "",
     name: "",
+    color: "#60a5fa",
+    icon: "",
     noteIds: [],
   });
   const workLayoutRef = useRef(workLayout);
   workLayoutRef.current = workLayout;
   const snippetsRef = useRef(snippets);
   snippetsRef.current = snippets;
+  const lastLaunchAtRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const applyNow = () => {
+      applyAtelierRuntimeTokens(document.documentElement, settings);
+    };
+    applyNow();
+    if (settings.studioSurface !== "timeline") return;
+    const timer = window.setInterval(applyNow, 60_000);
+    return () => window.clearInterval(timer);
+  }, [
+    settings.studioSurface,
+    settings.accentColor,
+    settings.reducedMotion,
+    settings.elementAppearance,
+    settings.language,
+  ]);
 
   useEffect(() => {
     if (!isPrimaryDockHost) return;
@@ -487,6 +523,8 @@ export function useDockState() {
             const notice = {
               activeId: active.id,
               name: active.name,
+              color: active.color,
+              icon: active.icon,
               noteIds: active.noteIds ?? [],
             };
             workLayoutRef.current = notice;
@@ -551,17 +589,30 @@ export function useDockState() {
     }, 2600);
   }, []);
 
+  const launchAppWithCooldown = useCallback(
+    async (exePath: string) => {
+      const key = exePath.trim().toLowerCase();
+      if (!key) return;
+      const now = Date.now();
+      const prev = lastLaunchAtRef.current.get(key) ?? 0;
+      if (now - prev < 750) return;
+      lastLaunchAtRef.current.set(key, now);
+      try {
+        await dockBridge.launchApp(exePath);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to launch app"
+        );
+      }
+    },
+    [showTransientStatus]
+  );
+
   const activateAppGroup = useCallback(
     async (group: AppGroup) => {
       if (group.windows.length === 0) {
         if (group.exePath) {
-          try {
-            await dockBridge.launchApp(group.exePath);
-          } catch (err) {
-            showTransientStatus(
-              err instanceof Error ? err.message : "Failed to launch app"
-            );
-          }
+          await launchAppWithCooldown(group.exePath);
         }
         return;
       }
@@ -732,15 +783,9 @@ export function useDockState() {
 
   const launchApp = useCallback(
     async (exePath: string) => {
-      try {
-        await dockBridge.launchApp(exePath);
-      } catch (err) {
-        showTransientStatus(
-          err instanceof Error ? err.message : "Failed to launch app"
-        );
-      }
+      await launchAppWithCooldown(exePath);
     },
-    [showTransientStatus]
+    [launchAppWithCooldown]
   );
 
   const focusWindow = useCallback(
@@ -774,7 +819,7 @@ export function useDockState() {
   );
 
   const setSettingsOpen = useCallback(
-    async (open: boolean) => {
+    async (open: boolean, initialCategory?: string) => {
       try {
         if (open) {
           const [m, tb] = await Promise.all([
@@ -783,7 +828,7 @@ export function useDockState() {
           ]);
           setMonitors(m);
           setTaskbarState(tb);
-          await dockBridge.openPanel("settings");
+          await dockBridge.openPanel("settings", initialCategory ?? null);
         } else {
           await dockBridge.openPanel("none");
         }

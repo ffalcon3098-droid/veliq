@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { AppGroup, DockFolder } from "../../types/dock";
+import { useI18n } from "../../i18n/useI18n";
 
 interface DockContextMenuProps {
   group: AppGroup;
@@ -42,6 +43,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
   onTogglePin,
   onClose,
 }) => {
+  const { t } = useI18n();
   const primaryWin = group.windows.find((w) => w.isActive) ?? group.windows[0] ?? null;
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -74,7 +76,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
           type="button"
           className="settings-icon-btn"
           onClick={onClose}
-          title="Kapat"
+          title={t("common.close")}
         >
           <X size={13} />
         </button>
@@ -90,7 +92,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                 onFocusWindow(primaryWin.hwnd);
                 onClose();
               }}
-              title="Pencereye odaklan"
+              title={t("context.focusWindow")}
             >
               <img src={previewUrl} alt={primaryWin.title} className="context-peek-img" />
             </button>
@@ -104,10 +106,10 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                   onSnapWindow(primaryWin.hwnd, "left");
                   onClose();
                 }}
-                title="Sol yarıya yasla"
+                title={t("context.snapLeft")}
               >
                 <PanelLeft size={12} />
-                <span>Sol</span>
+                <span>{t("context.snapLeft")}</span>
               </button>
               <button
                 type="button"
@@ -116,10 +118,10 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                   onSnapWindow(primaryWin.hwnd, "right");
                   onClose();
                 }}
-                title="Sağ yarıya yasla"
+                title={t("context.snapRight")}
               >
                 <PanelRight size={12} />
-                <span>Sağ</span>
+                <span>{t("context.snapRight")}</span>
               </button>
               <button
                 type="button"
@@ -128,10 +130,10 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                   onSnapWindow(primaryWin.hwnd, "maximize");
                   onClose();
                 }}
-                title="Ekranı kapla"
+                title={t("context.snapMax")}
               >
                 <Maximize2 size={12} />
-                <span>Tam</span>
+                <span>{t("context.snapMax")}</span>
               </button>
             </div>
           )}
@@ -157,7 +159,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
               <button
                 type="button"
                 className="context-close-win-btn"
-                title="Pencereyi kapat"
+                title={t("context.closeWindow")}
                 onClick={() => {
                   onCloseWindow(win.hwnd);
                   onClose();
@@ -181,7 +183,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
             }}
           >
             <ExternalLink size={13} />
-            <span>{group.windows.length === 0 ? "Aç" : "Yeni pencere"}</span>
+            <span>{group.windows.length === 0 ? t("context.launch") : t("context.launch")}</span>
           </button>
         )}
 
@@ -194,7 +196,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
           }}
         >
           {group.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-          <span>{group.isPinned ? "Sabitlemeyi kaldır" : "Dock'a sabitle"}</span>
+          <span>{group.isPinned ? t("context.unpin") : t("context.pin")}</span>
         </button>
 
         {currentFolder && onRemoveFromFolder ? (

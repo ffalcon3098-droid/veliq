@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
   Bluetooth,
-
+  Check,
   Copy,
+  ExternalLink,
   KeyRound,
   Laptop,
   Monitor,
@@ -182,6 +183,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   const [cityDraft, setCityDraft] = useState(weatherCity);
   const [ghUserDraft, setGhUserDraft] = useState(githubUsername);
   const [ghTokenDraft, setGhTokenDraft] = useState("");
+  const [copiedPort, setCopiedPort] = useState<number | null>(null);
 
   useEffect(() => {
     setCityDraft(weatherCity);
@@ -325,14 +327,15 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         <div className="popover-body">
           <div className="agent-session-top">
             <span className="settings-hint">
-              {ports.lanIp ? `LAN: ${ports.lanIp}` : "Local listening sockets"}
+              {ports.lanIp ? `LAN · ${ports.lanIp}` : "Local dev servers"}
             </span>
             <button
               type="button"
               className="settings-btn"
               onClick={onRefreshDevTelemetry}
             >
-              Scan
+              <RefreshCw size={11} />
+              <span>Scan</span>
             </button>
           </div>
           <div className="agent-ports-list">
@@ -344,23 +347,51 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
                   <div className="agent-port-info">
                     <span className="port-live-dot" aria-hidden="true" />
                     <span className="port-badge">:{p.port}</span>
-                    <span>{p.processName}</span>
+                    <span className="port-proc-name">{p.processName}</span>
                   </div>
                   <div className="agent-action-btns">
                     <button
                       type="button"
                       className="settings-btn"
                       onClick={() => window.open(p.localUrl, "_blank")}
+                      title={p.localUrl}
                     >
-                      Open
+                      <ExternalLink size={11} />
+                      <span>Open</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-icon-btn"
+                      title={`Copy ${p.lanUrl ?? p.localUrl}`}
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(p.lanUrl ?? p.localUrl)
+                          .catch(() => {});
+                        setCopiedPort(p.port);
+                        window.setTimeout(
+                          () =>
+                            setCopiedPort((curr) =>
+                              curr === p.port ? null : curr
+                            ),
+                          1200
+                        );
+                      }}
+                    >
+                      {copiedPort === p.port ? (
+                        <Check size={11} />
+                      ) : (
+                        <Copy size={11} />
+                      )}
                     </button>
                     {p.killable && (
                       <button
                         type="button"
                         className="settings-btn is-danger-subtle"
                         onClick={() => onKillDevPort(p.pid)}
+                        title={`Stop ${p.processName}`}
                       >
-                        Kill
+                        <Square size={10} />
+                        <span>Stop</span>
                       </button>
                     )}
                   </div>
@@ -704,7 +735,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
                     cx="23"
                     cy="23"
                     r="18"
-                    stroke="#38bdf8"
+                    stroke="var(--at-accent, #6c6396)"
                     strokeDasharray={113.1}
                     strokeDashoffset={
                       113.1 * (1 - Math.max(0, Math.min(100, system.cpuPercent)) / 100)

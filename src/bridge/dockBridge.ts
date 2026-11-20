@@ -9,6 +9,9 @@ import type {
   DeviceRole,
   DockSettings,
   DockSnapshot,
+  LayoutApplyReport,
+  LayoutProfilePatch,
+  LayoutWindowPreview,
   MacroExecResult,
   MacroTileConfig,
   MonitorInfo,
@@ -16,12 +19,15 @@ import type {
   PanelState,
   PendingPairRequest,
   PickedColor,
+  PinInput,
   PinnedApp,
   PromptSnippet,
   ProviderHookStatus,
   QuickNote,
   TaskbarStateInfo,
+  WallpaperAccentInfo,
   WidgetTelemetrySnapshot,
+  WorkLayoutFile,
   WorkLayoutNotice,
 } from "../types/dock";
 
@@ -473,11 +479,145 @@ export const dockBridge = {
     });
   },
 
-  listWorkLayouts(): Promise<{
-    activeId: string;
-    layouts: { id: string; name: string; noteIds?: string[] }[];
-  }> {
-    return invoke("list_work_layouts");
+  listWorkLayouts(): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("list_work_layouts");
+  },
+
+  ensureResumeLayout(): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("ensure_resume_layout");
+  },
+
+  stampResumeLayout(): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("stamp_resume_layout");
+  },
+
+  saveWorkLayout(
+    name: string,
+    pins: PinInput[],
+    slot?: number
+  ): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("save_work_layout", {
+      name,
+      pins,
+      slot: slot ?? null,
+    });
+  },
+
+  updateWorkLayout(id: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("update_work_layout", { id });
+  },
+
+  renameWorkLayout(id: string, name: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("rename_work_layout", { id, name });
+  },
+
+  deleteWorkLayout(id: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("delete_work_layout", { id });
+  },
+
+  applyWorkLayout(id: string): Promise<LayoutApplyReport> {
+    return invoke<LayoutApplyReport>("apply_work_layout", { id });
+  },
+
+  updateWorkLayoutProfile(
+    id: string,
+    patch: LayoutProfilePatch
+  ): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("update_work_layout_profile", { id, patch });
+  },
+
+  removeLayoutWindow(id: string, index: number): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("remove_layout_window", { id, index });
+  },
+
+  setWorkLayoutFocus(id: string, index: number): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("set_work_layout_focus", { id, index });
+  },
+
+  duplicateWorkLayout(id: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("duplicate_work_layout", { id });
+  },
+
+  createTemplateWorkLayout(preset: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("create_template_work_layout", { preset });
+  },
+
+  addLiveWindowToLayout(id: string, hwnd: number): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("add_live_window_to_layout", { id, hwnd });
+  },
+
+  setWorkLayoutWindowMode(
+    id: string,
+    index: number,
+    mode: "normal" | "maximized" | "minimized"
+  ): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("set_work_layout_window_mode", {
+      id,
+      index,
+      mode,
+    });
+  },
+
+  clearWorkLayoutWindows(id: string): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("clear_work_layout_windows", { id });
+  },
+
+  workLayoutDrift(): Promise<boolean> {
+    return invoke<boolean>("work_layout_drift");
+  },
+
+  layoutWindowPreviews(id: string): Promise<LayoutWindowPreview[]> {
+    return invoke<LayoutWindowPreview[]>("layout_window_previews", { id });
+  },
+
+  pickLayoutPaths(kind: string): Promise<string[]> {
+    return invoke<string[]>("pick_layout_paths", { kind });
+  },
+
+  addLayoutPins(
+    id: string,
+    kind: string,
+    paths: string[]
+  ): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("add_layout_pins", { id, kind, paths });
+  },
+
+  removeLayoutPin(id: string, index: number): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("remove_layout_pin", { id, index });
+  },
+
+  toggleLayoutOrbit(anchorX?: number, anchorY?: number): Promise<void> {
+    return invoke<void>("toggle_layout_orbit", {
+      anchorX: anchorX ?? null,
+      anchorY: anchorY ?? null,
+    });
+  },
+
+  setLayoutOrbitStudio(studio: boolean): Promise<void> {
+    return invoke<void>("set_layout_orbit_studio", { studio });
+  },
+
+  layoutOrbitOrigin(): Promise<{ x: number; y: number }> {
+    return invoke<{ x: number; y: number }>("layout_orbit_origin");
+  },
+
+  finishLayoutOrbit(): Promise<void> {
+    return invoke<void>("finish_layout_orbit");
+  },
+
+  getWallpaperAccent(): Promise<WallpaperAccentInfo> {
+    return invoke<WallpaperAccentInfo>("get_wallpaper_accent");
+  },
+
+  onLayoutOrbit(
+    handler: (notice: { open: boolean; phase: string }) => void
+  ): Promise<UnlistenFn> {
+    return listen<{ open: boolean; phase: string }>(
+      "dock://layout-orbit",
+      (event) => {
+        handler(event.payload);
+      }
+    );
   },
 
   onWorkLayout(handler: (notice: WorkLayoutNotice) => void): Promise<UnlistenFn> {

@@ -5,10 +5,14 @@ import { useDockState } from "../../hooks/useDockState";
 import { DockAppGroup, type AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
 import { DockStartButton } from "../DockStartButton/DockStartButton";
-import { DockUtilityArea } from "../DockUtilityArea/DockUtilityArea";
+import { DockLayoutFan } from "../DockLayouts/DockLayoutFan";
+import {
+  DockClockButton,
+  DockSettingsButton,
+} from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
 import { DockBarMenu } from "../DockMenu/DockBarMenu";
-import type { AgentSession } from "../../types/dock";
+import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
 const VIEWPORT_HORIZ_PADDING = 64;
 
@@ -153,8 +157,8 @@ export function DockShellView({ state, nativeChrome = false }: {
       const prev = lastSizeRef.current;
       if (
         prev &&
-        Math.abs(prev.w - targetW) < 40 &&
-        Math.abs(prev.h - targetH) < 6
+        Math.abs(prev.w - targetW) < 8 &&
+        Math.abs(prev.h - targetH) < 4
       ) {
         return;
       }
@@ -167,8 +171,12 @@ export function DockShellView({ state, nativeChrome = false }: {
     const measureAndSync = () => {
       const isVertical =
         settings.position === "left" || settings.position === "right";
-      const naturalHeight = Math.ceil(el.offsetHeight || 54);
-      const naturalWidth = Math.ceil(el.offsetWidth || 320);
+      const naturalHeight = Math.ceil(
+        Math.max(el.offsetHeight || 54, el.scrollHeight || 54)
+      );
+      const naturalWidth = Math.ceil(
+        Math.max(el.offsetWidth || 320, el.scrollWidth || 320)
+      );
 
       if (isVertical) {
         const vertBarW = Math.ceil(el.offsetWidth || 50);
@@ -360,6 +368,9 @@ export function DockShellView({ state, nativeChrome = false }: {
           onSettings={() => {
             void setSettingsOpen(true);
           }}
+          onEditDock={() => {
+            void setSettingsOpen(true, "edit");
+          }}
           onTaskbar={() => {
             void openTaskbarSettings();
             void openDockMenu();
@@ -378,147 +389,189 @@ export function DockShellView({ state, nativeChrome = false }: {
         </div>
       )}
 
-      <nav
-        ref={barRef}
-        className={`dock-bar ${themeClass} ${glassModeClass} ${layoutClass}${
-          activeApproval ? " has-approval-morph" : ""
-        }${isVibeMorph ? " is-vibe-morph" : ""}${
-          companionOffloaded ? " is-companion-offloaded" : ""
-        }`}
-        aria-label="Application Dock"
-        style={
-          fitScale < 0.995
-            ? {
-                transform: `scale(${fitScale})`,
-                transformOrigin:
-                  settings.position === "left"
-                    ? "left center"
-                    : settings.position === "right"
-                    ? "right center"
-                    : settings.position === "top"
-                    ? "center top"
-                    : "center bottom",
-              }
-            : undefined
-        }
-      >
-        {settings.showStartButton && (
-          <div className="dock-cluster dock-cluster-start">
-            <DockStartButton
-              iconSize={settings.iconSize}
-              onClick={() => {
-                void openWindowsStart();
-              }}
-            />
-            <DockDivider />
-          </div>
-        )}
+      {(() => {
+        const defaultZones: DockZoneLayout = {
+          left: ["start", "apps"],
+          center: [],
+          right: ["agents", "widgets", "layouts", "clock", "settings"],
+        };
+        const zones = settings.dockLayout ?? defaultZones;
+        const noticeCount =
+          agentSnapshot.analytics.needsApprovalCount +
+          agentSnapshot.analytics.errorCount;
+        const hasCenterZone = zones.center.length > 0;
+        const nonAgentWidgets = settings.enabledWidgets.filter(
+          (id) => id !== "agents"
+        );
+        const agentsEnabled = settings.enabledWidgets.includes("agents");
 
-        <div className="dock-cluster dock-cluster-apps">
-          <DockAppGroup
-            apps={snapshot.apps}
-            folders={settings.appFolders ?? []}
-            iconSize={settings.iconSize}
-            isVertical={settings.position === "left" || settings.position === "right"}
-            liveMetaByApp={liveMetaByApp}
-            onActivate={activateAppGroup}
-            onContextMenu={(g) => openContextMenu(g)}
-            onReorderPinned={reorderPinned}
-            onOpenFolder={(folderId) => {
-              void openFolder(folderId);
-            }}
-            onDropAppOnFolder={(folderId, sourceKey) => {
-              void addAppToFolder(folderId, sourceKey);
-            }}
-            onCreateFolderWith={(sourceKey, targetKey) => {
-              void createAppFolder("Grup", [sourceKey, targetKey]);
-            }}
-          />
-        </div>
-
-        <div className="dock-cluster dock-cluster-meta">
-          {activeApproval ? (
-            <div className="dock-approval-ribbon" role="alert">
-              <span className="dock-approval-pill">
-                <span className="dock-approval-dot" />
-                <strong>{activeApproval.provider}</strong>
-                <span className="dock-approval-tool">{activeApproval.toolName}</span>
-              </span>
-              <span
-                className="dock-approval-summary"
-                title={activeApproval.summary}
-              >
-                {activeApproval.summary}
-              </span>
-              <div className="dock-approval-actions">
+        const renderMorphOrAgents = (): React.ReactNode => {
+          if (activeApproval) {
+            return (
+              <div className="dock-approval-ribbon" role="alert">
+                <span className="dock-approval-pill">
+                  <span className="dock-approval-dot" />
+                  <strong>{activeApproval.provider}</strong>
+                  <span className="dock-approval-tool">
+                    {activeApproval.toolName}
+                  </span>
+                </span>
+                <span
+                  className="dock-approval-summary"
+                  title={activeApproval.summary}
+                >
+                  {activeApproval.summary}
+                </span>
+                <div className="dock-approval-actions">
+                  <button
+                    type="button"
+                    className="dock-morph-btn is-allow"
+                    onClick={() => {
+                      void decideApproval(activeApproval.id, true);
+                    }}
+                    title="Approve"
+                  >
+                    <Check size={12} />
+                    <span>Allow</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dock-morph-btn is-deny"
+                    onClick={() => {
+                      void decideApproval(activeApproval.id, false);
+                    }}
+                    title="Deny"
+                  >
+                    <X size={12} />
+                    <span>Deny</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dock-morph-btn"
+                    onClick={() => {
+                      void focusAgentWorkspace(
+                        activeApproval.workspacePath ?? null,
+                        activeApproval.provider
+                      );
+                    }}
+                    title="Switch to IDE"
+                  >
+                    <Eye size={12} />
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          if (isVibeMorph) {
+            return (
+              <div className="dock-vibe-capsule">
                 <button
                   type="button"
-                  className="dock-morph-btn is-allow"
-                  onClick={() => {
-                    void decideApproval(activeApproval.id, true);
-                  }}
-                  title="Onayla"
+                  className="dock-vibe-status"
+                  onClick={() => setActivePopover("vibe")}
+                  title="Deep Vibe details"
                 >
-                  <Check size={12} />
-                  <span>Onayla</span>
+                  <Sparkles size={13} className="widget-accent-amber" />
+                  <span className="dock-vibe-label">FLOW</span>
+                  <span className="dock-vibe-timer">
+                    {formatClockMmSs(vibeSeconds)}
+                  </span>
                 </button>
                 <button
                   type="button"
                   className="dock-morph-btn is-deny"
                   onClick={() => {
-                    void decideApproval(activeApproval.id, false);
+                    void toggleDeepVibe();
                   }}
-                  title="Reddet"
+                  title="End Deep Vibe"
                 >
-                  <X size={12} />
-                  <span>Reddet</span>
-                </button>
-                <button
-                  type="button"
-                  className="dock-morph-btn"
-                  onClick={() => {
-                    void focusAgentWorkspace(
-                      activeApproval.workspacePath ?? null,
-                      activeApproval.provider
-                    );
-                  }}
-                  title="IDE'ye Geç"
-                >
-                  <Eye size={12} />
+                  <Square size={10} />
+                  <span>Stop</span>
                 </button>
               </div>
-            </div>
-          ) : isVibeMorph ? (
-            <div className="dock-vibe-capsule">
-              <button
-                type="button"
-                className="dock-vibe-status"
-                onClick={() => setActivePopover("vibe")}
-                title="Deep Vibe Detayları"
-              >
-                <Sparkles size={13} className="widget-accent-amber" />
-                <span className="dock-vibe-label">FLOW</span>
-                <span className="dock-vibe-timer">{formatClockMmSs(vibeSeconds)}</span>
-              </button>
-              <button
-                type="button"
-                className="dock-morph-btn is-deny"
-                onClick={() => {
-                  void toggleDeepVibe();
-                }}
-                title="Deep Vibe Modunu Bitir"
-              >
-                <Square size={10} />
-                <span>Bitir</span>
-              </button>
-            </div>
-          ) : (
-            !companionOffloaded &&
-            settings.enabledWidgets.length > 0 && (
-              <>
-                <DockDivider />
+            );
+          }
+          if (companionOffloaded || !agentsEnabled) return null;
+          return (
+            <DockWidgetStrip
+              enabledWidgets={settings.enabledWidgets}
+              renderMode="agents-only"
+              agentAnalytics={agentSnapshot.analytics}
+              agentSessions={agentSnapshot.sessions}
+              system={telemetry.system}
+              weather={telemetry.weather}
+              github={telemetry.github}
+              ports={telemetry.ports}
+              git={telemetry.git}
+              docker={telemetry.docker}
+              logs={telemetry.logs}
+              activePopover={activePopover}
+              pomodoroSeconds={pomodoroSeconds}
+              pomodoroRunning={pomodoroRunning}
+              vibeActive={vibeActive}
+              vibeSeconds={vibeSeconds}
+              openNotesCount={openNotesCount}
+              latestNoteText={latestNoteText}
+              onOpenAgentCenter={() => toggleAgentCenter()}
+              onTogglePopover={setActivePopover}
+              media={telemetry.media}
+              onMediaControl={mediaControl}
+            />
+          );
+        };
+
+        const renderModule = (modId: DockModuleId): React.ReactNode => {
+          switch (modId) {
+            case "start":
+              if (!settings.showStartButton) return null;
+              return (
+                <DockStartButton
+                  iconSize={settings.iconSize}
+                  onClick={() => {
+                    void openWindowsStart();
+                  }}
+                />
+              );
+            case "apps":
+              return (
+                <DockAppGroup
+                  apps={snapshot.apps}
+                  folders={settings.appFolders ?? []}
+                  appGrouping={settings.appGrouping ?? "combined"}
+                  iconSize={settings.iconSize}
+                  isVertical={
+                    settings.position === "left" || settings.position === "right"
+                  }
+                  liveMetaByApp={liveMetaByApp}
+                  onActivate={activateAppGroup}
+                  onContextMenu={(g) => openContextMenu(g)}
+                  onReorderPinned={reorderPinned}
+                  onOpenFolder={(folderId) => {
+                    void openFolder(folderId);
+                  }}
+                  onDropAppOnFolder={(folderId, sourceKey) => {
+                    void addAppToFolder(folderId, sourceKey);
+                  }}
+                  onCreateFolderWith={(sourceKey, targetKey) => {
+                    void createAppFolder("Grup", [sourceKey, targetKey]);
+                  }}
+                />
+              );
+            case "agents":
+              return renderMorphOrAgents();
+            case "widgets":
+              if (
+                activeApproval ||
+                isVibeMorph ||
+                companionOffloaded ||
+                nonAgentWidgets.length === 0
+              ) {
+                return null;
+              }
+              return (
                 <DockWidgetStrip
                   enabledWidgets={settings.enabledWidgets}
+                  renderMode="widgets-only"
                   agentAnalytics={agentSnapshot.analytics}
                   agentSessions={agentSnapshot.sessions}
                   system={telemetry.system}
@@ -540,25 +593,102 @@ export function DockShellView({ state, nativeChrome = false }: {
                   media={telemetry.media}
                   onMediaControl={mediaControl}
                 />
-              </>
-            )
-          )}
+              );
+            case "layouts":
+              return <DockLayoutFan />;
+            case "clock":
+              return (
+                <DockClockButton
+                  calendarOpen={activePopover === "calendar"}
+                  noticeCount={noticeCount}
+                  companionOffloaded={companionOffloaded}
+                  onToggleCalendar={() =>
+                    setActivePopover(
+                      activePopover === "calendar" ? null : "calendar"
+                    )
+                  }
+                />
+              );
+            case "settings":
+              return (
+                <DockSettingsButton
+                  iconSize={settings.iconSize}
+                  settingsOpen={settingsOpen}
+                  onToggleSettings={() => setSettingsOpen(!settingsOpen)}
+                />
+              );
+            default:
+              return null;
+          }
+        };
 
-          <DockDivider />
+        const renderZoneItems = (mods: DockModuleId[]) => {
+          const rendered: Array<{ id: DockModuleId; el: React.ReactNode }> = [];
+          for (const id of mods) {
+            const el = renderModule(id);
+            if (el) rendered.push({ id, el });
+          }
+          return rendered.map((item, idx) => (
+            <React.Fragment key={item.id}>
+              {idx > 0 && <DockDivider />}
+              <div className={`dock-cluster dock-cluster-${item.id}`}>
+                {item.el}
+              </div>
+            </React.Fragment>
+          ));
+        };
 
-          <DockUtilityArea
-            iconSize={settings.iconSize}
-            settingsOpen={settingsOpen}
-            calendarOpen={activePopover === "calendar"}
-            noticeCount={agentSnapshot.analytics.needsApprovalCount + agentSnapshot.analytics.errorCount}
-            companionOffloaded={companionOffloaded}
-            onToggleCalendar={() =>
-              setActivePopover(activePopover === "calendar" ? null : "calendar")
+        const leftNodes = renderZoneItems(zones.left);
+        const centerNodes = renderZoneItems(zones.center);
+        const rightNodes = renderZoneItems(zones.right);
+
+        return (
+          <nav
+            ref={barRef}
+            className={`dock-bar ${themeClass} ${glassModeClass} ${layoutClass}${
+              hasCenterZone ? " has-center-zone" : ""
+            }${activeApproval ? " has-approval-morph" : ""}${
+              isVibeMorph ? " is-vibe-morph" : ""
+            }${companionOffloaded ? " is-companion-offloaded" : ""}`}
+            aria-label="Application Dock"
+            style={
+              fitScale < 0.995
+                ? {
+                    transform: `scale(${fitScale})`,
+                    transformOrigin:
+                      settings.position === "left"
+                        ? "left center"
+                        : settings.position === "right"
+                          ? "right center"
+                          : settings.position === "top"
+                            ? "center top"
+                            : "center bottom",
+                  }
+                : undefined
             }
-            onToggleSettings={() => setSettingsOpen(!settingsOpen)}
-          />
-        </div>
-      </nav>
+          >
+            {hasCenterZone ? (
+              <>
+                <div className="dock-zone dock-zone-left">{leftNodes}</div>
+                <div className="dock-zone dock-zone-center">{centerNodes}</div>
+                <div className="dock-zone dock-zone-right">{rightNodes}</div>
+              </>
+            ) : (
+              <>
+                {leftNodes.length > 0 && (
+                  <div className="dock-zone dock-zone-left">{leftNodes}</div>
+                )}
+                {leftNodes.length > 0 && rightNodes.length > 0 && (
+                  <DockDivider />
+                )}
+                {rightNodes.length > 0 && (
+                  <div className="dock-zone dock-zone-right">{rightNodes}</div>
+                )}
+              </>
+            )}
+          </nav>
+        );
+      })()}
     </div>
   );
 }

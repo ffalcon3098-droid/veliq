@@ -1,21 +1,34 @@
-use super::{DockSettings, PinnedApp};
+use super::{DockFolder, DockSettings, PinnedApp};
 use crate::widgets::notes::assign_notes_to_layout;
-use crate::windows::placement::LayoutWindow;
+use crate::windows::placement::{norm_exe, LayoutWindow};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_LAYOUTS: usize = 8;
 pub const RESUME_ID: &str = "resume";
 const RESUME_NAME: &str = "Son nokta";
 
+static LAYOUTS_IO_LOCK: Mutex<()> = Mutex::new(());
+static LAYOUT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn default_switch_mode() -> String {
+    "keep".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkLayout {
     pub id: String,
+    #[serde(default)]
+    pub slot: Option<u8>,
     pub name: String,
     pub color: String,
+    #[serde(default)]
+    pub icon: String,
     pub updated_at: u64,
     pub position: String,
     pub layout_style: String,
@@ -24,6 +37,14 @@ pub struct WorkLayout {
     pub theme: Option<String>,
     #[serde(default)]
     pub enabled_widgets: Option<Vec<String>>,
+    #[serde(default = "default_switch_mode")]
+    pub switch_mode: String,
+    #[serde(default)]
+    pub tracked_git_repo: Option<String>,
+    #[serde(default)]
+    pub auto_vibe: bool,
+    #[serde(default)]
+    pub app_folders: Option<Vec<DockFolder>>,
     pub pinned_apps: Vec<PinnedApp>,
     pub note_ids: Vec<String>,
     pub focus_label: String,
@@ -35,6 +56,20 @@ pub struct WorkLayout {
     pub windows: Vec<LayoutWindow>,
     #[serde(default)]
     pub pins: Vec<LayoutPin>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutProfilePatch {
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub position: Option<String>,
+    pub theme: Option<String>,
+    pub enabled_widgets: Option<Vec<String>>,
+    pub switch_mode: Option<String>,
+    pub tracked_git_repo: Option<String>,
+    pub auto_vibe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,8 +94,17 @@ pub struct WorkLayoutFile {
     pub layouts: Vec<WorkLayout>,
 }
 
-fn path(dir: &PathBuf) -> PathBuf {
+fn path(dir: &Path) -> PathBuf {
     dir.join("dock_layouts.json")
+}
+
+fn next_layout_id() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let seq = LAYOUT_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("layout-{ms}-{seq}")
 }
 
 fn safe_layout_id(id: &str) -> String {
@@ -125,20 +169,22 @@ fn palette(index: usize) -> String {
     COLORS[index % COLORS.len()].to_string()
 }
 
-pub fn load_layouts(dir: &PathBuf, settings: &DockSettings) -> WorkLayoutFile {
+pub fn load_layouts(dir: &Path, settings: &DockSettings) -> WorkLayoutFile {
     let file = path(dir);
     if let Ok(raw) = fs::read_to_string(&file) {
         if let Ok(mut parsed) = serde_json::from_str::<WorkLayoutFile>(&raw) {
             if !parsed.layouts.is_empty() {
-                let changed = ensure_resume(&mut parsed, settings);
-                if changed {
+                let changed_resume = ensure_resume(&mut parsed, settings);
+                let changed_slots = sanitize_slots(&mut parsed);
+                if changed_resume || changed_slots {
                     let _ = save_layouts(dir, &parsed);
                 }
                 return parsed;
             }
         }
     }
-    let note_ids = assign_notes_to_layout(dir, "daily").unwrap_or_default();
+    let dir_buf = dir.to_path_buf();
+    let note_ids = assign_notes_to_layout(&dir_buf, "daily").unwrap_or_default();
     let mut initial = WorkLayoutFile {
         active_id: "daily".to_string(),
         layouts: vec![capture(
@@ -146,8 +192,53 @@ pub fn load_layouts(dir: &PathBuf, settings: &DockSettings) -> WorkLayoutFile {
         )],
     };
     ensure_resume(&mut initial, settings);
+    sanitize_slots(&mut initial);
     let _ = save_layouts(dir, &initial);
     initial
+}
+
+fn first_free_slot(file: &WorkLayoutFile) -> Option<u8> {
+    let used: std::collections::HashSet<u8> = file
+        .layouts
+        .iter()
+        .filter(|l| l.id != RESUME_ID)
+        .filter_map(|l| l.slot)
+        .collect();
+    (1..=MAX_LAYOUTS as u8).find(|s| !used.contains(s))
+}
+
+fn sanitize_slots(file: &mut WorkLayoutFile) -> bool {
+    let mut changed = false;
+    let mut used = std::collections::HashSet::new();
+    for layout in &mut file.layouts {
+        if layout.id == RESUME_ID {
+            if layout.slot.is_some() {
+                layout.slot = None;
+                changed = true;
+            }
+            continue;
+        }
+        match layout.slot {
+            Some(s) if (1..=MAX_LAYOUTS as u8).contains(&s) && used.insert(s) => {}
+            _ => {
+                if layout.slot.is_some() {
+                    layout.slot = None;
+                    changed = true;
+                }
+            }
+        }
+    }
+    for layout in &mut file.layouts {
+        if layout.id == RESUME_ID || layout.slot.is_some() {
+            continue;
+        }
+        if let Some(free) = (1..=MAX_LAYOUTS as u8).find(|s| !used.contains(s)) {
+            layout.slot = Some(free);
+            used.insert(free);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn user_layout_count(file: &WorkLayoutFile) -> usize {
@@ -167,10 +258,20 @@ fn ensure_resume(file: &mut WorkLayoutFile, settings: &DockSettings) -> bool {
     true
 }
 
-pub fn save_layouts(dir: &PathBuf, file: &WorkLayoutFile) -> Result<(), String> {
+pub fn save_layouts(dir: &Path, file: &WorkLayoutFile) -> Result<(), String> {
+    let _guard = LAYOUTS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
-    fs::write(path(dir), json).map_err(|e| e.to_string())
+    let target = path(dir);
+    let tmp = dir.join("dock_layouts.json.tmp");
+    fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+    if fs::rename(&tmp, &target).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(&target, json).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn capture(
@@ -185,16 +286,23 @@ fn capture(
     windows: Vec<LayoutWindow>,
     pins: Vec<LayoutPin>,
 ) -> WorkLayout {
+    let repo = settings.tracked_git_repo.trim();
     WorkLayout {
         id: id.to_string(),
+        slot: None,
         name: name.to_string(),
         color: palette(color_index),
+        icon: String::new(),
         updated_at: now_secs(),
         position: settings.position.clone(),
         layout_style: settings.layout_style.clone(),
         edge_panel_side: settings.edge_panel_side.clone(),
         theme: Some(settings.theme.clone()),
         enabled_widgets: Some(settings.enabled_widgets.clone()),
+        switch_mode: default_switch_mode(),
+        tracked_git_repo: (!repo.is_empty()).then(|| repo.to_string()),
+        auto_vibe: false,
+        app_folders: Some(settings.app_folders.clone()),
         pinned_apps: settings.pinned_apps.clone(),
         note_ids,
         focus_label: focus_label.to_string(),
@@ -205,8 +313,9 @@ fn capture(
     }
 }
 
-fn claimed_notes(dir: &PathBuf, id: &str) -> Vec<String> {
-    assign_notes_to_layout(dir, id).unwrap_or_default()
+fn claimed_notes(dir: &Path, id: &str) -> Vec<String> {
+    let dir_buf = dir.to_path_buf();
+    assign_notes_to_layout(&dir_buf, id).unwrap_or_default()
 }
 
 fn checked_name(name: &str) -> Result<String, String> {
@@ -218,9 +327,10 @@ fn checked_name(name: &str) -> Result<String, String> {
 }
 
 pub fn create_layout(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     name: &str,
+    requested_slot: Option<u8>,
     focus_label: &str,
     focus_exe: &str,
     focus_title: &str,
@@ -232,15 +342,9 @@ pub fn create_layout(
         return Err(format!("En fazla {MAX_LAYOUTS} düzen"));
     }
     let name = checked_name(name)?;
-    let id = format!(
-        "layout-{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
+    let id = next_layout_id();
     let note_ids = claimed_notes(dir, &id);
-    let layout = capture(
+    let mut layout = capture(
         &id,
         &name,
         file.layouts.len(),
@@ -252,6 +356,15 @@ pub fn create_layout(
         windows,
         pins,
     );
+    let slot_taken = |s: u8| {
+        file.layouts
+            .iter()
+            .any(|l| l.id != RESUME_ID && l.slot == Some(s))
+    };
+    layout.slot = match requested_slot {
+        Some(s) if (1..=MAX_LAYOUTS as u8).contains(&s) && !slot_taken(s) => Some(s),
+        _ => first_free_slot(&file),
+    };
     file.active_id = layout.id.clone();
     file.layouts.push(layout);
     save_layouts(dir, &file)?;
@@ -259,7 +372,7 @@ pub fn create_layout(
 }
 
 pub fn overwrite_layout(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     id: &str,
     focus_label: &str,
@@ -273,30 +386,47 @@ pub fn overwrite_layout(
         .iter()
         .position(|layout| layout.id == id)
         .ok_or("Düzen yok")?;
-    let name = file.layouts[index].name.clone();
-    let color_index = index;
+    let prev = file.layouts[index].clone();
     let note_ids = claimed_notes(dir, id);
-    let pins = file.layouts[index].pins.clone();
-    file.layouts[index] = capture(
+    let mut updated = capture(
         id,
-        &name,
-        color_index,
+        &prev.name,
+        index,
         settings,
         note_ids,
         focus_label,
         focus_exe,
         focus_title,
         windows,
-        pins,
+        prev.pins,
     );
-    file.layouts[index].color = palette(color_index);
+    updated.slot = prev.slot;
+    updated.color = if prev.color.trim().is_empty() {
+        palette(index)
+    } else {
+        prev.color
+    };
+    updated.icon = prev.icon;
+    updated.switch_mode = if prev.switch_mode.is_empty() {
+        default_switch_mode()
+    } else {
+        prev.switch_mode
+    };
+    if prev.tracked_git_repo.is_some() {
+        updated.tracked_git_repo = prev.tracked_git_repo;
+    }
+    updated.auto_vibe = prev.auto_vibe;
+    if prev.theme.is_some() {
+        updated.theme = prev.theme;
+    }
+    file.layouts[index] = updated;
     file.active_id = id.to_string();
     save_layouts(dir, &file)?;
     Ok(file)
 }
 
 pub fn stamp_resume(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     focus_label: &str,
     focus_exe: &str,
@@ -328,7 +458,7 @@ pub fn stamp_resume(
 }
 
 pub fn rename_layout(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     id: &str,
     name: &str,
@@ -350,7 +480,7 @@ pub fn rename_layout(
 }
 
 pub fn delete_layout(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     id: &str,
 ) -> Result<WorkLayoutFile, String> {
@@ -370,6 +500,370 @@ pub fn delete_layout(
         file.active_id = file.layouts[0].id.clone();
     }
     remove_window_previews(dir, id);
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+fn valid_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+pub fn update_layout_profile(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+    patch: LayoutProfilePatch,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    if let Some(name) = patch.name {
+        if id == RESUME_ID {
+            return Err("Son nokta yeniden adlandırılamaz".to_string());
+        }
+        layout.name = checked_name(&name)?;
+    }
+    if let Some(color) = patch.color {
+        if let Some(valid) = valid_hex_color(&color) {
+            layout.color = valid;
+        } else {
+            return Err("Geçersiz renk kodu".to_string());
+        }
+    }
+    if let Some(icon) = patch.icon {
+        layout.icon = icon.trim().chars().take(4).collect();
+    }
+    if let Some(position) = patch.position {
+        if matches!(position.as_str(), "bottom" | "top" | "left" | "right") {
+            layout.position = position;
+        } else {
+            return Err("Geçersiz konum".to_string());
+        }
+    }
+    if let Some(theme) = patch.theme {
+        let mut probe = settings.clone();
+        probe.theme = theme;
+        layout.theme = Some(probe.sanitized().theme);
+    }
+    if let Some(widgets) = patch.enabled_widgets {
+        let mut probe = settings.clone();
+        probe.enabled_widgets = widgets;
+        layout.enabled_widgets = Some(probe.sanitized().enabled_widgets);
+    }
+    if let Some(mode) = patch.switch_mode {
+        if matches!(mode.as_str(), "keep" | "minimize_others") {
+            layout.switch_mode = mode;
+        } else {
+            return Err("Geçersiz geçiş modu".to_string());
+        }
+    }
+    if let Some(repo) = patch.tracked_git_repo {
+        let trimmed = repo.trim();
+        if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+            return Err("Ağ yolu kullanılamaz".to_string());
+        }
+        layout.tracked_git_repo = Some(trimmed.to_string());
+    }
+    if let Some(auto_vibe) = patch.auto_vibe {
+        layout.auto_vibe = auto_vibe;
+    }
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn remove_layout_window(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+    index: usize,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    if index >= layout.windows.len() {
+        return Err("Pencere yok".to_string());
+    }
+    let prev_len = layout.windows.len();
+    let removed = layout.windows.remove(index);
+    if !layout.focus_exe.is_empty()
+        && norm_exe(&layout.focus_exe) == norm_exe(&removed.exe_path)
+        && (layout.focus_title.is_empty()
+            || layout.focus_title.eq_ignore_ascii_case(&removed.title))
+    {
+        layout.focus_label.clear();
+        layout.focus_exe.clear();
+        layout.focus_title.clear();
+    }
+    if let Some(folder) = preview_dir(dir, id) {
+        if folder.exists() {
+            for i in (index + 1)..prev_len {
+                let src = folder.join(format!("{i}.png"));
+                let dst = folder.join(format!("{}.png", i - 1));
+                if src.exists() {
+                    let _ = fs::remove_file(&dst);
+                    let _ = fs::rename(&src, &dst);
+                } else {
+                    let _ = fs::remove_file(&dst);
+                }
+            }
+            if prev_len > 0 {
+                let _ = fs::remove_file(folder.join(format!("{}.png", prev_len - 1)));
+            }
+        }
+    }
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn set_layout_focus_window(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+    index: usize,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    let win = layout.windows.get(index).ok_or("Pencere yok")?.clone();
+    layout.focus_label = win.app_name;
+    layout.focus_exe = win.exe_path;
+    layout.focus_title = win.title;
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn add_layout_window(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+    window: LayoutWindow,
+    preview_png: Option<Vec<u8>>,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    let existing = layout.windows.iter().position(|w| {
+        norm_exe(&w.exe_path) == norm_exe(&window.exe_path)
+            && w.title.eq_ignore_ascii_case(&window.title)
+    });
+    let slot_idx = if let Some(idx) = existing {
+        layout.windows[idx] = window.clone();
+        idx
+    } else {
+        if layout.windows.len() >= 24 {
+            return Err("En fazla 24 pencere".to_string());
+        }
+        let idx = layout.windows.len();
+        layout.windows.push(window.clone());
+        idx
+    };
+    if layout.focus_exe.is_empty() {
+        layout.focus_label = window.app_name;
+        layout.focus_exe = window.exe_path;
+        layout.focus_title = window.title;
+    }
+    if let Some(png) = preview_png {
+        write_window_preview(dir, id, slot_idx, &png);
+    }
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn set_layout_window_mode(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+    index: usize,
+    mode: &str,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    let win = layout.windows.get_mut(index).ok_or("Pencere yok")?;
+    match mode {
+        "normal" => {
+            win.minimized = false;
+            win.maximized = false;
+            win.show_cmd = 1;
+        }
+        "maximized" => {
+            win.minimized = false;
+            win.maximized = true;
+            win.show_cmd = 3;
+        }
+        "minimized" => {
+            win.minimized = true;
+            win.maximized = false;
+            win.show_cmd = 2;
+        }
+        _ => return Err("Geçersiz pencere modu".to_string()),
+    }
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn clear_layout_windows(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    let layout = file
+        .layouts
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?;
+    layout.windows.clear();
+    layout.focus_label.clear();
+    layout.focus_exe.clear();
+    layout.focus_title.clear();
+    remove_window_previews(dir, id);
+    layout.updated_at = now_secs();
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn duplicate_layout(
+    dir: &Path,
+    settings: &DockSettings,
+    id: &str,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    if user_layout_count(&file) >= MAX_LAYOUTS {
+        return Err(format!("En fazla {MAX_LAYOUTS} düzen"));
+    }
+    let src = file
+        .layouts
+        .iter()
+        .find(|l| l.id == id)
+        .ok_or("Düzen yok")?
+        .clone();
+    let new_id = next_layout_id();
+    let base_name: String = src.name.chars().take(28).collect();
+    let new_name = format!("{base_name} (2)");
+    let mut cloned = src;
+    cloned.id = new_id.clone();
+    cloned.slot = first_free_slot(&file);
+    cloned.name = new_name;
+    cloned.updated_at = now_secs();
+    cloned.note_ids = claimed_notes(dir, &new_id);
+    if let (Some(src_dir), Some(dst_dir)) = (preview_dir(dir, id), preview_dir(dir, &new_id)) {
+        if src_dir.exists() && fs::create_dir_all(&dst_dir).is_ok() {
+            if let Ok(entries) = fs::read_dir(&src_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        if let Some(fname) = p.file_name() {
+                            let _ = fs::copy(&p, dst_dir.join(fname));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    file.layouts.push(cloned);
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+pub fn create_template_layout(
+    dir: &Path,
+    settings: &DockSettings,
+    preset: &str,
+) -> Result<WorkLayoutFile, String> {
+    let mut file = load_layouts(dir, settings);
+    if user_layout_count(&file) >= MAX_LAYOUTS {
+        return Err(format!("En fazla {MAX_LAYOUTS} düzen"));
+    }
+    let (name, icon, color, theme, switch_mode, widgets, auto_vibe) = match preset.trim() {
+        "dev" => (
+            "Kodlama",
+            "⌘",
+            "#38bdf8",
+            "monolith-hud",
+            "minimize_others",
+            vec!["agents", "git", "ports", "system", "logs"],
+            false,
+        ),
+        "focus" => (
+            "Derin Odak",
+            "✦",
+            "#fbbf24",
+            "kinetic-shelf",
+            "minimize_others",
+            vec!["vibe", "pomodoro", "notes"],
+            true,
+        ),
+        "research" => (
+            "Araştırma",
+            "◈",
+            "#a78bfa",
+            "editorial-mono",
+            "keep",
+            vec!["notes", "snippets", "weather", "media"],
+            false,
+        ),
+        "meeting" => (
+            "Sunum & Toplantı",
+            "◎",
+            "#34d399",
+            "split-islands",
+            "minimize_others",
+            vec!["controls", "weather", "notes"],
+            false,
+        ),
+        _ => return Err("Bilinmeyen şablon".to_string()),
+    };
+    let id = next_layout_id();
+    let note_ids = claimed_notes(dir, &id);
+    let mut layout = capture(
+        &id,
+        name,
+        file.layouts.len(),
+        settings,
+        note_ids,
+        "",
+        "",
+        "",
+        Vec::new(),
+        Vec::new(),
+    );
+    layout.slot = first_free_slot(&file);
+    layout.icon = icon.to_string();
+    layout.color = color.to_string();
+    layout.theme = Some(theme.to_string());
+    layout.switch_mode = switch_mode.to_string();
+    layout.enabled_widgets = Some(widgets.into_iter().map(str::to_string).collect());
+    layout.auto_vibe = auto_vibe;
+    file.layouts.push(layout);
     save_layouts(dir, &file)?;
     Ok(file)
 }
@@ -395,7 +889,7 @@ pub fn checked_pins(inputs: &[PinInput]) -> Result<Vec<LayoutPin>, String> {
 }
 
 pub fn add_pins(
-    dir: &PathBuf,
+    dir: &Path,
     settings: &DockSettings,
     id: &str,
     kind: &str,
@@ -432,7 +926,7 @@ pub fn add_pins(
     Ok(file)
 }
 
-pub fn remove_pin(dir: &PathBuf, settings: &DockSettings, id: &str, index: usize) -> Result<WorkLayoutFile, String> {
+pub fn remove_pin(dir: &Path, settings: &DockSettings, id: &str, index: usize) -> Result<WorkLayoutFile, String> {
     let mut file = load_layouts(dir, settings);
     let layout = file.layouts.iter_mut().find(|layout| layout.id == id).ok_or("Düzen yok")?;
     if index >= layout.pins.len() {
@@ -590,6 +1084,17 @@ pub fn layout_settings(file: &WorkLayoutFile, id: &str, base: DockSettings) -> R
     if let Some(ref widgets) = layout.enabled_widgets {
         next.enabled_widgets = widgets.clone();
     }
+    if let Some(ref repo) = layout.tracked_git_repo {
+        let trimmed = repo.trim();
+        if trimmed.is_empty() {
+            next.tracked_git_repo.clear();
+        } else if !trimmed.starts_with(r"\\") && !trimmed.starts_with("//") {
+            next.tracked_git_repo = trimmed.to_string();
+        }
+    }
+    if let Some(ref folders) = layout.app_folders {
+        next.app_folders = folders.clone();
+    }
     next.pinned_apps = layout.pinned_apps.clone();
     Ok(next.sanitized())
 }
@@ -599,19 +1104,155 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn last_layout_cannot_be_deleted() {
+    fn temp_dir(tag: &str) -> PathBuf {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("veliq-layouts-{stamp}"));
+        std::env::temp_dir().join(format!("veliq-layouts-{tag}-{stamp}"))
+    }
+
+    fn sample_window(title: &str) -> LayoutWindow {
+        LayoutWindow {
+            exe_path: r"C:\Apps\Code.exe".into(),
+            title: title.into(),
+            app_name: "VS Code".into(),
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+            minimized: false,
+            maximized: false,
+            show_cmd: 1,
+            placement_flags: 0,
+            min_x: 0,
+            min_y: 0,
+            visual_x: 0,
+            visual_y: 0,
+            visual_width: 800,
+            visual_height: 600,
+        }
+    }
+
+    #[test]
+    fn last_layout_cannot_be_deleted() {
+        let dir = temp_dir("last");
         let settings = DockSettings::default();
         let file = load_layouts(&dir, &settings);
         assert!(file.layouts.iter().any(|layout| layout.id == RESUME_ID));
         assert_eq!(file.layouts.iter().filter(|layout| layout.id != RESUME_ID).count(), 1);
         assert!(delete_layout(&dir, &settings, "daily").is_err());
         assert!(delete_layout(&dir, &settings, RESUME_ID).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn profile_patch_window_edit_duplicate_and_templates_work() {
+        let dir = temp_dir("studio");
+        let settings = DockSettings::default();
+        let file = create_layout(
+            &dir,
+            &settings,
+            "Proje",
+            Some(4),
+            "VS Code",
+            r"C:\Apps\Code.exe",
+            "a.ts",
+            vec![sample_window("a.ts"), sample_window("b.ts")],
+            Vec::new(),
+        )
+        .unwrap();
+        let id = file.active_id.clone();
+        assert_eq!(
+            file.layouts.iter().find(|l| l.id == id).and_then(|l| l.slot),
+            Some(4)
+        );
+
+        let updated = update_layout_profile(
+            &dir,
+            &settings,
+            &id,
+            LayoutProfilePatch {
+                name: Some("Kodlama Ana".into()),
+                color: Some("#38BDF8".into()),
+                icon: Some("⌘".into()),
+                position: Some("left".into()),
+                theme: Some("monolith-hud".into()),
+                enabled_widgets: Some(vec!["agents".into(), "git".into(), "ports".into()]),
+                switch_mode: Some("minimize_others".into()),
+                tracked_git_repo: Some(r"C:\dev\veliq".into()),
+                auto_vibe: Some(true),
+            },
+        )
+        .unwrap();
+        let edited = updated.layouts.iter().find(|l| l.id == id).unwrap();
+        assert_eq!(edited.name, "Kodlama Ana");
+        assert_eq!(edited.color, "#38bdf8");
+        assert_eq!(edited.icon, "⌘");
+        assert_eq!(edited.position, "left");
+        assert_eq!(
+            edited.enabled_widgets.as_deref(),
+            Some(["agents".to_string(), "git".to_string(), "ports".to_string()].as_slice())
+        );
+        assert_eq!(edited.switch_mode, "minimize_others");
+        assert!(edited.auto_vibe);
+
+        // Removing window 0 clears focus since a.ts was focused and shifts preview 1.png -> 0.png
+        write_window_preview(&dir, &id, 1, b"png-1");
+        let after_rm = remove_layout_window(&dir, &settings, &id, 0).unwrap();
+        let edited = after_rm.layouts.iter().find(|l| l.id == id).unwrap();
+        assert_eq!(edited.windows.len(), 1);
+        assert!(edited.focus_exe.is_empty());
+        assert_eq!(read_window_preview(&dir, &id, 0).as_deref(), Some(b"png-1".as_slice()));
+
+        let focused = set_layout_focus_window(&dir, &settings, &id, 0).unwrap();
+        assert_eq!(
+            focused.layouts.iter().find(|l| l.id == id).unwrap().focus_title,
+            "b.ts"
+        );
+
+        // add_layout_window inserts new window and updates existing matching entry in place
+        let added = add_layout_window(
+            &dir,
+            &settings,
+            &id,
+            sample_window("c.ts"),
+            Some(b"png-c".to_vec()),
+        )
+        .unwrap();
+        assert_eq!(added.layouts.iter().find(|l| l.id == id).unwrap().windows.len(), 2);
+        assert_eq!(read_window_preview(&dir, &id, 1).as_deref(), Some(b"png-c".as_slice()));
+
+        let mut updated_c = sample_window("c.ts");
+        updated_c.width = 1024;
+        let replaced = add_layout_window(&dir, &settings, &id, updated_c, None).unwrap();
+        let rep_wins = &replaced.layouts.iter().find(|l| l.id == id).unwrap().windows;
+        assert_eq!(rep_wins.len(), 2);
+        assert_eq!(rep_wins[1].width, 1024);
+
+        let moded = set_layout_window_mode(&dir, &settings, &id, 1, "maximized").unwrap();
+        let mod_win = &moded.layouts.iter().find(|l| l.id == id).unwrap().windows[1];
+        assert!(mod_win.maximized && !mod_win.minimized && mod_win.show_cmd == 3);
+
+        let moded = set_layout_window_mode(&dir, &settings, &id, 1, "minimized").unwrap();
+        let mod_win = &moded.layouts.iter().find(|l| l.id == id).unwrap().windows[1];
+        assert!(mod_win.minimized && !mod_win.maximized && mod_win.show_cmd == 2);
+
+        let duped = duplicate_layout(&dir, &settings, &id).unwrap();
+        assert!(duped.layouts.iter().any(|l| l.name == "Kodlama Ana (2)"));
+
+        let cleared = clear_layout_windows(&dir, &settings, &id).unwrap();
+        let cl_layout = cleared.layouts.iter().find(|l| l.id == id).unwrap();
+        assert!(cl_layout.windows.is_empty());
+        assert!(cl_layout.focus_exe.is_empty());
+        assert!(read_window_preview(&dir, &id, 0).is_none());
+
+        let templated = create_template_layout(&dir, &settings, "focus").unwrap();
+        let focus_tmpl = templated.layouts.last().unwrap();
+        assert_eq!(focus_tmpl.name, "Derin Odak");
+        assert_eq!(focus_tmpl.switch_mode, "minimize_others");
+        assert!(focus_tmpl.auto_vibe);
+
         let _ = fs::remove_dir_all(dir);
     }
 }

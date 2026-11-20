@@ -170,3 +170,26 @@ body:has(.agent-preview-surface) { overflow: auto; background: #faf5ed; }
 @media (max-width: 520px) {
   .demo-dock-panel { width: calc(100% - 24px); }
 }
+.preview-zone-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.preview-zone-bar button {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid #89749b77;
+  background: #fcf7efee;
+  color: #382e48;
+  font: 600 10px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.preview-zone-bar button.is-active {
+  background: #51436f;
+  border-color: #51436f;
+  color: #fffaf2;
+}

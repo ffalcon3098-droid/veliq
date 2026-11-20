@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AppWindow, Check, FolderMinus, Pencil, Plus, X } from "lucide-react";
+import { useI18n } from "../../i18n/useI18n";
 import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
 
 interface DockFolderPopoverProps {
@@ -27,6 +28,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
   onDeleteFolder,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(folder.name);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -86,7 +88,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
               onChange={(e) => setNameDraft(e.target.value)}
               onBlur={commitRename}
             />
-            <button type="submit" className="settings-icon-btn" title="Kaydet">
+            <button type="submit" className="settings-icon-btn" title={t("common.save")}>
               <Check size={12} />
             </button>
           </form>
@@ -100,7 +102,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
                 setNameDraft(folder.name);
                 setEditing(true);
               }}
-              title="Yeniden adlandır"
+              title={t("common.rename")}
             >
               <Pencil size={11} />
             </button>
@@ -112,7 +114,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
             type="button"
             className="settings-icon-btn"
             onClick={() => setPickerOpen((v) => !v)}
-            title="Uygulama ekle"
+            title={t("folder.addApp")}
           >
             <Plus size={13} />
           </button>
@@ -123,7 +125,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
               onDeleteFolder(folder.id);
               onClose();
             }}
-            title="Klasörü dağıt"
+            title={t("folder.disband")}
           >
             <FolderMinus size={12} />
           </button>
@@ -131,7 +133,7 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
             type="button"
             className="settings-icon-btn"
             onClick={onClose}
-            title="Kapat"
+            title={t("common.close")}
           >
             <X size={13} />
           </button>
@@ -181,8 +183,8 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
                 type="button"
                 className="folder-app-remove"
                 onClick={() => onRemoveApp(folder.id, app.appKey)}
-                title="Klasörden çıkar"
-                aria-label={`${app.appName} çıkar`}
+                title={t("folder.removeApp")}
+                aria-label={`${app.appName} ${t("folder.removeApp")}`}
               >
                 <X size={10} />
               </button>
@@ -193,9 +195,9 @@ export const DockFolderPopover: React.FC<DockFolderPopoverProps> = ({
 
       {pickerOpen && (
         <div className="folder-add-drawer">
-          <span className="settings-section-label">Klasöre Uygulama Ekle</span>
+          <span className="settings-section-label">{t("folder.addApp")}</span>
           {ungroupedApps.length === 0 ? (
-            <span className="dock-empty">Eklenebilecek boşta uygulama yok</span>
+            <span className="dock-empty">{t("folder.empty")}</span>
           ) : (
             <div className="folder-add-chips">
               {ungroupedApps.map((app) => (

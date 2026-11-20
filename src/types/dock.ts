@@ -43,6 +43,7 @@ export type DockTheme =
   | "light-glass"
   | "emerald-tint"
   | "solid-dark";
+export type StudioSurface = "parchment" | "nocturne" | "timeline";
 export type DockMode = "standard" | "replacement";
 export type DockPosition = "bottom" | "top" | "left" | "right";
 export type DockLayoutStyle = "pill" | "full-width";
@@ -75,6 +76,43 @@ export interface DockSnapshot {
   isFullscreenHidden: boolean;
 }
 
+export type AppLanguage = "en" | "tr" | "es" | "de";
+export type DockZone = "left" | "center" | "right";
+export type DockModuleId =
+  | "start"
+  | "apps"
+  | "agents"
+  | "widgets"
+  | "layouts"
+  | "clock"
+  | "settings";
+
+export interface DockZoneLayout {
+  left: DockModuleId[];
+  center: DockModuleId[];
+  right: DockModuleId[];
+}
+
+export type AppGroupingMode = "combined" | "split";
+
+export interface ElementSurfaceStyle {
+  radius: number;
+  opacity: number;
+  shadow: number;
+}
+
+export interface ElementAppearanceConfig {
+  bar: ElementSurfaceStyle;
+  menus: ElementSurfaceStyle;
+  widgets: ElementSurfaceStyle;
+}
+
+export interface WallpaperAccentInfo {
+  wallpaperPath: string;
+  accentHex: string;
+  palette: string[];
+}
+
 export interface DockSettings {
   iconSize: number;
   maxWidth: number;
@@ -90,6 +128,14 @@ export interface DockSettings {
   showOnAllMonitors: boolean;
   reserveWorkspace: boolean;
   theme: DockTheme;
+  studioSurface?: StudioSurface;
+  language?: AppLanguage;
+  dockLayout?: DockZoneLayout;
+  appGrouping?: AppGroupingMode;
+  accentColor?: string | null;
+  matchWallpaperAccent?: boolean;
+  reducedMotion?: boolean;
+  elementAppearance?: ElementAppearanceConfig;
   startWithWindows: boolean;
   weatherCity: string;
   githubUsername: string;
@@ -257,7 +303,104 @@ export interface QuickNote {
 export interface WorkLayoutNotice {
   activeId: string;
   name: string;
+  color?: string;
+  icon?: string;
   noteIds: string[];
+}
+
+export interface LayoutWindow {
+  exePath: string;
+  title: string;
+  appName: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  maximized: boolean;
+  showCmd?: number;
+  placementFlags?: number;
+  minX?: number;
+  minY?: number;
+  visualX?: number;
+  visualY?: number;
+  visualWidth?: number;
+  visualHeight?: number;
+}
+
+export interface LayoutPin {
+  kind: "exe" | "file" | "folder" | "site" | string;
+  path: string;
+  label: string;
+}
+
+export interface PinInput {
+  kind: string;
+  path: string;
+}
+
+export interface WorkLayout {
+  id: string;
+  slot?: number | null;
+  name: string;
+  color: string;
+  icon: string;
+  updatedAt: number;
+  position: string;
+  layoutStyle: string;
+  edgePanelSide: string;
+  theme?: DockTheme | string | null;
+  enabledWidgets?: string[] | null;
+  switchMode: "keep" | "minimize_others" | string;
+  trackedGitRepo?: string | null;
+  autoVibe: boolean;
+  appFolders?: DockFolder[] | null;
+  pinnedApps: PinnedApp[];
+  noteIds: string[];
+  focusLabel: string;
+  focusExe: string;
+  focusTitle: string;
+  windows: LayoutWindow[];
+  pins: LayoutPin[];
+}
+
+export interface WorkLayoutFile {
+  activeId: string;
+  layouts: WorkLayout[];
+}
+
+export interface LayoutProfilePatch {
+  name?: string;
+  color?: string;
+  icon?: string;
+  position?: string;
+  theme?: string;
+  enabledWidgets?: string[];
+  switchMode?: string;
+  trackedGitRepo?: string;
+  autoVibe?: boolean;
+}
+
+export interface LayoutApplyReport {
+  file: WorkLayoutFile;
+  placed: number;
+  missing: number;
+  launched: number;
+  opened: number;
+  minimized: number;
+  focusLabel: string;
+}
+
+export interface LayoutWindowPreview {
+  appName: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  focused: boolean;
+  image: string;
 }
 
 export type ActivePopover =

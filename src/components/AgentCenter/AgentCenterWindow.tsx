@@ -10,7 +10,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranch,
-  Globe,
+  Moon,
   Pause,
   Pin,
   PinOff,
@@ -26,6 +26,7 @@ import {
   Smartphone,
   Sparkles,
   Square,
+  Sun,
   TerminalSquare,
   Trash2,
   Volume2,
@@ -34,9 +35,11 @@ import {
 import type { AmbientPreset } from "../../audio/ambientEngine";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
+import { useI18n } from "../../i18n/useI18n";
 import type { AgentStatus, DeviceRole, SafeMacroKind } from "../../types/dock";
+import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 
-type EdgeTab = "agents" | "tasks" | "focus" | "companion";
+type EdgeTab = "vibe" | "workspace" | "connect";
 
 function formatClock(totalSec: number): string {
   const m = Math.floor(totalSec / 60);
@@ -153,12 +156,13 @@ export const AgentCenterWindow: React.FC = () => {
     dockerAction,
   } = useDockState();
 
-  const [tab, setTab] = useState<EdgeTab>("agents");
+  const [tab, setTab] = useState<EdgeTab>("vibe");
   const [statusFilter, setStatusFilter] = useState<"all" | AgentStatus>("all");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [taskTitle, setTaskTitle] = useState("");
   const [gitRepoDraft, setGitRepoDraft] = useState(settings.trackedGitRepo);
-  const [showHooks, setShowHooks] = useState(false);
+  const [showMoreDev, setShowMoreDev] = useState(false);
+  const [showAdvancedSetup, setShowAdvancedSetup] = useState(false);
   const [busyHook, setBusyHook] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [editMacrosOpen, setEditMacrosOpen] = useState(false);
@@ -215,13 +219,16 @@ export const AgentCenterWindow: React.FC = () => {
     );
   };
 
+  const { t } = useI18n(settings.language);
+  const studioSurface = resolveEffectiveSurface(settings.studioSurface);
+
   return (
-    <div className="agent-edge-shell">
+    <div className="agent-edge-shell" data-studio-surface={studioSurface}>
       <header className="agent-edge-header">
         <div className="agent-edge-title-col">
           <div className="agent-edge-title">
             <Sparkles size={14} className="widget-accent-cyan" />
-            <span>veliq. Agent Center</span>
+            <span>veliq. {t("agents.title")}</span>
           </div>
           <span className="agent-edge-subtitle">
             {analytics.workingCount} working · {analytics.needsApprovalCount}{" "}
@@ -230,6 +237,28 @@ export const AgentCenterWindow: React.FC = () => {
         </div>
 
         <div className="settings-header-actions">
+          <button
+            type="button"
+            className="settings-icon-btn"
+            onClick={() =>
+              updateSettings({
+                ...settings,
+                studioSurface:
+                  studioSurface === "parchment" ? "nocturne" : "parchment",
+              })
+            }
+            title={
+              studioSurface === "parchment"
+                ? t("studio.surface.toNocturne")
+                : t("studio.surface.toParchment")
+            }
+          >
+            {studioSurface === "parchment" ? (
+              <Moon size={13} />
+            ) : (
+              <Sun size={13} />
+            )}
+          </button>
           <button
             type="button"
             className="settings-icon-btn"
@@ -284,7 +313,7 @@ export const AgentCenterWindow: React.FC = () => {
         <div className="agent-edge-banner">{copiedMsg ?? statusMessage}</div>
       )}
 
-      {projects.length > 0 && (
+      {projects.length > 1 && (
         <div className="agent-project-chips">
           <button
             type="button"
@@ -317,31 +346,24 @@ export const AgentCenterWindow: React.FC = () => {
       <nav className="agent-edge-tabs">
         <button
           type="button"
-          className={`agent-tab-btn ${tab === "agents" ? "is-active" : ""}`}
-          onClick={() => setTab("agents")}
+          className={`agent-tab-btn ${tab === "vibe" ? "is-active" : ""}`}
+          onClick={() => setTab("vibe")}
         >
-          Agents ({filteredSessions.length})
+          Vibe {vibeActive ? `· ${formatClock(vibeSeconds)}` : sessions.length > 0 ? `(${sessions.length})` : ""}
         </button>
         <button
           type="button"
-          className={`agent-tab-btn ${tab === "tasks" ? "is-active" : ""}`}
-          onClick={() => setTab("tasks")}
+          className={`agent-tab-btn ${tab === "workspace" ? "is-active" : ""}`}
+          onClick={() => setTab("workspace")}
         >
-          Tasks & Dev
+          Workspace {telemetry.ports.ports.length > 0 ? `(${telemetry.ports.ports.length})` : ""}
         </button>
         <button
           type="button"
-          className={`agent-tab-btn ${tab === "focus" ? "is-active" : ""}`}
-          onClick={() => setTab("focus")}
+          className={`agent-tab-btn ${tab === "connect" ? "is-active" : ""}`}
+          onClick={() => setTab("connect")}
         >
-          {vibeActive ? `Vibe ${formatClock(vibeSeconds)}` : "Focus & Stats"}
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "companion" ? "is-active" : ""}`}
-          onClick={() => setTab("companion")}
-        >
-          Mobile
+          Connect
           {pendingPairs.length > 0
             ? ` (${pendingPairs.length}!)`
             : companionStatus.running
@@ -381,46 +403,104 @@ export const AgentCenterWindow: React.FC = () => {
           </div>
         ))}
 
-        {tab === "agents" && (
+        {tab === "vibe" && (
           <div className="agent-edge-section">
-            <div className="agent-filter-row">
-              {(
-                [
-                  ["all", "All"],
-                  ["working", "Working"],
-                  ["needs_approval", "Approval"],
-                  ["error", "Error"],
-                  ["done", "Done"],
-                ] as const
-              ).map(([id, label]) => {
-                const count =
-                  id === "all"
-                    ? sessions.filter(
-                        (s) =>
-                          selectedProjectId === "all" ||
-                          s.projectId === selectedProjectId
-                      ).length
-                    : sessions.filter(
-                        (s) =>
-                          s.status === id &&
-                          (selectedProjectId === "all" ||
-                            s.projectId === selectedProjectId)
-                      ).length;
-                return (
+            <div className={`vibe-hero-strip ${vibeActive ? "is-flowing" : ""}`}>
+              <div className="vibe-strip-top">
+                <span className="agent-provider-name">
+                  <Sparkles size={13} className="widget-accent-amber" />
+                  {vibeActive ? `Flowing · ${formatClock(vibeSeconds)}` : `Deep Vibe · ${settings.vibePresetMinutes}m`}
+                </span>
+                <div className="agent-action-btns">
+                  {[25, 50, 90].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      className={`settings-btn ${
+                        settings.vibePresetMinutes === mins ? "is-selected" : ""
+                      }`}
+                      onClick={() => selectVibePreset(mins)}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
                   <button
-                    key={id}
                     type="button"
-                    className={`agent-filter-chip ${
-                      statusFilter === id ? "is-selected" : ""
-                    }`}
-                    onClick={() => setStatusFilter(id)}
+                    className={`settings-btn ${vibeActive ? "is-danger-subtle" : "is-selected"}`}
+                    onClick={() => toggleDeepVibe(settings.vibePresetMinutes)}
                   >
-                    {label}
-                    <span>{count}</span>
+                    {vibeActive ? <Pause size={11} /> : <Play size={11} />}
+                    <span>{vibeActive ? "Stop" : "Focus"}</span>
                   </button>
-                );
-              })}
+                </div>
+              </div>
+              <div className="vibe-strip-row">
+                <div className="vibe-ambient-chips">
+                  {(
+                    [
+                      ["off", "Silent"],
+                      ["lofi", "Lo-Fi"],
+                      ["rain", "Rain"],
+                      ["cafe", "Cafe"],
+                    ] as Array<[AmbientPreset, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`agent-proj-chip ${
+                        ambientPreset === id ? "is-selected" : ""
+                      }`}
+                      onClick={() => updateAmbient(id, ambientVolume)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <span className="agent-confidence-tag">
+                  You {formatDurationMinutes(analytics.userFocusSecondsToday)} · AI {formatDurationMinutes(analytics.agentWorkSecondsToday)}
+                </span>
+              </div>
             </div>
+
+            {sessions.length > 2 && (
+              <div className="agent-filter-row">
+                {(
+                  [
+                    ["all", "All"],
+                    ["working", "Working"],
+                    ["needs_approval", "Approval"],
+                    ["done", "Done"],
+                  ] as const
+                ).map(([id, label]) => {
+                  const count =
+                    id === "all"
+                      ? sessions.filter(
+                          (s) =>
+                            selectedProjectId === "all" ||
+                            s.projectId === selectedProjectId
+                        ).length
+                      : sessions.filter(
+                          (s) =>
+                            s.status === id &&
+                            (selectedProjectId === "all" ||
+                              s.projectId === selectedProjectId)
+                        ).length;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`agent-filter-chip ${
+                        statusFilter === id ? "is-selected" : ""
+                      }`}
+                      onClick={() => setStatusFilter(id)}
+                    >
+                      {label} <span>{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {(agentSnapshot.pendingApprovals ?? []).map((apr) => (
               <div
                 key={apr.id}
@@ -432,7 +512,7 @@ export const AgentCenterWindow: React.FC = () => {
                     {providerLabel(apr.provider)} · {apr.toolName}
                   </span>
                   <span className="agent-status-pill status-needs_approval">
-                    Approval
+                    Needs You
                   </span>
                 </div>
                 <div className="agent-session-task">{apr.summary}</div>
@@ -440,7 +520,7 @@ export const AgentCenterWindow: React.FC = () => {
                   <div className="agent-action-btns">
                     <button
                       type="button"
-                      className="settings-btn"
+                      className="settings-btn is-selected"
                       onClick={() => decideApproval(apr.id, true)}
                     >
                       <Check size={11} /> Allow
@@ -455,43 +535,28 @@ export const AgentCenterWindow: React.FC = () => {
                   </div>
                 ) : (
                   <span className="settings-hint">
-                    Terminal confirmation required.
+                    Confirm directly in your IDE / terminal.
                   </span>
                 )}
               </div>
             ))}
-            {hookStatuses.some((h) => !h.installed) && (
-              <div className="agent-hook-banner">
-                <span>
-                  Passive discovery is active. Install provider hooks for instant
-                  tool-approval alerts.
-                </span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => {
-                    setTab("focus");
-                    setShowHooks(true);
-                  }}
-                >
-                  <Plug size={11} /> Setup
-                </button>
-              </div>
-            )}
+
             {filteredSessions.length === 0 ? (
               <div className="agent-empty">
                 <Sparkles size={20} className="widget-accent-cyan" />
-                <span>No active sessions matching filter.</span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => {
-                    setTab("focus");
-                    setShowHooks(true);
-                  }}
-                >
-                  <Plug size={12} /> Configure Provider Hooks
-                </button>
+                <span>Quiet workspace — ready whenever you vibe code.</span>
+                <span className="settings-hint">
+                  Start Claude Code, Cursor, Codex, or Antigravity to see live progress here.
+                </span>
+                {hookStatuses.some((h) => !h.installed) && (
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() => setTab("connect")}
+                  >
+                    <Plug size={11} /> Connect AI CLI Hooks
+                  </button>
+                )}
               </div>
             ) : (
               filteredSessions.map((s) => (
@@ -512,7 +577,7 @@ export const AgentCenterWindow: React.FC = () => {
                         </span>
                         <span className="agent-project-sub">
                           <FolderGit2 size={10} />{" "}
-                          {s.projectName ?? "Unbound Workspace"}
+                          {s.projectName ?? "Workspace"}
                         </span>
                       </div>
                     </div>
@@ -532,10 +597,7 @@ export const AgentCenterWindow: React.FC = () => {
 
                   <div className="agent-session-actions">
                     <span className="agent-confidence-tag">
-                      {s.statusConfidence === "confirmed"
-                        ? "Hook Verified"
-                        : "Live Process"}{" "}
-                      · {formatAge(s.lastEventAt)} ago
+                      {formatAge(s.lastEventAt)} ago
                     </span>
                     <div className="agent-action-btns">
                       <button
@@ -545,12 +607,13 @@ export const AgentCenterWindow: React.FC = () => {
                           focusAgentWorkspace(s.workspacePath, s.provider)
                         }
                       >
-                        <ExternalLink size={11} /> Focus IDE
+                        <ExternalLink size={11} /> Open IDE
                       </button>
                       {s.workspacePath && (
                         <button
                           type="button"
-                          className="settings-btn"
+                          className="settings-icon-btn"
+                          title="Open Folder"
                           onClick={() =>
                             dockBridge
                               .revealWorkspace(s.workspacePath!)
@@ -563,18 +626,7 @@ export const AgentCenterWindow: React.FC = () => {
                               )
                           }
                         >
-                          <FolderOpen size={11} /> Folder
-                        </button>
-                      )}
-                      {s.currentTask && s.workspacePath && (
-                        <button
-                          type="button"
-                          className="settings-btn"
-                          onClick={() =>
-                            addNote(s.currentTask!, s.workspacePath!, "todo")
-                          }
-                        >
-                          <Plus size={11} /> Save task
+                          <FolderOpen size={12} />
                         </button>
                       )}
                       <button
@@ -590,161 +642,46 @@ export const AgentCenterWindow: React.FC = () => {
                 </div>
               ))
             )}
+
+            {snippets.length > 0 && (
+              <div className="agent-dev-card">
+                <div className="agent-session-top">
+                  <span className="agent-provider-name">
+                    <TerminalSquare size={12} className="widget-accent-purple" />{" "}
+                    1-Click Vibe Prompts
+                  </span>
+                  {mcpConfigJson && (
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() => copyText(mcpConfigJson, "Copied MCP JSON")}
+                    >
+                      <Copy size={11} /> MCP
+                    </button>
+                  )}
+                </div>
+                <div className="agent-project-chips">
+                  {snippets.slice(0, 6).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="agent-proj-chip"
+                      onClick={() => copyText(s.body, `Copied: ${s.title}`)}
+                      title={s.body}
+                    >
+                      {s.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {tab === "tasks" && (
+        {tab === "workspace" && (
           <div className="agent-edge-section">
             <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <GitBranch size={13} className="widget-accent-green" /> Git
-                  Pulse
-                </span>
-                {telemetry.git?.isGitRepo && (
-                  <span className="agent-confidence-tag">
-                    {telemetry.git.branch} · ~{telemetry.git.dirtyCount} dirty
-                  </span>
-                )}
-              </div>
-              {telemetry.git?.isGitRepo ? (
-                <>
-                  <div className="agent-git-meta">
-                    <span>{telemetry.git.repoName}</span>
-                    {telemetry.git.lastCommit && (
-                      <span className="settings-hint">
-                        {telemetry.git.lastCommit}
-                      </span>
-                    )}
-                  </div>
-                  <div className="agent-action-btns">
-                    <button
-                      type="button"
-                      className="settings-btn"
-                      onClick={() =>
-                        triggerGitCheckpoint(
-                          telemetry.git!.workspacePath,
-                          "stash"
-                        )
-                      }
-                    >
-                      <Save size={11} /> WIP Stash
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-btn"
-                      onClick={() =>
-                        triggerGitCheckpoint(
-                          telemetry.git!.workspacePath,
-                          "commit"
-                        )
-                      }
-                    >
-                      <GitBranch size={11} /> WIP Commit
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="agent-git-path-row">
-                  <input
-                    type="text"
-                    className="settings-input"
-                    placeholder="C:\path\to\git-repo"
-                    value={gitRepoDraft}
-                    onChange={(e) => setGitRepoDraft(e.target.value)}
-                    onBlur={() => {
-                      if (gitRepoDraft !== settings.trackedGitRepo) {
-                        updateSettings({ ...settings, trackedGitRepo: gitRepoDraft });
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        updateSettings({ ...settings, trackedGitRepo: gitRepoDraft });
-                        refreshDevTelemetry(gitRepoDraft);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    onClick={() => {
-                      if (gitRepoDraft !== settings.trackedGitRepo) {
-                        updateSettings({ ...settings, trackedGitRepo: gitRepoDraft });
-                      }
-                      refreshDevTelemetry(gitRepoDraft);
-                    }}
-                  >
-                    Scan
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <Radio size={13} className="widget-accent-cyan" /> Dev Ports (
-                  {telemetry.ports.ports.length})
-                </span>
-                {telemetry.ports.lanIp && (
-                  <span className="agent-confidence-tag">
-                    LAN: {telemetry.ports.lanIp}
-                  </span>
-                )}
-              </div>
-              {telemetry.ports.ports.length === 0 ? (
-                <span className="settings-hint">
-                  No local dev servers detected on TCP LISTEN.
-                </span>
-              ) : (
-                <div className="agent-ports-list">
-                  {telemetry.ports.ports.map((p) => (
-                    <div key={`${p.port}-${p.pid}`} className="agent-port-row">
-                      <div className="agent-port-info">
-                        <strong>:{p.port}</strong>
-                        <span>{p.processName}</span>
-                      </div>
-                      <div className="agent-action-btns">
-                        <button
-                          type="button"
-                          className="settings-icon-btn"
-                          onClick={() => window.open(p.localUrl, "_blank")}
-                          title={`Open ${p.localUrl}`}
-                        >
-                          <Globe size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="settings-icon-btn"
-                          onClick={() =>
-                            copyText(
-                              p.lanUrl ?? p.localUrl,
-                              `Copied ${p.lanUrl ?? p.localUrl}`
-                            )
-                          }
-                          title={`Copy ${p.lanUrl ?? p.localUrl}`}
-                        >
-                          <Copy size={12} />
-                        </button>
-                        {p.killable && (
-                          <button
-                            type="button"
-                            className="settings-icon-btn is-danger-subtle"
-                            onClick={() => killDevPort(p.pid)}
-                            title={`Stop ${p.processName} (PID ${p.pid})`}
-                          >
-                            <Square size={11} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="agent-dev-card">
-              <span className="agent-provider-name">Tasks</span>
+              <span className="agent-provider-name">Vibe Checklist</span>
               <form
                 className="notes-input-row"
                 onSubmit={(e) => {
@@ -764,7 +701,7 @@ export const AgentCenterWindow: React.FC = () => {
                       ? `Task for ${
                           activeWorkspacePath.split(/[\\/]/).pop() ?? "repo"
                         }...`
-                      : "Add project task..."
+                      : "Next thing to ship..."
                   }
                 />
                 <button type="submit" className="notes-add-btn">
@@ -773,289 +710,96 @@ export const AgentCenterWindow: React.FC = () => {
               </form>
               <div className="notes-list">
                 {notes.filter((n) => (n.kind ?? "todo") !== "note").length === 0 ? (
-                  <span className="notes-empty">No tasks yet.</span>
+                  <span className="notes-empty">No open tasks.</span>
                 ) : (
                   notes
                     .filter((n) => (n.kind ?? "todo") !== "note")
                     .map((n) => (
-                    <div
-                      key={n.id}
-                      className={`note-row ${n.done ? "is-done" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="note-check-btn"
-                        onClick={() => toggleNote(n.id)}
+                      <div
+                        key={n.id}
+                        className={`note-row ${n.done ? "is-done" : ""}`}
                       >
-                        {n.done && <Check size={11} />}
-                      </button>
-                      <span className="note-text">{n.text}</span>
-                      <button
-                        type="button"
-                        className="note-del-btn"
-                        onClick={() => deleteNote(n.id)}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <Container size={13} className="widget-accent-cyan" /> Docker
-                  ({telemetry.docker.runningCount}/
-                  {telemetry.docker.totalCount})
-                </span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  disabled={eyedropperActive}
-                  onClick={pickScreenColor}
-                  title="Pick any screen pixel color"
-                >
-                  <Pipette size={11} />{" "}
-                  {eyedropperActive
-                    ? "Click pixel..."
-                    : pickedColor
-                    ? pickedColor.hex
-                    : "Eyedropper"}
-                </button>
-              </div>
-              {telemetry.docker.available &&
-              telemetry.docker.containers.length > 0 ? (
-                <div className="agent-ports-list">
-                  {telemetry.docker.containers.slice(0, 5).map((c) => (
-                    <div key={c.id} className="agent-port-row">
-                      <div className="agent-port-info">
-                        <strong>{c.name}</strong>
-                        <span className="settings-hint">{c.state}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className={`settings-btn ${
-                          c.running ? "is-danger-subtle" : ""
-                        }`}
-                        onClick={() =>
-                          dockerAction(c.id, c.running ? "stop" : "start")
-                        }
-                      >
-                        {c.running ? "Stop" : "Start"}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <span className="settings-hint">
-                  No active Docker daemon detected.
-                </span>
-              )}
-            </div>
-
-            <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <FileWarning size={13} className="widget-accent-amber" /> Log
-                  Tailer (ERR {telemetry.logs.errorCount})
-                </span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() =>
-                    copyText(
-                      telemetry.logs.lines.slice(-16).join("\n"),
-                      "Copied recent log tail"
-                    )
-                  }
-                >
-                  <Copy size={11} /> Copy Errors
-                </button>
-              </div>
-              <pre className="log-tail-pre">
-                {telemetry.logs.exists && telemetry.logs.lines.length > 0
-                  ? telemetry.logs.lines.slice(-6).join("\n")
-                  : "Waiting for log entries..."}
-              </pre>
-            </div>
-          </div>
-        )}
-
-        {tab === "focus" && (
-          <div className="agent-edge-section">
-            <div className={`agent-vibe-hero ${vibeActive ? "is-running" : ""}`}>
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <Sparkles size={14} className="widget-accent-amber" /> Deep Vibe
-                  Mode
-                </span>
-                <span className="agent-confidence-tag">Ctrl+Alt+V</span>
-              </div>
-
-              <div className="vibe-clock-readout">{formatClock(vibeSeconds)}</div>
-
-              <div className="popover-preset-row">
-                {[25, 50, 90].map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    className={`settings-btn ${
-                      settings.vibePresetMinutes === mins ? "is-selected" : ""
-                    }`}
-                    onClick={() => selectVibePreset(mins)}
-                  >
-                    {mins}m
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                className={`vibe-main-btn ${vibeActive ? "is-stop" : ""}`}
-                onClick={() => toggleDeepVibe(settings.vibePresetMinutes)}
-              >
-                {vibeActive ? (
-                  <>
-                    <Pause size={14} /> Stop Deep Vibe
-                  </>
-                ) : (
-                  <>
-                    <Play size={14} /> Start {settings.vibePresetMinutes}m Deep
-                    Vibe
-                  </>
-                )}
-              </button>
-
-              <div className="vibe-ambient-box">
-                <div className="agent-session-top">
-                  <span className="agent-project-sub">
-                    <Volume2 size={12} /> Ambient Soundscape
-                  </span>
-                  <span className="agent-confidence-tag">
-                    {Math.round(ambientVolume * 100)}%
-                  </span>
-                </div>
-                <div className="vibe-ambient-chips">
-                  {(
-                    [
-                      ["off", "Off"],
-                      ["brown", "Brown"],
-                      ["rain", "Rain"],
-                      ["cafe", "Cafe"],
-                      ["lofi", "Lo-Fi"],
-                    ] as Array<[AmbientPreset, string]>
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`agent-proj-chip ${
-                        ambientPreset === id ? "is-selected" : ""
-                      }`}
-                      onClick={() => updateAmbient(id, ambientVolume)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(ambientVolume * 100)}
-                  onChange={(e) =>
-                    updateAmbient(ambientPreset, Number(e.target.value) / 100)
-                  }
-                />
-              </div>
-
-              <label className="settings-toggle">
-                <span>Auto-minimize chat apps on start</span>
-                <input
-                  type="checkbox"
-                  checked={settings.vibeMinimizeDistractions}
-                  onChange={(e) =>
-                    updateSettings({
-                      ...settings,
-                      vibeMinimizeDistractions: e.target.checked,
-                    })
-                  }
-                />
-              </label>
-            </div>
-
-            <div className="agent-analytics-split">
-              <div className="agent-metric-chip">
-                <span className="agent-metric-k">Your Active Focus</span>
-                <span className="agent-metric-v">
-                  {formatDurationMinutes(analytics.userFocusSecondsToday)}
-                </span>
-                <span className="settings-hint">Human Deep Vibe time</span>
-              </div>
-              <div className="agent-metric-chip">
-                <span className="agent-metric-k">Agent Execution Time</span>
-                <span className="agent-metric-v">
-                  {formatDurationMinutes(analytics.agentWorkSecondsToday)}
-                </span>
-                <span className="settings-hint">Tracked independently</span>
-              </div>
-            </div>
-
-            <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">
-                  <Plug size={13} /> Provider Hooks (
-                  {hookStatuses.filter((h) => h.installed).length}/
-                  {hookStatuses.length})
-                </span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => setShowHooks((v) => !v)}
-                >
-                  {showHooks ? "Hide" : "Manage"}
-                </button>
-              </div>
-              {showHooks && (
-                <div className="agent-hooks-drawer">
-                  <span className="settings-hint">
-                    Writes user-approved hooks with automatic <code>.veliq.bak</code>{" "}
-                    backups.
-                  </span>
-                  {hookStatuses.map((h) => (
-                    <div key={h.provider} className="agent-hook-card">
-                      <div className="agent-session-top">
-                        <span className="agent-provider-name">
-                          {h.displayName}
-                        </span>
                         <button
                           type="button"
-                          disabled={busyHook === h.provider}
-                          className={`settings-btn ${
-                            h.installed ? "is-danger-subtle" : ""
-                          }`}
-                          onClick={async () => {
-                            setBusyHook(h.provider);
-                            try {
-                              if (h.installed) {
-                                await uninstallAgentHook(h.provider);
-                              } else {
-                                await installAgentHook(h.provider);
-                              }
-                            } finally {
-                              setBusyHook(null);
-                            }
-                          }}
+                          className="note-check-btn"
+                          onClick={() => toggleNote(n.id)}
                         >
-                          {busyHook === h.provider
-                            ? "..."
-                            : h.installed
-                            ? "Remove"
-                            : "Install"}
+                          {n.done && <Check size={11} />}
+                        </button>
+                        <span className="note-text">{n.text}</span>
+                        <button
+                          type="button"
+                          className="note-del-btn"
+                          onClick={() => deleteNote(n.id)}
+                        >
+                          <Trash2 size={12} />
                         </button>
                       </div>
-                      <span className="settings-hint">{h.notes}</span>
+                    ))
+                )}
+              </div>
+            </div>
+
+            <div className="agent-dev-card">
+              <div className="agent-session-top">
+                <span className="agent-provider-name">
+                  <Radio size={13} className="widget-accent-cyan" /> Dev Servers (
+                  {telemetry.ports.ports.length})
+                </span>
+                {telemetry.ports.lanIp && (
+                  <span className="agent-confidence-tag">
+                    LAN {telemetry.ports.lanIp}
+                  </span>
+                )}
+              </div>
+              {telemetry.ports.ports.length === 0 ? (
+                <span className="settings-hint">
+                  No local dev servers running.
+                </span>
+              ) : (
+                <div className="agent-ports-list">
+                  {telemetry.ports.ports.map((p) => (
+                    <div key={`${p.port}-${p.pid}`} className="agent-port-row">
+                      <div className="agent-port-info">
+                        <span className="port-live-dot" aria-hidden="true" />
+                        <span className="port-badge">:{p.port}</span>
+                        <span className="port-proc-name">{p.processName}</span>
+                      </div>
+                      <div className="agent-action-btns">
+                        <button
+                          type="button"
+                          className="settings-btn"
+                          onClick={() => window.open(p.localUrl, "_blank")}
+                          title={`Open ${p.localUrl}`}
+                        >
+                          <ExternalLink size={11} />
+                          <span>Open</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="settings-icon-btn"
+                          onClick={() =>
+                            copyText(
+                              p.lanUrl ?? p.localUrl,
+                              `Copied ${p.lanUrl ?? p.localUrl}`
+                            )
+                          }
+                          title={`Copy ${p.lanUrl ?? p.localUrl}`}
+                        >
+                          <Copy size={11} />
+                        </button>
+                        {p.killable && (
+                          <button
+                            type="button"
+                            className="settings-btn is-danger-subtle"
+                            onClick={() => killDevPort(p.pid)}
+                            title={`Stop ${p.processName}`}
+                          >
+                            <Square size={10} />
+                            <span>Stop</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1065,43 +809,250 @@ export const AgentCenterWindow: React.FC = () => {
             <div className="agent-dev-card">
               <div className="agent-session-top">
                 <span className="agent-provider-name">
-                  <TerminalSquare size={13} className="widget-accent-purple" />{" "}
-                  Prompt Vault & MCP
+                  <GitBranch size={13} className="widget-accent-green" /> Git
+                  Checkpoint
                 </span>
-                {mcpConfigJson && (
+                {telemetry.git?.isGitRepo && (
+                  <span className="agent-confidence-tag">
+                    {telemetry.git.branch} · {telemetry.git.dirtyCount} changed
+                  </span>
+                )}
+              </div>
+              {telemetry.git?.isGitRepo ? (
+                <div className="agent-action-btns">
                   <button
                     type="button"
                     className="settings-btn"
-                    onClick={() => copyText(mcpConfigJson, "Copied MCP JSON")}
+                    onClick={() =>
+                      triggerGitCheckpoint(
+                        telemetry.git!.workspacePath,
+                        "stash"
+                      )
+                    }
                   >
-                    <Copy size={11} /> MCP Config
+                    <Save size={11} /> Stash WIP
                   </button>
-                )}
-              </div>
-              <div className="agent-project-chips">
-                {snippets.slice(0, 6).map((s) => (
                   <button
-                    key={s.id}
                     type="button"
-                    className="agent-proj-chip"
-                    onClick={() => copyText(s.body, `Copied: ${s.title}`)}
-                    title={s.body}
+                    className="settings-btn"
+                    onClick={() =>
+                      triggerGitCheckpoint(
+                        telemetry.git!.workspacePath,
+                        "commit"
+                      )
+                    }
                   >
-                    {s.title}
+                    <GitBranch size={11} /> Save WIP Commit
                   </button>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <div className="agent-git-path-row">
+                  <input
+                    type="text"
+                    className="settings-input"
+                    placeholder="C:\path\to\project"
+                    value={gitRepoDraft}
+                    onChange={(e) => setGitRepoDraft(e.target.value)}
+                    onBlur={() => {
+                      if (gitRepoDraft !== settings.trackedGitRepo) {
+                        updateSettings({ ...settings, trackedGitRepo: gitRepoDraft });
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() => {
+                      if (gitRepoDraft !== settings.trackedGitRepo) {
+                        updateSettings({ ...settings, trackedGitRepo: gitRepoDraft });
+                      }
+                      refreshDevTelemetry(gitRepoDraft);
+                    }}
+                  >
+                    Scan
+                  </button>
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              className="vibe-disclosure-btn"
+              onClick={() => setShowMoreDev((v) => !v)}
+            >
+              <span>More Tools (Docker, Logs, Color Picker)</span>
+              <span>{showMoreDev ? "Hide" : "Show"}</span>
+            </button>
+
+            {showMoreDev && (
+              <>
+                <div className="agent-dev-card">
+                  <div className="agent-session-top">
+                    <span className="agent-provider-name">
+                      <Container size={13} className="widget-accent-cyan" /> Docker (
+                      {telemetry.docker.runningCount}/{telemetry.docker.totalCount})
+                    </span>
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      disabled={eyedropperActive}
+                      onClick={pickScreenColor}
+                    >
+                      <Pipette size={11} />{" "}
+                      {eyedropperActive
+                        ? "Pick..."
+                        : pickedColor
+                        ? pickedColor.hex
+                        : "Eyedropper"}
+                    </button>
+                  </div>
+                  {telemetry.docker.available &&
+                  telemetry.docker.containers.length > 0 ? (
+                    <div className="agent-ports-list">
+                      {telemetry.docker.containers.slice(0, 5).map((c) => (
+                        <div key={c.id} className="agent-port-row">
+                          <div className="agent-port-info">
+                            <strong>{c.name}</strong>
+                            <span className="settings-hint">{c.state}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className={`settings-btn ${
+                              c.running ? "is-danger-subtle" : ""
+                            }`}
+                            onClick={() =>
+                              dockerAction(c.id, c.running ? "stop" : "start")
+                            }
+                          >
+                            {c.running ? "Stop" : "Start"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="settings-hint">No Docker containers detected.</span>
+                  )}
+                </div>
+
+                <div className="agent-dev-card">
+                  <div className="agent-session-top">
+                    <span className="agent-provider-name">
+                      <FileWarning size={13} className="widget-accent-amber" /> Logs (ERR{" "}
+                      {telemetry.logs.errorCount})
+                    </span>
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() =>
+                        copyText(
+                          telemetry.logs.lines.slice(-16).join("\n"),
+                          "Copied recent log tail"
+                        )
+                      }
+                    >
+                      <Copy size={11} /> Copy
+                    </button>
+                  </div>
+                  <pre className="log-tail-pre">
+                    {telemetry.logs.exists && telemetry.logs.lines.length > 0
+                      ? telemetry.logs.lines.slice(-6).join("\n")
+                      : "Waiting for log entries..."}
+                  </pre>
+                </div>
+
+                <div className="agent-dev-card">
+                  <div className="vibe-ambient-box">
+                    <div className="agent-session-top">
+                      <span className="agent-project-sub">
+                        <Volume2 size={12} /> Ambient Volume
+                      </span>
+                      <span className="agent-confidence-tag">
+                        {Math.round(ambientVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(ambientVolume * 100)}
+                      onChange={(e) =>
+                        updateAmbient(ambientPreset, Number(e.target.value) / 100)
+                      }
+                    />
+                  </div>
+                  <label className="settings-toggle">
+                    <span>Auto-minimize chat apps on Focus</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.vibeMinimizeDistractions}
+                      onChange={(e) =>
+                        updateSettings({
+                          ...settings,
+                          vibeMinimizeDistractions: e.target.checked,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </div>
         )}
 
-        {tab === "companion" && (
+        {tab === "connect" && (
           <div className="agent-edge-section">
+            <div className="agent-dev-card">
+              <div className="agent-session-top">
+                <span className="agent-provider-name">
+                  <Plug size={13} /> One-Click AI Hooks
+                </span>
+                <span className="agent-confidence-tag">
+                  {hookStatuses.filter((h) => h.installed).length}/{hookStatuses.length} ready
+                </span>
+              </div>
+              <span className="settings-hint">
+                Connect your AI coding CLIs for live approvals. Safe <code>.veliq.bak</code> backups created automatically.
+              </span>
+              {hookStatuses.map((h) => (
+                <div key={h.provider} className="agent-hook-card">
+                  <div className="agent-session-top">
+                    <span className="agent-provider-name">{h.displayName}</span>
+                    <button
+                      type="button"
+                      disabled={busyHook === h.provider}
+                      className={`settings-btn ${
+                        h.installed ? "is-danger-subtle" : "is-selected"
+                      }`}
+                      onClick={async () => {
+                        setBusyHook(h.provider);
+                        try {
+                          if (h.installed) {
+                            await uninstallAgentHook(h.provider);
+                          } else {
+                            await installAgentHook(h.provider);
+                          }
+                        } finally {
+                          setBusyHook(null);
+                        }
+                      }}
+                    >
+                      {busyHook === h.provider
+                        ? "..."
+                        : h.installed
+                        ? "Disconnect"
+                        : "Connect"}
+                    </button>
+                  </div>
+                  <span className="settings-hint">{h.notes}</span>
+                </div>
+              ))}
+            </div>
+
             <div className="agent-dev-card">
               <div className="agent-session-top">
                 <span className="agent-provider-name">
                   <Smartphone size={13} className="widget-accent-cyan" />{" "}
-                  Companion Host ({companionStatus.running ? "TLS Live" : "Off"})
+                  Mobile Companion ({companionStatus.running ? "Live" : "Off"})
                 </span>
                 <label className="agent-confidence-tag">
                   <input
@@ -1117,56 +1068,15 @@ export const AgentCenterWindow: React.FC = () => {
                   Enabled
                 </label>
               </div>
-              <label className="agent-confidence-tag" style={{ marginTop: 4 }}>
-                <input
-                  type="checkbox"
-                  checked={settings.companionAllowRemoteApprovals}
-                  onChange={(e) =>
-                    updateSettings({
-                      ...settings,
-                      companionAllowRemoteApprovals: e.target.checked,
-                    })
-                  }
-                />{" "}
-                Allow Remote Approvals (approver role + live WSS only)
-              </label>
               {companionStatus.running && companionStatus.bindUrl && (
                 <>
-                  <span className="settings-hint">
-                    URL: {companionStatus.bindUrl}/companion.html{" "}
-                    {companionStatus.mdnsActive ? "· mDNS Active" : ""}
-                  </span>
-                  {companionStatus.certFingerprint && (
-                    <span className="companion-fp-code">
-                      TLS SHA-256: {companionStatus.certFingerprint}
-                    </span>
-                  )}
-                  {companionStatus.firewall && !companionStatus.firewall.rulePresent && (
-                    <div className="agent-action-btns">
-                      <span className="settings-hint">
-                        LAN port {companionStatus.port} may need firewall rule:
-                      </span>
-                      <button
-                        type="button"
-                        className="settings-btn"
-                        onClick={() =>
-                          copyText(
-                            companionStatus.firewall!.setupHint,
-                            "Copied Admin PowerShell firewall rule"
-                          )
-                        }
-                      >
-                        <Copy size={11} /> Firewall Cmd
-                      </button>
-                    </div>
-                  )}
                   <div className="agent-action-btns">
                     <button
                       type="button"
                       className="settings-btn"
                       onClick={() => generatePairingQr()}
                     >
-                      <QrCode size={12} /> Generate Pairing QR (90s)
+                      <QrCode size={12} /> Show Pair QR
                     </button>
                     <button
                       type="button"
@@ -1181,10 +1091,21 @@ export const AgentCenterWindow: React.FC = () => {
                       <Copy size={11} /> Copy URL
                     </button>
                   </div>
+                  {companionStatus.firewall && !companionStatus.firewall.rulePresent && (
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() =>
+                        copyText(
+                          companionStatus.firewall!.setupHint,
+                          "Copied Admin PowerShell firewall rule"
+                        )
+                      }
+                    >
+                      <Copy size={11} /> Copy Windows Firewall Cmd
+                    </button>
+                  )}
                 </>
-              )}
-              {companionStatus.lastError && (
-                <span className="settings-hint">{companionStatus.lastError}</span>
               )}
             </div>
 
@@ -1198,234 +1119,208 @@ export const AgentCenterWindow: React.FC = () => {
                   alt="veliq Companion Pairing QR"
                 />
                 <span style={{ fontSize: 11, fontWeight: 600 }}>
-                  Scan with phone/tablet, then confirm on Desktop
+                  Scan with phone, then approve above
                 </span>
                 <code style={{ fontSize: 10 }}>Code: {pairingQr.pairCode}</code>
               </div>
             )}
 
-            <div className="agent-dev-card">
-              <span className="agent-provider-name">
-                Paired Devices ({companionDevices.filter((d) => !d.revoked).length})
-              </span>
-              {companionDevices.length === 0 ? (
-                <span className="settings-hint">No paired mobile/tablet devices yet.</span>
-              ) : (
-                companionDevices.map((d) => (
-                  <div key={d.id} className="agent-port-row">
-                    <div className="agent-port-info">
-                      <strong>
-                        {d.name} {d.revoked ? "(Revoked)" : ""}
-                      </strong>
-                      <span className="settings-hint">{d.deviceType}</span>
-                    </div>
-                    {!d.revoked && (
-                      <div className="agent-action-btns">
+            <button
+              type="button"
+              className="vibe-disclosure-btn"
+              onClick={() => setShowAdvancedSetup((v) => !v)}
+            >
+              <span>Paired Devices, Macro Pad &amp; Audit</span>
+              <span>{showAdvancedSetup ? "Hide" : "Show"}</span>
+            </button>
+
+            {showAdvancedSetup && (
+              <>
+                <div className="agent-dev-card">
+                  <span className="agent-provider-name">
+                    Paired Devices ({companionDevices.filter((d) => !d.revoked).length})
+                  </span>
+                  {companionDevices.length === 0 ? (
+                    <span className="settings-hint">No paired devices yet.</span>
+                  ) : (
+                    companionDevices.map((d) => (
+                      <div key={d.id} className="agent-port-row">
+                        <div className="agent-port-info">
+                          <strong>
+                            {d.name} {d.revoked ? "(Revoked)" : ""}
+                          </strong>
+                        </div>
+                        {!d.revoked && (
+                          <div className="agent-action-btns">
+                            <select
+                              className="settings-select"
+                              value={d.role}
+                              onChange={(e) =>
+                                updateDeviceRole(d.id, e.target.value as DeviceRole)
+                              }
+                            >
+                              <option value="read_only">Read Only</option>
+                              <option value="qa_writer">QA &amp; Tasks</option>
+                              <option value="macro_runner">Macros &amp; QA</option>
+                              <option value="approver">Full Approver</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="settings-btn is-danger-subtle"
+                              onClick={() => revokeDevice(d.id)}
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="agent-dev-card">
+                  <div className="agent-session-top">
+                    <span className="agent-provider-name">Safe Macro Pad</span>
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      onClick={() => setEditMacrosOpen((v) => !v)}
+                    >
+                      {editMacrosOpen ? "Done" : "Edit"}
+                    </button>
+                  </div>
+                  <div className="agent-project-chips">
+                    {macros.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className="agent-proj-chip"
+                        onClick={() => {
+                          if (
+                            m.requiresConfirm &&
+                            !window.confirm(`Run macro "${m.label}" (${m.kind})?`)
+                          ) {
+                            return;
+                          }
+                          void runSafeMacro(
+                            m.id,
+                            activeWorkspacePath || undefined,
+                            m.requiresConfirm
+                          );
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {editMacrosOpen && (
+                    <div className="agent-hooks-drawer">
+                      <div className="notes-input-row">
+                        <input
+                          type="text"
+                          className="notes-input"
+                          placeholder="Macro label..."
+                          value={newMacroLabel}
+                          onChange={(e) => setNewMacroLabel(e.target.value)}
+                        />
                         <select
                           className="settings-select"
-                          value={d.role}
+                          value={newMacroKind}
                           onChange={(e) =>
-                            updateDeviceRole(d.id, e.target.value as DeviceRole)
+                            setNewMacroKind(e.target.value as SafeMacroKind)
                           }
                         >
-                          <option value="read_only">Read Only</option>
-                          <option value="qa_writer">QA & Tasks</option>
-                          <option value="macro_runner">Macros & QA</option>
-                          <option value="approver">Full Approver</option>
+                          <option value="run_tests">Run Tests</option>
+                          <option value="build_project">Build</option>
+                          <option value="git_status">Git Status</option>
+                          <option value="git_wip_checkpoint">WIP Stash</option>
+                          <option value="focus_project">Focus IDE</option>
                         </select>
                         <button
                           type="button"
-                          className="settings-btn is-danger-subtle"
-                          onClick={() => revokeDevice(d.id)}
-                        >
-                          Revoke
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="agent-dev-card">
-              <div className="agent-session-top">
-                <span className="agent-provider-name">Safe Macro Pad</span>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => setEditMacrosOpen((v) => !v)}
-                >
-                  {editMacrosOpen ? "Done" : "Customize"}
-                </button>
-              </div>
-              <div className="agent-project-chips">
-                {macros.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="agent-proj-chip"
-                    onClick={() => {
-                      if (
-                        m.requiresConfirm &&
-                        !window.confirm(`Run macro "${m.label}" (${m.kind})?`)
-                      ) {
-                        return;
-                      }
-                      void runSafeMacro(
-                        m.id,
-                        activeWorkspacePath || undefined,
-                        m.requiresConfirm
-                      );
-                    }}
-                    title={`${m.kind} (${m.workspacePath ?? "Active workspace"})`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              {editMacrosOpen && (
-                <div className="agent-hooks-drawer">
-                  <div className="notes-input-row">
-                    <input
-                      type="text"
-                      className="notes-input"
-                      placeholder="Tile label (e.g. Unit Tests)"
-                      value={newMacroLabel}
-                      onChange={(e) => setNewMacroLabel(e.target.value)}
-                    />
-                    <select
-                      className="settings-select"
-                      value={newMacroKind}
-                      onChange={(e) =>
-                        setNewMacroKind(e.target.value as SafeMacroKind)
-                      }
-                    >
-                      <option value="run_tests">Run Tests</option>
-                      <option value="build_project">Build Project</option>
-                      <option value="git_status">Git Status</option>
-                      <option value="git_wip_checkpoint">WIP Stash</option>
-                      <option value="focus_project">Focus IDE</option>
-                      <option value="view_latest_error">Latest Error</option>
-                      <option value="start_focus_timer">Start Focus</option>
-                      <option value="capture_bug_report">Bug Report</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="notes-add-btn"
-                      onClick={() => {
-                        const lbl = newMacroLabel.trim();
-                        if (!lbl) return;
-                        const next = [
-                          ...macros,
-                          {
-                            id: `macro-${Date.now()}`,
-                            label: lbl,
-                            kind: newMacroKind,
-                            workspacePath: activeWorkspacePath || null,
-                            requiresConfirm:
-                              newMacroKind === "git_wip_checkpoint" ||
-                              newMacroKind === "build_project",
-                            sortOrder: macros.length,
-                          },
-                        ];
-                        saveMacrosList(next);
-                        setNewMacroLabel("");
-                      }}
-                    >
-                      <Plus size={13} />
-                    </button>
-                  </div>
-                  {macros.map((m, idx) => (
-                    <div key={m.id} className="agent-port-row">
-                      <span className="settings-hint">
-                        {idx + 1}. {m.label} ({m.kind})
-                      </span>
-                      <div className="agent-action-btns">
-                        <button
-                          type="button"
-                          className="settings-btn"
+                          className="notes-add-btn"
                           onClick={() => {
-                            const copy = [...macros];
-                            copy[idx] = { ...m, requiresConfirm: !m.requiresConfirm };
-                            saveMacrosList(copy);
+                            const lbl = newMacroLabel.trim();
+                            if (!lbl) return;
+                            saveMacrosList([
+                              ...macros,
+                              {
+                                id: `macro-${Date.now()}`,
+                                label: lbl,
+                                kind: newMacroKind,
+                                workspacePath: activeWorkspacePath || null,
+                                requiresConfirm:
+                                  newMacroKind === "git_wip_checkpoint" ||
+                                  newMacroKind === "build_project",
+                                sortOrder: macros.length,
+                              },
+                            ]);
+                            setNewMacroLabel("");
                           }}
                         >
-                          {m.requiresConfirm ? "Confirm: ON" : "1-Tap"}
-                        </button>
-                        <button
-                          type="button"
-                          className="note-del-btn"
-                          onClick={() =>
-                            saveMacrosList(macros.filter((x) => x.id !== m.id))
-                          }
-                        >
-                          <Trash2 size={11} />
+                          <Plus size={13} />
                         </button>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {(agentSnapshot.qaIssues ?? []).length > 0 && (
-              <div className="agent-dev-card">
-                <span className="agent-provider-name">
-                  QA Bug Reports ({agentSnapshot.qaIssues!.length})
-                </span>
-                {agentSnapshot.qaIssues!.slice(0, 5).map((q) => (
-                  <div key={q.id} className="agent-session-card">
-                    <div className="agent-port-row">
-                      <div className="agent-port-info">
-                        <strong>{q.title}</strong>
-                        <span className="settings-hint">
-                          {q.severity} · {q.projectName ?? "Workspace"}
-                        </span>
-                      </div>
-                      {q.attachmentId && !qaPreviewUrl[q.id] && (
-                        <button
-                          type="button"
-                          className="settings-btn"
-                          onClick={async () => {
-                            const url = await dockBridge
-                              .getQaAttachmentDataUrl(q.attachmentId!)
-                              .catch(() => null);
-                            if (url) {
-                              setQaPreviewUrl((prev) => ({ ...prev, [q.id]: url }));
+                      {macros.map((m) => (
+                        <div key={m.id} className="agent-port-row">
+                          <span className="settings-hint">{m.label}</span>
+                          <button
+                            type="button"
+                            className="note-del-btn"
+                            onClick={() =>
+                              saveMacrosList(macros.filter((x) => x.id !== m.id))
                             }
-                          }}
-                        >
-                          View Image
-                        </button>
-                      )}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                    {qaPreviewUrl[q.id] && (
-                      <img
-                        src={qaPreviewUrl[q.id]}
-                        alt={q.title}
-                        style={{
-                          width: "100%",
-                          maxHeight: 150,
-                          objectFit: "cover",
-                          borderRadius: 8,
-                          marginTop: 4,
-                        }}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+                  )}
+                </div>
 
-            {auditLogs.length > 0 && (
-              <div className="agent-dev-card">
-                <span className="agent-provider-name">Audit Trail (Latest)</span>
-                {auditLogs.slice(0, 6).map((a) => (
-                  <span key={a.id} className="settings-hint">
-                    [{a.actor}] {a.action} → {a.outcome}
-                  </span>
-                ))}
-              </div>
+                {(agentSnapshot.qaIssues ?? []).length > 0 && (
+                  <div className="agent-dev-card">
+                    <span className="agent-provider-name">
+                      QA Reports ({agentSnapshot.qaIssues!.length})
+                    </span>
+                    {agentSnapshot.qaIssues!.slice(0, 3).map((q) => (
+                      <div key={q.id} className="agent-port-row">
+                        <span className="agent-port-info">
+                          <strong>{q.title}</strong>
+                        </span>
+                        {q.attachmentId && !qaPreviewUrl[q.id] && (
+                          <button
+                            type="button"
+                            className="settings-btn"
+                            onClick={async () => {
+                              const url = await dockBridge
+                                .getQaAttachmentDataUrl(q.attachmentId!)
+                                .catch(() => null);
+                              if (url) {
+                                setQaPreviewUrl((prev) => ({ ...prev, [q.id]: url }));
+                              }
+                            }}
+                          >
+                            View
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {auditLogs.length > 0 && (
+                  <div className="agent-dev-card">
+                    <span className="agent-provider-name">Recent Activity Log</span>
+                    {auditLogs.slice(0, 4).map((a) => (
+                      <span key={a.id} className="settings-hint">
+                        [{a.actor}] {a.action} → {a.outcome}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

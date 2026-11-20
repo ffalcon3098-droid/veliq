@@ -19,6 +19,9 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
@@ -107,6 +110,7 @@ pub struct DockSyncInput {
     pub agent_center_open: bool,
     pub agent_center_source_label: String,
     pub layout_orbit_open: bool,
+    pub layout_orbit_studio: bool,
     pub layout_orbit_source_label: String,
     pub layout_orbit_anchor_x: f64,
     pub layout_orbit_anchor_y: f64,
@@ -123,6 +127,7 @@ pub struct SharedDockState {
     pub agent_center_open: bool,
     pub agent_center_source_label: String,
     pub layout_orbit_open: bool,
+    pub layout_orbit_studio: bool,
     pub layout_orbit_source_label: String,
     pub layout_orbit_opened_at: Option<Instant>,
     pub layout_picker_open: bool,
@@ -168,6 +173,7 @@ impl SharedDockState {
                 self.agent_center_source_label.clone()
             },
             layout_orbit_open: self.layout_orbit_open,
+            layout_orbit_studio: self.layout_orbit_studio,
             layout_orbit_source_label: if self.layout_orbit_source_label.is_empty() {
                 "dock".to_string()
             } else {
@@ -538,8 +544,11 @@ impl MainThreadDockRuntime {
         let scale = monitor.scale_factor.max(1.0);
         let logical_screen = monitor.width as f64 / scale;
         let max_panel = (logical_screen - 32.0).max(360.0);
+        let logical_screen_h = monitor.height as f64 / scale;
+        let max_panel_h = (logical_screen_h - 92.0).max(460.0);
+        let is_settings = input.panel_state.kind == "settings";
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
-            "settings" => (416.0, 532.0),
+            "settings" => (max_panel.min(960.0), max_panel_h.min(640.0)),
             "start" if input.panel_state.popover_id.as_deref() == Some("search") => {
                 (max_panel.min(560.0), 400.0)
             }
@@ -580,34 +589,45 @@ impl MainThreadDockRuntime {
             && input.panel_state.popover_id.as_deref() == Some("calendar");
         let dock_box = self.last_geometries.get(source).copied();
 
-        let target_x = if is_left {
-            monitor.x + phys_margin + dock_bar_thickness + gap
-        } else if is_right {
-            (monitor.x + monitor.width - phys_margin - dock_bar_thickness - gap - phys_w as i32)
-                .max(monitor.x + 8)
-        } else if tray {
-            dock_box
-                .map(|(x, _, w, _)| x + w as i32 - phys_w as i32)
-                .unwrap_or_else(|| monitor.x + monitor.width - phys_w as i32 - gap)
-                .max(monitor.x + 8)
+        let (target_x, target_y) = if is_settings {
+            let cx = monitor.x
+                + ((monitor.width - phys_w as i32) / 2).max((16.0 * scale).round() as i32);
+            let clear_bottom = (92.0 * scale).round() as i32;
+            let avail_h = (monitor.height - clear_bottom).max(phys_h as i32);
+            let cy = monitor.y
+                + ((avail_h - phys_h as i32) / 2).max((18.0 * scale).round() as i32);
+            (cx, cy)
         } else {
-            monitor.x + (monitor.width - phys_w as i32) / 2
-        };
-        let target_y = if is_vertical {
-            if tray {
+            let tx = if is_left {
+                monitor.x + phys_margin + dock_bar_thickness + gap
+            } else if is_right {
+                (monitor.x + monitor.width - phys_margin - dock_bar_thickness - gap - phys_w as i32)
+                    .max(monitor.x + 8)
+            } else if tray {
                 dock_box
-                    .map(|(_, y, _, h)| y + h as i32 - phys_h as i32 - gap)
-                    .unwrap_or_else(|| monitor.y + monitor.height - phys_h as i32 - gap)
-                    .max(monitor.y + 8)
+                    .map(|(x, _, w, _)| x + w as i32 - phys_w as i32)
+                    .unwrap_or_else(|| monitor.x + monitor.width - phys_w as i32 - gap)
+                    .max(monitor.x + 8)
             } else {
-                monitor.y + (monitor.height - phys_h as i32) / 2
-            }
-        } else if is_top {
-            monitor.y + phys_margin + dock_bar_thickness + gap
-        } else {
-            let anchor_bottom = self.anchor_bottom_px(&monitor);
-            (anchor_bottom - phys_margin - dock_bar_thickness - gap - phys_h as i32)
-                .max(monitor.y + 8)
+                monitor.x + (monitor.width - phys_w as i32) / 2
+            };
+            let ty = if is_vertical {
+                if tray {
+                    dock_box
+                        .map(|(_, y, _, h)| y + h as i32 - phys_h as i32 - gap)
+                        .unwrap_or_else(|| monitor.y + monitor.height - phys_h as i32 - gap)
+                        .max(monitor.y + 8)
+                } else {
+                    monitor.y + (monitor.height - phys_h as i32) / 2
+                }
+            } else if is_top {
+                monitor.y + phys_margin + dock_bar_thickness + gap
+            } else {
+                let anchor_bottom = self.anchor_bottom_px(&monitor);
+                (anchor_bottom - phys_margin - dock_bar_thickness - gap - phys_h as i32)
+                    .max(monitor.y + 8)
+            };
+            (tx, ty)
         };
 
         let next_geom = (target_x, target_y, phys_w, phys_h);
@@ -761,35 +781,68 @@ impl MainThreadDockRuntime {
         }
 
         let scale = monitor.scale_factor.max(1.0);
-        let logical = 520.0;
-        let phys = (logical * scale).round() as u32;
         let pad = (16.0 * scale).round() as i32;
-        let gap = (12.0 * scale).round() as i32;
+        let gap = (14.0 * scale).round() as i32;
         let span = (model_window_span(input) * scale).round() as i32;
         let pos = input.settings.position.as_str();
-        let (target_x, target_y) = if pos == "right" {
+        let (logical_w, logical_h) = if input.layout_orbit_studio {
             (
-                monitor.x + monitor.width - span - gap - phys as i32,
-                (monitor.y + (monitor.height - phys as i32) / 2).max(monitor.y + pad),
-            )
-        } else if pos == "top" {
-            (
-                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + pad),
-                monitor.y + span + gap,
-            )
-        } else if pos == "left" {
-            (
-                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + span + gap),
-                (monitor.y + monitor.height - phys as i32 - pad).max(monitor.y + pad),
+                880.0_f64.min((monitor.width as f64 / scale - 32.0).max(560.0)),
+                580.0_f64.min(
+                    (monitor.height as f64 / scale - model_window_span(input) - 36.0).max(420.0),
+                ),
             )
         } else {
             (
-                (monitor.x + monitor.width - phys as i32 - pad).max(monitor.x + pad),
-                (self.anchor_bottom_px(&monitor) - span - gap - phys as i32).max(monitor.y + pad),
+                356.0_f64.min((monitor.width as f64 / scale - 24.0).max(300.0)),
+                412.0_f64.min(
+                    (monitor.height as f64 / scale - model_window_span(input) - 24.0).max(340.0),
+                ),
+            )
+        };
+        let phys_w = (logical_w * scale).round() as u32;
+        let phys_h = (logical_h * scale).round() as u32;
+        let center_x = monitor.x + ((monitor.width - phys_w as i32) / 2).max(pad);
+        let center_y = monitor.y + ((monitor.height - phys_h as i32) / 2).max(pad);
+        let (target_x, target_y) = if !input.layout_orbit_studio {
+            let right_margin = if pos == "right" {
+                span + gap
+            } else {
+                (22.0 * scale).round() as i32
+            };
+            let rx = (monitor.x + monitor.width - right_margin - phys_w as i32).max(monitor.x + pad);
+            let mut ry = center_y;
+            if pos == "top" {
+                ry = ry.max(monitor.y + span + gap);
+            } else if pos == "bottom" {
+                ry = ry.min((self.anchor_bottom_px(&monitor) - span - gap - phys_h as i32).max(monitor.y + pad));
+            }
+            (rx, ry)
+        } else if pos == "right" {
+            (
+                (monitor.x + monitor.width - span - gap - phys_w as i32).max(monitor.x + pad),
+                center_y,
+            )
+        } else if pos == "top" {
+            (
+                center_x,
+                (monitor.y + span + gap)
+                    .min((monitor.y + monitor.height - phys_h as i32 - pad).max(monitor.y + pad)),
+            )
+        } else if pos == "left" {
+            (
+                (monitor.x + span + gap)
+                    .min((monitor.x + monitor.width - phys_w as i32 - pad).max(monitor.x + pad)),
+                center_y,
+            )
+        } else {
+            (
+                center_x,
+                (self.anchor_bottom_px(&monitor) - span - gap - phys_h as i32).max(monitor.y + pad),
             )
         };
 
-        let next_geom = (target_x, target_y, phys, phys);
+        let next_geom = (target_x, target_y, phys_w, phys_h);
         let Some(win) = app.get_webview_window("layout-orbit") else {
             // Building a webview on the event-loop thread deadlocks: the native
             // window appears hidden and the dock stops handling clicks.
@@ -798,14 +851,14 @@ impl MainThreadDockRuntime {
                 .is_ok()
             {
                 let app_handle = app.clone();
-                info!(target_x, target_y, phys, "Spawning layout orbit create");
+                info!(target_x, target_y, phys_w, phys_h, "Spawning layout orbit create");
                 std::thread::spawn(move || {
                     let created = create_layout_orbit_window(&app_handle);
                     if let Some(window) = created.as_ref() {
                         let _ = window.set_position(Position::Physical(PhysicalPosition::new(
                             target_x, target_y,
                         )));
-                        let _ = window.set_size(Size::Physical(PhysicalSize::new(phys, phys)));
+                        let _ = window.set_size(Size::Physical(PhysicalSize::new(phys_w, phys_h)));
                         let _ = window.show();
                         let _ = window.set_always_on_top(true);
                         let _ = window.set_focus();
@@ -845,8 +898,8 @@ impl MainThreadDockRuntime {
                     hwnd.0 as isize,
                     target_x,
                     target_y,
-                    phys,
-                    phys,
+                    phys_w,
+                    phys_h,
                 );
                 unsafe {
                     let _ = SetWindowPos(
@@ -854,25 +907,34 @@ impl MainThreadDockRuntime {
                         HWND_TOPMOST,
                         target_x,
                         target_y,
-                        phys as i32,
-                        phys as i32,
+                        phys_w as i32,
+                        phys_h as i32,
                         SWP_SHOWWINDOW,
                     );
                 }
+                apply_orbit_hollow_region(
+                    hwnd.0 as isize,
+                    phys_w,
+                    phys_h,
+                    scale,
+                    input.layout_orbit_studio,
+                );
                 self.last_layout_orbit_geom = Some(next_geom);
                 info!(
                     source,
                     target_x,
                     target_y,
-                    phys,
+                    phys_w,
+                    phys_h,
                     visible = win.is_visible().unwrap_or(false),
                     "Placed layout orbit"
                 );
             }
         }
 
-        let (anchor_x, anchor_y) = orbit_anchor_px(self, input, source, target_x, target_y, phys);
-        let origin = orbit_stage_origin(anchor_x, anchor_y, target_x, target_y, phys);
+        let (anchor_x, anchor_y) =
+            orbit_anchor_px(self, input, source, target_x, target_y, phys_w, phys_h);
+        let origin = orbit_stage_origin(anchor_x, anchor_y, target_x, target_y, phys_w, phys_h);
         self.last_layout_orbit_origin = Some(origin);
 
         let just_opened = !self.last_layout_orbit_open;
@@ -1153,7 +1215,8 @@ fn orbit_anchor_px(
     source: &str,
     target_x: i32,
     target_y: i32,
-    phys: u32,
+    phys_w: u32,
+    phys_h: u32,
 ) -> (f64, f64) {
     if input.layout_orbit_anchor_x != 0.0 || input.layout_orbit_anchor_y != 0.0 {
         return (input.layout_orbit_anchor_x, input.layout_orbit_anchor_y);
@@ -1162,19 +1225,63 @@ fn orbit_anchor_px(
         return (x as f64 + w as f64 - 28.0, y as f64 + h as f64 - 22.0);
     }
     (
-        target_x as f64 + phys as f64 * 0.7,
-        target_y as f64 + phys as f64 + 36.0,
+        target_x as f64 + phys_w as f64 * 0.7,
+        target_y as f64 + phys_h as f64 + 36.0,
     )
 }
 
-fn orbit_stage_origin(anchor_x: f64, anchor_y: f64, target_x: i32, target_y: i32, phys: u32) -> (f64, f64) {
-    let phys = phys as f64;
-    let stage = phys * (464.0 / 520.0);
-    let stage_x = target_x as f64 + phys * (28.0 / 520.0);
-    let stage_y = target_y as f64 + phys * (28.0 / 520.0);
-    let ox = ((anchor_x - stage_x) / stage * 100.0).clamp(-140.0, 240.0);
-    let oy = ((anchor_y - stage_y) / stage * 100.0).clamp(-140.0, 240.0);
+fn orbit_stage_origin(
+    anchor_x: f64,
+    anchor_y: f64,
+    target_x: i32,
+    target_y: i32,
+    phys_w: u32,
+    phys_h: u32,
+) -> (f64, f64) {
+    let w = (phys_w as f64).max(1.0);
+    let h = (phys_h as f64).max(1.0);
+    let inset_x = w * (12.0 / 880.0);
+    let inset_y = h * (12.0 / 580.0);
+    let stage_w = (w - inset_x * 2.0).max(1.0);
+    let stage_h = (h - inset_y * 2.0).max(1.0);
+    let ox = ((anchor_x - (target_x as f64 + inset_x)) / stage_w * 100.0).clamp(-40.0, 140.0);
+    let oy = ((anchor_y - (target_y as f64 + inset_y)) / stage_h * 100.0).clamp(-40.0, 140.0);
     (ox, oy)
+}
+
+fn apply_orbit_hollow_region(
+    hwnd_val: isize,
+    phys_w: u32,
+    phys_h: u32,
+    scale: f64,
+    studio: bool,
+) {
+    let hwnd = HWND(hwnd_val as *mut _);
+    unsafe {
+        if studio {
+            let _ = SetWindowRgn(hwnd, HRGN::default(), true);
+            return;
+        }
+        let outer = CreateRectRgn(0, 0, phys_w as i32, phys_h as i32);
+        if outer.0.is_null() {
+            return;
+        }
+        // Punch an exact circular click-through aperture inside the inner perimeter of the donut
+        // (CSS geometry: macro-ring-shell padding top 10px + centered 280px wheel, bottom pill at ~300px,
+        // ring center ~(178, 150) in 356x412 logical space; inner hairline at r=95 -> hole r=74px).
+        let cx = (phys_w as i32) / 2;
+        let cy = (150.0 * scale).round() as i32;
+        let hole_r = (74.0 * scale).round() as i32;
+        let hole = CreateEllipticRgn(cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r);
+        if !hole.0.is_null() {
+            let _ = CombineRgn(outer, outer, hole, RGN_DIFF);
+            let _ = DeleteObject(hole);
+        }
+        // On success SetWindowRgn owns `outer`; only delete it on failure.
+        if SetWindowRgn(hwnd, outer, true) == 0 {
+            let _ = DeleteObject(outer);
+        }
+    }
 }
 
 fn create_layout_orbit_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -1193,7 +1300,7 @@ fn create_layout_orbit_window(app: &AppHandle) -> Option<WebviewWindow> {
     .shadow(false)
     .focused(false)
     .visible(false)
-    .inner_size(520.0, 520.0)
+    .inner_size(356.0, 412.0)
     .build()
     {
         Ok(window) => Some(window),
@@ -1280,20 +1387,27 @@ fn model_slot_count(input: &DockSyncInput) -> u32 {
 
 fn model_logical_width(input: &DockSyncInput) -> u32 {
     let icon = input.settings.icon_size;
-    let mut width = 32u32;
+    let mut width = 44u32;
     if input.settings.show_start_button {
         width += icon + 28;
     }
     width += model_slot_count(input) * (icon + 18);
     for widget in &input.settings.enabled_widgets {
         width += match widget.as_str() {
-            "agents" => 156,
-            "media" => 156,
-            _ => 76,
+            "agents" => 158,
+            "media" => 158,
+            "notes" => 108,
+            "weather" | "system" | "git" => 88,
+            _ => 78,
         };
     }
+    // Account for Macro Ring pill, clock & settings utility cluster + zone dividers.
+    width += 176;
+    if !input.settings.dock_layout.center.is_empty() {
+        width += 28;
+    }
     if input.settings.theme == "split-islands" {
-        width += 48;
+        width += 56;
     }
     width + icon + 36
 }
@@ -1659,6 +1773,7 @@ mod tests {
             agent_center_open: false,
             agent_center_source_label: String::new(),
             layout_orbit_open: false,
+            layout_orbit_studio: false,
             layout_orbit_source_label: String::new(),
             layout_orbit_anchor_x: 0.0,
             layout_orbit_anchor_y: 0.0,
@@ -1694,6 +1809,7 @@ mod tests {
             agent_center_open: false,
             agent_center_source_label: String::new(),
             layout_orbit_open: false,
+            layout_orbit_studio: false,
             layout_orbit_source_label: String::new(),
             layout_orbit_anchor_x: 0.0,
             layout_orbit_anchor_y: 0.0,

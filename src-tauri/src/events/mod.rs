@@ -34,6 +34,8 @@ pub struct LayoutOrbitNotice {
 pub struct WorkLayoutNotice {
     pub active_id: String,
     pub name: String,
+    pub color: String,
+    pub icon: String,
     pub note_ids: Vec<String>,
 }
 

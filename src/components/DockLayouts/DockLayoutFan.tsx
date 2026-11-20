@@ -1,57 +1,112 @@
 import React, { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { dockBridge } from "../../bridge/dockBridge";
+import { useI18n } from "../../i18n/useI18n";
 
-interface WorkLayoutFile {
-  activeId: string;
-  layouts: { id: string; name: string }[];
+interface ActiveDeskBadge {
+  name: string;
+  color: string;
+  icon: string;
 }
 
 export const DockLayoutFan: React.FC = () => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [mark, setMark] = useState("");
+  const [desk, setDesk] = useState<ActiveDeskBadge>({
+    name: "Günlük",
+    color: "#6c6396",
+    icon: "",
+  });
 
   useEffect(() => {
-    invoke<WorkLayoutFile>("list_work_layouts")
-      .then((file) => {
-        const active = file.layouts.find((layout) => layout.id === file.activeId);
-        setMark(active ? active.name.slice(0, 1).toUpperCase() : "");
-      })
-      .catch(() => {});
-    const pending = listen<{ open: boolean; phase: string }>("dock://layout-orbit", (event) => {
-      if (event.payload.phase === "show") setOpen(true);
-      if (event.payload.phase === "hidden") {
-        setOpen(false);
-        invoke<WorkLayoutFile>("list_work_layouts")
-          .then((file) => {
-            const active = file.layouts.find((layout) => layout.id === file.activeId);
-            setMark(active ? active.name.slice(0, 1).toUpperCase() : "");
-          })
-          .catch(() => {});
+    let alive = true;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      try {
+        const u1 = await dockBridge.onLayoutOrbit((notice) => {
+          if (alive) setOpen(notice.open && notice.phase === "show");
+        });
+        if (alive) unlisteners.push(u1);
+        else u1();
+      } catch {
+        // Ignore outside Tauri runtime (e.g. website preview).
       }
-    });
+
+      try {
+        const u2 = await dockBridge.onWorkLayout((notice) => {
+          if (!alive) return;
+          setDesk({
+            name: notice.name || "Masalar",
+            color: notice.color || "#38bdf8",
+            icon: notice.icon || "",
+          });
+        });
+        if (alive) unlisteners.push(u2);
+        else u2();
+      } catch {
+        // Ignore outside Tauri runtime.
+      }
+
+      try {
+        const file = await dockBridge.listWorkLayouts();
+        if (!alive || !file?.layouts?.length) return;
+        const active =
+          file.layouts.find((item) => item.id === file.activeId) ??
+          file.layouts[0];
+        if (active) {
+          setDesk({
+            name: active.name || "Masalar",
+            color: active.color || "#38bdf8",
+            icon: active.icon || "",
+          });
+        }
+      } catch {
+        // Ignore outside Tauri runtime.
+      }
+    };
+
+    void setup();
+
     return () => {
-      pending.then((unlisten) => unlisten()).catch(() => {});
+      alive = false;
+      for (const unlisten of unlisteners) {
+        try {
+          unlisten();
+        } catch {
+          // ignore
+        }
+      }
     };
   }, []);
+
+  const shortName = desk.name.trim() || t("dockFan.defaultGroup");
+  const glyph =
+    desk.icon.trim() || shortName.slice(0, 1).toUpperCase() || "⊞";
 
   return (
     <div className="layout-fan">
       <button
         type="button"
-        className={`layout-hub ${open ? "is-open" : ""}`}
-        aria-label="Çalışma düzenleri"
+        className={`layout-desk-pill ${open ? "is-open" : ""}`}
+        style={{ "--desk-accent": desk.color } as React.CSSProperties}
+        aria-label={t("dockFan.aria", { name: shortName })}
         aria-expanded={open}
-        title="Çalışma düzenleri"
+        title={t("dockFan.tooltip", { name: shortName })}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          void invoke("toggle_layout_orbit", {
-            anchorX: rect.left + rect.width / 2,
-            anchorY: rect.top + rect.height / 2,
-          });
+          dockBridge
+            .toggleLayoutOrbit(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2
+            )
+            .catch(() => {});
         }}
       >
-        {mark}
+        <span className="layout-desk-dot" aria-hidden="true" />
+        <span className="layout-desk-icon" aria-hidden="true">
+          {glyph}
+        </span>
+        <span className="layout-desk-label">{shortName}</span>
       </button>
     </div>
   );

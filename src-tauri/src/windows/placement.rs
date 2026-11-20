@@ -254,10 +254,39 @@ pub fn desks_differ(saved: &[LayoutWindow], live: &[LayoutWindow]) -> bool {
             if other.minimized != item.minimized || other.maximized != item.maximized {
                 continue;
             }
-            let dx = (other.x - item.x).abs();
-            let dy = (other.y - item.y).abs();
-            let dw = (other.width - item.width).abs();
-            let dh = (other.height - item.height).abs();
+            let (ax, ay, aw, ah, bx, by, bw, bh) = if item.maximized
+                && other.maximized
+                && item.visual_width > 40
+                && item.visual_height > 30
+                && other.visual_width > 40
+                && other.visual_height > 30
+            {
+                (
+                    item.visual_x,
+                    item.visual_y,
+                    item.visual_width,
+                    item.visual_height,
+                    other.visual_x,
+                    other.visual_y,
+                    other.visual_width,
+                    other.visual_height,
+                )
+            } else {
+                (
+                    item.x,
+                    item.y,
+                    item.width,
+                    item.height,
+                    other.x,
+                    other.y,
+                    other.width,
+                    other.height,
+                )
+            };
+            let dx = (bx - ax).abs();
+            let dy = (by - ay).abs();
+            let dw = (bw - aw).abs();
+            let dh = (bh - ah).abs();
             if dx > 24 || dy > 24 || dw > 48 || dh > 48 {
                 continue;
             }
@@ -375,5 +404,19 @@ mod tests {
         assert!(!desks_differ(&saved, &live));
         live[0].x += 200;
         assert!(desks_differ(&saved, &live));
+    }
+
+    #[test]
+    fn maximized_window_drift_checks_visual_bounds() {
+        let mut a = saved(r"C:\Apps\Code.exe", "veliq");
+        a.maximized = true;
+        a.visual_x = 0;
+        a.visual_y = 0;
+        a.visual_width = 1920;
+        a.visual_height = 1040;
+        let mut b = a.clone();
+        assert!(!desks_differ(&[a.clone()], &[b.clone()]));
+        b.visual_x = 1920;
+        assert!(desks_differ(&[a], &[b]));
     }
 }

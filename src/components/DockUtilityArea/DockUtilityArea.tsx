@@ -12,14 +12,16 @@ interface DockUtilityAreaProps {
   onToggleSettings: () => void;
 }
 
-export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
-  iconSize,
-  settingsOpen,
+export const DockClockButton: React.FC<{
+  calendarOpen: boolean;
+  noticeCount: number;
+  companionOffloaded?: boolean;
+  onToggleCalendar: () => void;
+}> = ({
   calendarOpen,
   noticeCount,
   companionOffloaded = false,
   onToggleCalendar,
-  onToggleSettings,
 }) => {
   const [now, setNow] = useState(() => new Date());
 
@@ -42,37 +44,67 @@ export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
       {companionOffloaded && (
         <span
           className="dock-offload-badge"
-          title="Companion bağlı — widget'lar telefon/tablete aktarıldı"
+          title="Companion active — widgets offloaded"
         >
           <Smartphone size={12} />
         </span>
       )}
-      <DockLayoutFan />
       <button
         type="button"
         className={`dock-clock-btn ${calendarOpen ? "is-active" : ""}`}
         onClick={onToggleCalendar}
-        title="Saat ve bildirimler"
-        aria-label="Saat ve bildirimler"
+        title="Clock & Notifications"
+        aria-label="Clock & Notifications"
       >
         <span className="dock-clock-time">{timeStr}</span>
         <span className="dock-clock-date">{dateStr}</span>
         {noticeCount > 0 && <span className="dock-notice-dot" aria-hidden="true" />}
       </button>
-
-      <button
-        type="button"
-        className={`dock-utility-btn ${settingsOpen ? "is-active" : ""}`}
-        style={{
-          width: `${Math.max(34, Math.round(iconSize * 0.82))}px`,
-          height: `${Math.max(34, Math.round(iconSize * 0.82))}px`,
-        }}
-        onClick={onToggleSettings}
-        title="Dock Settings"
-        aria-label="Dock Settings"
-      >
-        <SlidersHorizontal size={16} />
-      </button>
     </div>
   );
 };
+
+export const DockSettingsButton: React.FC<{
+  iconSize: number;
+  settingsOpen: boolean;
+  onToggleSettings: () => void;
+}> = ({ iconSize, settingsOpen, onToggleSettings }) => (
+  <button
+    type="button"
+    className={`dock-utility-btn ${settingsOpen ? "is-active" : ""}`}
+    style={{
+      width: `${Math.max(34, Math.round(iconSize * 0.82))}px`,
+      height: `${Math.max(34, Math.round(iconSize * 0.82))}px`,
+    }}
+    onClick={onToggleSettings}
+    title="Dock Settings"
+    aria-label="Dock Settings"
+  >
+    <SlidersHorizontal size={16} />
+  </button>
+);
+
+export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
+  iconSize,
+  settingsOpen,
+  calendarOpen,
+  noticeCount,
+  companionOffloaded = false,
+  onToggleCalendar,
+  onToggleSettings,
+}) => (
+  <div className="dock-utility-area">
+    <DockLayoutFan />
+    <DockClockButton
+      calendarOpen={calendarOpen}
+      noticeCount={noticeCount}
+      companionOffloaded={companionOffloaded}
+      onToggleCalendar={onToggleCalendar}
+    />
+    <DockSettingsButton
+      iconSize={iconSize}
+      settingsOpen={settingsOpen}
+      onToggleSettings={onToggleSettings}
+    />
+  </div>
+);

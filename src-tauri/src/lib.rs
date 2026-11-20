@@ -98,6 +98,9 @@ pub fn run() {
 
     let cursor_shutdown = Arc::new(AtomicBool::new(false));
     let cursor_shutdown_exit = Arc::clone(&cursor_shutdown);
+    let hotkey_tid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let hotkey_tid_worker = Arc::clone(&hotkey_tid);
+    let hotkey_tid_exit = Arc::clone(&hotkey_tid);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -168,7 +171,7 @@ pub fn run() {
             });
 
             {
-                let mut guard = state.tracker.lock().expect("Tracker lock poisoned");
+                let mut guard = state.tracker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 *guard = Some(tracker);
             }
 
@@ -473,22 +476,25 @@ pub fn run() {
                 },
             );
 
-            // Global Hotkeys: Ctrl+Alt+A (Agent Center) & Ctrl+Alt+V (Deep Vibe Mode)
+            // Global Hotkeys: Ctrl+Alt+A (Agent Center), Ctrl+Alt+V (Deep Vibe), Ctrl+Alt+L (Desk Studio)
             let hk_app = app.handle().clone();
             let hk_state = Arc::clone(&state);
             let hk_stop = Arc::clone(&cursor_shutdown);
+            let hk_tid_worker = Arc::clone(&hotkey_tid_worker);
             let _ = thread::Builder::new()
                 .name("veliq-hotkeys".to_string())
                 .spawn(move || {
-                    use ::windows::Win32::Foundation::HWND;
+                    use ::windows::Win32::Foundation::{HWND, WPARAM};
+                    use ::windows::Win32::System::Threading::GetCurrentThreadId;
                     use ::windows::Win32::UI::Input::KeyboardAndMouse::{
                         RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
                     };
                     use ::windows::Win32::UI::WindowsAndMessaging::{
-                        PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY,
+                        GetMessageW, MSG, WM_HOTKEY,
                     };
 
                     unsafe {
+                        hk_tid_worker.store(GetCurrentThreadId(), Ordering::SeqCst);
                         let _ = RegisterHotKey(
                             HWND(std::ptr::null_mut()),
                             1,
@@ -501,32 +507,66 @@ pub fn run() {
                             MOD_CONTROL | MOD_ALT,
                             0x56, // 'V'
                         );
+                        let _ = RegisterHotKey(
+                            HWND(std::ptr::null_mut()),
+                            3,
+                            MOD_CONTROL | MOD_ALT,
+                            0x4C, // 'L'
+                        );
                         let mut msg = MSG::default();
-                        while !hk_stop.load(Ordering::Relaxed) {
-                            while PeekMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0, PM_REMOVE).as_bool() {
-                                if msg.message == WM_HOTKEY {
-                                    match msg.wParam.0 {
-                                        1 => {
-                                            {
-                                                let mut ds = hk_state
-                                                    .dock_state
-                                                    .lock()
-                                                    .expect("SharedDockState lock poisoned");
-                                                ds.agent_center_open = !ds.agent_center_open;
-                                            }
+                        while !hk_stop.load(Ordering::Relaxed)
+                            && GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0).0 > 0
+                        {
+                            if msg.message == WM_HOTKEY {
+                                match msg.wParam {
+                                    WPARAM(1) => {
+                                        if let Ok(mut ds) = hk_state.dock_state.lock() {
+                                            ds.agent_center_open = !ds.agent_center_open;
+                                        }
+                                        hk_state.sync_dock_window(&hk_app);
+                                    }
+                                    WPARAM(2) => {
+                                        emit_vibe_toggled(&hk_app);
+                                    }
+                                    WPARAM(3) => {
+                                        let open_now = hk_state
+                                            .dock_state
+                                            .lock()
+                                            .map(|mut ds| {
+                                                let was_open = ds.layout_orbit_open;
+                                                if !was_open {
+                                                    ds.layout_orbit_open = true;
+                                                    ds.layout_orbit_studio = false;
+                                                    ds.layout_orbit_opened_at =
+                                                        Some(std::time::Instant::now());
+                                                    ds.layout_orbit_anchor_x = 0.0;
+                                                    ds.layout_orbit_anchor_y = 0.0;
+                                                }
+                                                was_open
+                                            })
+                                            .unwrap_or(false);
+                                        emit_layout_orbit(
+                                            &hk_app,
+                                            &LayoutOrbitNotice {
+                                                open: true,
+                                                phase: if open_now {
+                                                    "hide".to_string()
+                                                } else {
+                                                    "show".to_string()
+                                                },
+                                            },
+                                        );
+                                        if !open_now {
                                             hk_state.sync_dock_window(&hk_app);
                                         }
-                                        2 => {
-                                            emit_vibe_toggled(&hk_app);
-                                        }
-                                        _ => {}
                                     }
+                                    _ => {}
                                 }
                             }
-                            thread::sleep(Duration::from_millis(150));
                         }
                         let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 1);
                         let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 2);
+                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 3);
                     }
                 });
 
@@ -551,6 +591,7 @@ pub fn run() {
             commands::get_taskbar_state,
             commands::open_windows_taskbar_settings,
             commands::open_windows_quick_panel,
+            commands::get_wallpaper_accent,
             commands::set_dock_content_width,
             commands::get_settings,
             commands::update_settings,
@@ -610,11 +651,20 @@ pub fn run() {
             commands::delete_work_layout,
             commands::apply_work_layout,
             commands::update_work_layout,
+            commands::update_work_layout_profile,
+            commands::remove_layout_window,
+            commands::set_work_layout_focus,
+            commands::duplicate_work_layout,
+            commands::create_template_work_layout,
+            commands::add_live_window_to_layout,
+            commands::set_work_layout_window_mode,
+            commands::clear_work_layout_windows,
             commands::pick_layout_paths,
             commands::add_layout_pins,
             commands::remove_layout_pin,
             commands::work_layout_drift,
             commands::toggle_layout_orbit,
+            commands::set_layout_orbit_studio,
             commands::layout_orbit_origin,
             commands::finish_layout_orbit,
             commands::quit_app,
@@ -633,8 +683,9 @@ pub fn run() {
                             let mut ds = state
                                 .dock_state
                                 .lock()
-                                .expect("SharedDockState lock poisoned");
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
                             let allow_dismiss = ds.panel_state.kind != "none"
+                                && ds.panel_state.kind != "settings"
                                 && ds
                                     .panel_shown_at
                                     .map(|t| t.elapsed() >= Duration::from_millis(500))
@@ -695,6 +746,14 @@ pub fn run() {
                 RunEvent::Exit => {
                     info!("Application exiting, stopping WindowTracker and watchers");
                     cursor_shutdown_exit.store(true, Ordering::SeqCst);
+                    let tid = hotkey_tid_exit.load(Ordering::SeqCst);
+                    if tid != 0 {
+                        use ::windows::Win32::Foundation::{LPARAM, WPARAM};
+                        use ::windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+                        unsafe {
+                            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                        }
+                    }
                     if let Some(comp) = app_handle.try_state::<Arc<CompanionManager>>() {
                         comp.stop();
                     }
@@ -730,7 +789,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                         let mut ds = state
                             .dock_state
                             .lock()
-                            .expect("SharedDockState lock poisoned");
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         ds.agent_center_open = !ds.agent_center_open;
                     }
                     state.sync_dock_window(app);
@@ -742,7 +801,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                         let mut ds = state
                             .dock_state
                             .lock()
-                            .expect("SharedDockState lock poisoned");
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         ds.manually_hidden = !ds.manually_hidden;
                     }
                     state.sync_dock_window(app);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bell, SlidersHorizontal, X } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
+import { useI18n } from "../../i18n/useI18n";
 import type { AgentSession, QuickNote, SystemMetrics, WeatherSnapshot } from "../../types/dock";
 
 interface TrayCenterProps {
@@ -26,6 +27,7 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
   onOpenAgents,
   onClose,
 }) => {
+  const { locale, t } = useI18n();
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -33,13 +35,13 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  const timeLabel = now.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
-  const dateLabel = now.toLocaleDateString("tr-TR", {
+  const timeLabel = now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const dateLabel = now.toLocaleDateString(locale, {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
-  const monthLabel = now.toLocaleDateString("tr-TR", { month: "long" });
+  const monthLabel = now.toLocaleDateString(locale, { month: "long" });
   const mondayIndex = (now.getDay() + 6) % 7;
   const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayIndex);
   const week = Array.from({ length: 7 }, (_, index) => {
@@ -47,7 +49,15 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
     day.setDate(weekStart.getDate() + index);
     return day;
   });
-  const weekNames = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
+  const weekNames = [
+    t("tray.weekMon"),
+    t("tray.weekTue"),
+    t("tray.weekWed"),
+    t("tray.weekThu"),
+    t("tray.weekFri"),
+    t("tray.weekSat"),
+    t("tray.weekSun"),
+  ];
 
   const alerts = sessions
     .filter((session) => session.status === "needs_approval" || session.status === "error")
@@ -55,8 +65,10 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
   const openNotes = notes.filter((note) => !note.done).slice(0, 3);
   const pendingCount = alerts.length + openNotes.length + (vibeActive ? 1 : 0);
   const chips = [
-    system.batteryPercent != null ? `${system.isCharging ? "Şarj" : "Pil"} ${Math.round(system.batteryPercent)}%` : "",
-    system.wifiConnected ? system.wifiSsid || "Ağ bağlı" : "Ağ yok",
+    system.batteryPercent != null
+      ? `${system.isCharging ? t("tray.charging") : t("tray.battery")} ${Math.round(system.batteryPercent)}%`
+      : "",
+    system.wifiConnected ? system.wifiSsid || t("tray.connected") : t("tray.offline"),
     weather.status === "ready" ? `${weather.city} ${Math.round(weather.temperatureC)}°` : "",
   ].filter(Boolean);
 
@@ -72,7 +84,7 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
           <div className="tray-time">{timeLabel}</div>
           <div className="tray-date">{dateLabel}</div>
         </div>
-        <button type="button" className="tray-close" onClick={onClose} aria-label="Kapat">
+        <button type="button" className="tray-close" onClick={onClose} aria-label={t("common.close")}>
           <X size={14} />
         </button>
       </div>
@@ -88,17 +100,17 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
       <div className="tray-actions">
         <button type="button" onClick={() => openShell("notifications")}>
           <Bell size={14} />
-          Bildirimler
+          {t("tray.notifications")}
         </button>
         <button type="button" onClick={() => openShell("quick-settings")}>
           <SlidersHorizontal size={14} />
-          Hızlı ayarlar
+          {t("tray.quickSettings")}
         </button>
       </div>
 
       <div className="tray-list">
         <div className="tray-section">
-          Bekleyen
+          {t("tray.focusItems")}
           {pendingCount > 0 && <span>{pendingCount}</span>}
         </div>
         {vibeActive && (
@@ -128,7 +140,7 @@ export const TrayCenter: React.FC<TrayCenterProps> = ({
             </span>
           </button>
         ))}
-        {pendingCount === 0 && <p className="tray-empty">Şu an bekleyen bir şey yok</p>}
+        {pendingCount === 0 && <p className="tray-empty">{t("tray.empty")}</p>}
       </div>
 
       <div className="tray-calendar">

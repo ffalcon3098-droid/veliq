@@ -7,6 +7,7 @@ pub mod icon_service;
 pub mod monitors;
 pub mod taskbar;
 pub mod tracking;
+pub mod wallpaper;
 
 use crate::settings::PinnedApp;
 use crate::windows::enumeration::extract_icon_for_exe;

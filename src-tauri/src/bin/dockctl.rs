@@ -242,12 +242,87 @@ fn run_mcp_stdio_server() {
     }
 }
 
+fn run_fetch_card() {
+    let app_data = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|p| p.join("com.veliq.dock"));
+    let settings: Option<Value> = app_data
+        .as_ref()
+        .and_then(|dir| std::fs::read_to_string(dir.join("dock_settings.json")).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+
+    let ping = send_pipe_message(&json!({ "op": "ping" }));
+    let running = ping
+        .as_ref()
+        .and_then(|v| v.get("ok"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let tasks_resp = send_pipe_message(&json!({ "op": "task_list" }));
+    let task_count = tasks_resp
+        .as_ref()
+        .and_then(|v| v.get("data"))
+        .and_then(|d| d.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+
+    let surface = settings
+        .as_ref()
+        .and_then(|s| s.get("studioSurface"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("parchment");
+    let theme = settings
+        .as_ref()
+        .and_then(|s| s.get("theme"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("dark-glass");
+    let accent = settings
+        .as_ref()
+        .and_then(|s| s.get("accentColor"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("atelier-plum");
+    let lang = settings
+        .as_ref()
+        .and_then(|s| s.get("language"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("en");
+
+    let trunc32 = |s: &str| -> String {
+        let count = s.chars().count();
+        if count <= 32 {
+            s.to_string()
+        } else {
+            let mut out: String = s.chars().take(29).collect();
+            out.push_str("...");
+            out
+        }
+    };
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows-host".into());
+    println!("╭──────────────────────────────────────────────╮");
+    println!("│  veliq. Atelier Status Card                  │");
+    println!("├──────────────────────────────────────────────┤");
+    println!("│  Host     : {:<32} │", trunc32(&host));
+    println!(
+        "│  Daemon   : {:<32} │",
+        if running { "online (named pipe)" } else { "offline" }
+    );
+    println!("│  Surface  : {:<32} │", trunc32(surface));
+    println!("│  Dock     : {:<32} │", trunc32(theme));
+    println!("│  Accent   : {:<32} │", trunc32(accent));
+    println!("│  Language : {:<32} │", trunc32(lang));
+    println!("│  Tasks    : {:<32} │", task_count);
+    println!("╰──────────────────────────────────────────────╯");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("ping");
 
     if cmd == "mcp" {
         run_mcp_stdio_server();
+        return;
+    }
+    if cmd == "fetch" {
+        run_fetch_card();
         return;
     }
 

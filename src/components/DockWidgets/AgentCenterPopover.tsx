@@ -132,21 +132,25 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
     <div className="popover-body agent-center-body">
       <div className="agent-analytics-bar">
         <div className="agent-metric-chip">
-          <span className="agent-metric-k">Your Focus</span>
+          <span className="agent-metric-k">Focus</span>
           <span className="agent-metric-v">
             {formatDurationMinutes(analytics.userFocusSecondsToday)}
           </span>
         </div>
         <div className="agent-metric-chip">
-          <span className="agent-metric-k">Agent Work</span>
+          <span className="agent-metric-k">Agents</span>
           <span className="agent-metric-v">
             {formatDurationMinutes(analytics.agentWorkSecondsToday)}
           </span>
         </div>
         <div className="agent-metric-chip">
-          <span className="agent-metric-k">Active</span>
+          <span className="agent-metric-k">Status</span>
           <span className="agent-metric-v">
-            {analytics.workingCount}W / {analytics.needsApprovalCount}A
+            {analytics.needsApprovalCount > 0
+              ? `${analytics.needsApprovalCount} waiting`
+              : analytics.workingCount > 0
+              ? `${analytics.workingCount} coding`
+              : "Quiet"}
           </span>
         </div>
       </div>
@@ -164,14 +168,14 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
           className={`agent-tab-btn ${tab === "tasks" ? "is-active" : ""}`}
           onClick={() => setTab("tasks")}
         >
-          Tasks ({tasks.filter((t) => !t.done).length})
+          Checklist ({tasks.filter((t) => !t.done).length})
         </button>
         <button
           type="button"
           className={`agent-tab-btn ${tab === "hooks" ? "is-active" : ""}`}
           onClick={() => setTab("hooks")}
         >
-          Hooks ({hookStatuses.filter((h) => h.installed).length})
+          Connect ({hookStatuses.filter((h) => h.installed).length})
         </button>
       </div>
 
@@ -180,11 +184,18 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
           {sessions.length === 0 ? (
             <div className="agent-empty">
               <Bot size={20} className="widget-accent-cyan" />
-              <span>No active AI agent events yet.</span>
+              <span>Workspace is quiet right now.</span>
               <span className="settings-hint">
-                Enable hooks in the Hooks tab or send events via{" "}
-                <code>dockctl emit</code>.
+                Start Claude Code, Cursor, Codex, or Antigravity — or connect 1-click hooks.
               </span>
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() => setTab("hooks")}
+              >
+                <Plug size={11} />
+                <span>Connect AI CLI</span>
+              </button>
             </div>
           ) : (
             sessions.map((s) => (
@@ -208,9 +219,9 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
 
                 <div className="agent-session-project">
                   <FolderGit2 size={11} />
-                  <span>{s.projectName ?? "Unbound Workspace"}</span>
+                  <span>{s.projectName ?? "Workspace"}</span>
                   <span className="agent-confidence-tag">
-                    {s.statusConfidence} · {formatAge(s.lastEventAt)}
+                    {formatAge(s.lastEventAt)}
                   </span>
                 </div>
 
@@ -226,7 +237,8 @@ export const AgentCenterPopover: React.FC<AgentCenterPopoverProps> = ({
                       onFocusWorkspace(s.workspacePath, s.provider)
                     }
                   >
-                    <ExternalLink size={11} /> Focus Window
+                    <ExternalLink size={11} />
+                    <span>Open IDE</span>
                   </button>
                   <button
                     type="button"

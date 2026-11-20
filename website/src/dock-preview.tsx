@@ -2,13 +2,40 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DockShellView, type DockShellState } from '../../src/components/DockShell/DockShell';
 import { DEFAULT_SETTINGS } from '../../src/hooks/useDockState';
-import type { ActivePopover } from '../../src/types/dock';
+import type {
+  ActivePopover,
+  AppGroupingMode,
+  DockZoneLayout,
+} from '../../src/types/dock';
 import { AgentCenterPopover } from '../../src/components/DockWidgets/AgentCenterPopover';
 import '../../src/styles/dock.css';
 import './dock-preview.css';
 import { useDemoWorkspace } from './demo-workspace';
 
-const settings = { ...DEFAULT_SETTINGS, theme: "midnight-glass" as const, iconSize: 38, enabledWidgets: ['agents', 'git', 'pomodoro'] };
+const ZONE_PRESETS: Record<'classic' | 'balanced' | 'centered', DockZoneLayout> = {
+  classic: {
+    left: ['start', 'apps'],
+    center: [],
+    right: ['agents', 'widgets', 'layouts', 'clock', 'settings'],
+  },
+  balanced: {
+    left: ['start', 'agents'],
+    center: ['apps'],
+    right: ['widgets', 'layouts', 'clock', 'settings'],
+  },
+  centered: {
+    left: ['agents', 'widgets'],
+    center: ['start', 'apps'],
+    right: ['layouts', 'clock', 'settings'],
+  },
+};
+
+const baseSettings = {
+  ...DEFAULT_SETTINGS,
+  theme: 'midnight-glass' as const,
+  iconSize: 38,
+  enabledWidgets: ['agents', 'git', 'ports', 'pomodoro'],
+};
 const ignore = () => {};
 const appNames = ['Editor', 'Terminal', 'Browser', 'Files'];
 
@@ -16,11 +43,18 @@ function Preview() {
   const { agents, telemetry, running, finished, runTests } = useDemoWorkspace();
   const [active, setActive] = useState(0);
   const [panel, setPanel] = useState<ActivePopover>(null);
+  const [zonePreset, setZonePreset] = useState<'classic' | 'balanced' | 'centered'>('classic');
+  const [appGrouping, setAppGrouping] = useState<AppGroupingMode>('combined');
   const [selectedAgent, setSelectedAgent] = useState(agents.sessions[0].id);
   const [message, setMessage] = useState('');
+  const settings = {
+    ...baseSettings,
+    dockLayout: ZONE_PRESETS[zonePreset],
+    appGrouping,
+  };
   const apps = appNames.map((appName, index) => ({
     appKey: appName, appName, exePath: '', iconDataUrl: '/dock-app-' + appName.toLowerCase() + '.png',
-    isActive: index === active, isPinned: false,
+    isActive: index === active, isPinned: index < 2,
     windows: [{ hwnd: index + 1, pid: 0, title: appName, appKey: appName, appName,
       exePath: '', isMinimized: false, isActive: index === active }],
   }));
@@ -80,6 +114,28 @@ function Preview() {
   return (
     <div className="preview">
       <div className="preview-label">ATLAS <span>Demo workspace</span></div>
+      <div className="preview-zone-bar" role="group" aria-label="Edit Dock preview">
+        {(['classic', 'balanced', 'centered'] as const).map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            aria-pressed={zonePreset === preset}
+            className={zonePreset === preset ? 'is-active' : ''}
+            onClick={() => setZonePreset(preset)}
+          >
+            {preset[0].toUpperCase() + preset.slice(1)}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-pressed={appGrouping === 'split'}
+          className={appGrouping === 'split' ? 'is-active' : ''}
+          onClick={() => setAppGrouping((g) => (g === 'split' ? 'combined' : 'split'))}
+          title="Split pinned and open apps"
+        >
+          Split Apps
+        </button>
+      </div>
       <div className="demo-dock-panel" key={panel}>
         {panel === null && <section key={active} aria-label={apps[active].appName} className="demo-window">
           <div className="demo-window-title">
@@ -116,6 +172,19 @@ function Preview() {
         {panel === 'git' && <><strong>Git · Atlas</strong><p>{telemetry.git?.branch}</p>
           <p>{telemetry.git?.dirtyCount} changed files · {telemetry.git?.ahead} ahead</p>
           {finished && <p>New: test-report.json · Claude Code is waiting for review.</p>}</>}
+        {panel === 'ports' && <><strong>Dev Port Radar · {telemetry.ports.lanIp}</strong>
+          <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+            {telemetry.ports.ports.map((p) => (
+              <div key={p.port} className="agent-port-row" style={{ background: '#eee6ef', borderColor: '#c9bad4', color: '#322447' }}>
+                <div className="agent-port-info">
+                  <span className="port-live-dot" aria-hidden="true" />
+                  <strong style={{ fontFamily: 'ui-monospace, monospace' }}>:{p.port}</strong>
+                  <span>{p.processName}</span>
+                </div>
+                <span style={{ fontSize: 10, color: '#584079', fontWeight: 600 }}>Open · Copy · Stop</span>
+              </div>
+            ))}
+          </div></>}
         {panel === 'pomodoro' && <><strong>Focus timer</strong><p>25 minute focus session</p></>}
         {panel === 'calendar' && <><strong>Calendar</strong><p>{new Date().toLocaleDateString(undefined, { dateStyle: 'full' })}</p></>}
       </div>
@@ -126,6 +195,36 @@ function Preview() {
 }
 
 document.body.classList.toggle('editorial-preview', new URLSearchParams(location.search).get('scene') === 'editorial');
+const DEMO_HOOKS = [
+  {
+    provider: 'claude-code',
+    displayName: 'Claude Code',
+    configPath: '~/.claude/settings.json',
+    configExists: true,
+    installed: true,
+    supportsApproval: true,
+    notes: 'Inline approvals & live task stream',
+  },
+  {
+    provider: 'cursor',
+    displayName: 'Cursor',
+    configPath: '~/.cursor/hooks.json',
+    configExists: true,
+    installed: true,
+    supportsApproval: false,
+    notes: 'Session status & workspace focus',
+  },
+  {
+    provider: 'codex',
+    displayName: 'Codex CLI',
+    configPath: '~/.codex/config.toml',
+    configExists: true,
+    installed: false,
+    supportsApproval: false,
+    notes: 'Notify hook + dockctl bridge',
+  },
+];
+
 function AgentPreview() {
   const { agents } = useDemoWorkspace();
   const [notice, setNotice] = useState('');
@@ -134,7 +233,7 @@ function AgentPreview() {
     <main className="agent-preview-surface">
       <h1>Agent Center</h1>
       <p>Interactive demo · Atlas</p>
-      <AgentCenterPopover agentSnapshot={agents} hookStatuses={[]}
+      <AgentCenterPopover agentSnapshot={agents} hookStatuses={DEMO_HOOKS}
         onFocusWorkspace={requiresHost} onDismissSession={requiresHost}
         onAddTask={requiresHost} onToggleTask={requiresHost} onDeleteTask={requiresHost}
         onInstallHook={requiresHost} onUninstallHook={requiresHost}/>
