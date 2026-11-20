@@ -1172,6 +1172,16 @@ body {
   color: #754716;
 }
 
+.beta-pill.is-live {
+  background: #e2f1e7;
+  color: #1f5c39;
+}
+
+.release-bottom code {
+  font-size: 11px;
+  word-break: break-all;
+}
+
 .hero-dock-wallpaper {
   position: relative;
   min-height: 310px;

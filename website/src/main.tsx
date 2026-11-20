@@ -1366,19 +1366,19 @@ function Download() {
         </div>
         <Eyebrow>VELIQ FOR WINDOWS</Eyebrow>
         <h1>
-          Your workspace
+          Download VELIQ
           <br />
-          is almost <span>ready.</span>
+          for <span>Windows.</span>
         </h1>
         <p>
-          VELIQ is in pre-release. A stable Windows installer has not been approved for public download yet. We&apos;ll publish the official release link here once ready.
+          Version 0.2.0 Atelier Edition is ready for Windows 10 &amp; 11 (x64). Includes the 3-zone Edit Dock, orbital Macro Ring, Atelier surfaces, Vibe Agent Center, and local LAN Companion.
         </p>
         <div className="release-card">
           <div className="release-top">
-            <span className="beta-pill">
-              <i /> PUBLIC RELEASE PENDING
+            <span className="beta-pill is-live">
+              <i /> v0.2.0 · READY FOR WINDOWS
             </span>
-            <span>Windows 10 / 11</span>
+            <span>Windows 10 / 11 · x64</span>
           </div>
           <div className="release-line">
             <div className="release-platform">
@@ -1386,19 +1386,30 @@ function Download() {
                 <Monitor />
               </span>
               <span>
-                <b>VELIQ for Windows</b>
-                <small>Stable installer · release details pending</small>
+                <b>VELIQ for Windows (NSIS Setup)</b>
+                <small>v0.2.0 · veliq_0.2.0_x64-setup.exe · 5.85 MB</small>
               </span>
             </div>
-            <button className="button disabled-button" disabled aria-disabled="true">
-              Not available yet <ArrowDownToLine size={15} />
-            </button>
+            <a
+              className="button"
+              href="/downloads/veliq_0.2.0_x64-setup.exe"
+              download="veliq_0.2.0_x64-setup.exe"
+            >
+              Download .exe (5.85 MB) <ArrowDownToLine size={15} aria-hidden="true" />
+            </a>
           </div>
           <div className="release-bottom">
             <span>
-              <Shield size={13} /> Official installer link will appear here
+              <Shield size={13} aria-hidden="true" /> SHA-256:{' '}
+              <code>569c37a47c5a0974dbfe66d29a2a97e98571c4d5619ea58c979418413b440bf6</code>
             </span>
-            <span>Version &amp; checksums will appear here</span>
+            <a
+              className="text-link"
+              href="/downloads/veliq_0.2.0_x64_en-US.msi"
+              download="veliq_0.2.0_x64_en-US.msi"
+            >
+              Windows Installer (.msi · 8.34 MB)
+            </a>
           </div>
         </div>
         <SiteLink href="/docs" className="arrow-link">
@@ -1406,13 +1417,13 @@ function Download() {
         </SiteLink>
         <div className="download-assurance">
           <span>
-            <CheckCircle2 /> No subscription
+            <CheckCircle2 /> Free &amp; local-first
           </span>
           <span>
-            <CheckCircle2 /> No account for local use
+            <CheckCircle2 /> No subscription or login
           </span>
           <span>
-            <CheckCircle2 /> No ads
+            <CheckCircle2 /> WebView2 &amp; Dock CLI bundled
           </span>
         </div>
       </section>
@@ -1534,8 +1545,8 @@ const pageInfo: Record<string, { title: string; description: string }> = {
     description: 'Pair a phone or tablet browser with your VELIQ Windows host over your local Wi-Fi.',
   },
   '/download': {
-    title: 'Download VELIQ for Windows',
-    description: 'Check the official VELIQ Windows release status.',
+    title: 'Download VELIQ v0.2.0 for Windows',
+    description: 'Download VELIQ v0.2.0 for Windows 10 and Windows 11 (.exe and .msi installers) with SHA-256 verification.',
   },
   '/docs': {
     title: 'Documentation — Get Started with VELIQ',

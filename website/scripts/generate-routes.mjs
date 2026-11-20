@@ -8,7 +8,7 @@ const routes = {
   features: ['Features — Edit Dock, Macro Ring & Atelier Studio | VELIQ', 'Explore 3-Zone Edit Dock, orbital Macro Ring (0-8), Timeline Atelier surfaces, Wallpaper Accent extraction, and EN/TR/ES/DE localization.'],
   'agent-center': ['Vibe Agent Center — Monitor AI CLIs & Dev Ports | VELIQ', 'Streamlined Vibe, Workspace, and Connect tabs with Deep Vibe Focus, live Dev Port Radar, dockctl fetch cards, and 1-click CLI hooks.'],
   companion: ['VELIQ Companion — Your Phone, In the Loop', 'Pair a phone or tablet browser with your VELIQ Windows host over HTTPS/WSS on your local network.'],
-  download: ['Download VELIQ for Windows', 'Check the official VELIQ Windows release status. Public installer availability will be announced here.'],
+  download: ['Download VELIQ v0.2.0 for Windows', 'Download the official VELIQ v0.2.0 Windows 10 & 11 installer (.exe and .msi) with SHA-256 verification.'],
   docs: ['Documentation — Shortcuts, Edit Dock & Hooks | VELIQ', 'Windows installation, 3-zone Edit Dock, Macro Ring shortcuts, Atelier Timeline, AI CLI hooks, dockctl fetch, and companion pairing.'],
   changelog: ['Changelog — VELIQ', 'Official VELIQ product release notes and Atelier milestones.'],
   privacy: ['Privacy — VELIQ', 'Learn how VELIQ’s local-first desktop app and companion handle workspace data.'],
