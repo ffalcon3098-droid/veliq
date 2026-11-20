@@ -1,0 +1,27 @@
+.phone-embed { color-scheme: dark; scrollbar-color: #65628b #10162a; scrollbar-width: thin; }
+html:has(.phone-embed) { color-scheme: dark; scrollbar-color: #65628b #10162a; scrollbar-width: thin; }
+.phone-embed .cmp-shell { padding: 6px; }
+.phone-embed .cmp-pair-card { padding: 9px; gap: 8px; margin-top: 0; }
+.phone-embed .cmp-card-title { font-size: 11px; }
+.phone-embed .cmp-muted { font-size: 10px; }
+.phone-embed .cmp-input, .phone-embed .cmp-select, .phone-embed .cmp-btn { padding: 6px; font-size: 11px; }
+.phone-embed :focus-visible { outline: 2px solid #cabaff; outline-offset: 1px; }
+
+:root, html:has(.phone-embed) {
+  color-scheme: light;
+  --bg: #f6f1e7;
+  --surface: #fffbf4;
+  --surface-elev: #ede4ee;
+  --border: #cfc4ce;
+  --text: #292638;
+  --muted: #5d5265;
+  scrollbar-color: #9585a4 #f1e9dd;
+}
+.phone-embed { color-scheme: light; scrollbar-color: #9585a4 #f1e9dd; }
+.cmp-input,.cmp-select,.cmp-textarea { background: #f9f4ed; }
+.cmp-btn-primary { background: #51436f; color: #fffaf2; border-color: #51436f; }
+
+.phone-embed .cmp-topbar { padding: 8px; gap: 6px; flex-wrap: wrap; }
+.phone-embed .cmp-brand strong { font-size: 12px; }
+.phone-embed .cmp-mode-nav { flex-wrap: wrap; }
+.phone-embed .cmp-card { min-width: 0; padding: 8px; }

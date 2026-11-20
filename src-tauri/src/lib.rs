@@ -383,7 +383,16 @@ pub fn run() {
 
                         // Tail configured log (defaulting to veliq's own dock.log) every ~3s when enabled or Edge Panel open
                         if (logs_enabled || edge_open) && (tick % 2 == 0) {
-                            let log_target = if !tracked_log.trim().is_empty() {
+                            let allowed_roots: Vec<std::path::PathBuf> = widget_state
+                                .agent_store
+                                .snapshot()
+                                .map(|s| s.projects)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|p| std::path::PathBuf::from(p.workspace_path))
+                                .chain(std::iter::once(widget_state.app_data_dir.clone()))
+                                .collect();
+                            let log_target = if commands::is_safe_log_path(&tracked_log, &allowed_roots) {
                                 tracked_log
                             } else {
                                 widget_state.app_data_dir.join("dock.log").to_string_lossy().to_string()
@@ -530,8 +539,11 @@ pub fn run() {
             commands::activate_window,
             commands::minimize_window,
             commands::close_window,
+            commands::snap_window,
+            commands::capture_window_preview,
             commands::launch_app,
             commands::open_start_menu,
+            commands::open_shell_view,
             commands::pin_app,
             commands::unpin_app,
             commands::reorder_pinned_apps,
@@ -598,6 +610,9 @@ pub fn run() {
             commands::delete_work_layout,
             commands::apply_work_layout,
             commands::update_work_layout,
+            commands::pick_layout_paths,
+            commands::add_layout_pins,
+            commands::remove_layout_pin,
             commands::work_layout_drift,
             commands::toggle_layout_orbit,
             commands::layout_orbit_origin,
@@ -621,9 +636,9 @@ pub fn run() {
                                 .expect("SharedDockState lock poisoned");
                             let allow_dismiss = ds.panel_state.kind != "none"
                                 && ds
-                                    .panel_opened_at
-                                    .map(|t| t.elapsed() >= Duration::from_millis(220))
-                                    .unwrap_or(true);
+                                    .panel_shown_at
+                                    .map(|t| t.elapsed() >= Duration::from_millis(500))
+                                    .unwrap_or(false);
                             if allow_dismiss {
                                 let prev_kind = ds.panel_state.kind.clone();
                                 let prev_pop = ds.panel_state.popover_id.clone();
@@ -636,6 +651,7 @@ pub fn run() {
                                     source_label: ds.panel_state.source_label.clone(),
                                 };
                                 ds.panel_opened_at = None;
+                                ds.panel_shown_at = None;
                                 Some(ds.panel_state.clone())
                             } else {
                                 None
@@ -658,6 +674,7 @@ pub fn run() {
                             .lock()
                             .map(|ds| {
                                 ds.layout_orbit_open
+                                    && !ds.layout_picker_open
                                     && ds
                                         .layout_orbit_opened_at
                                         .map(|opened| opened.elapsed() >= Duration::from_millis(1400))
@@ -740,7 +757,6 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "quit" => {
-                cleanup_main_runtime();
                 if let Some(state) = app.try_state::<Arc<AppState>>() {
                     if let Ok(mut guard) = state.tracker.lock() {
                         if let Some(mut tracker) = guard.take() {
@@ -748,6 +764,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                         }
                     }
                 }
+                cleanup_main_runtime();
                 app.exit(0);
             }
             _ => {}

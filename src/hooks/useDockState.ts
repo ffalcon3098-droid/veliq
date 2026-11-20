@@ -12,6 +12,7 @@ import type {
   CompanionDeviceInfo,
   CompanionHostStatus,
   DeviceRole,
+  DockFolder,
   DockSettings,
   DockSnapshot,
   MacroExecResult,
@@ -73,8 +74,10 @@ export const DEFAULT_SETTINGS: DockSettings = {
   companionPort: 47832,
   companionMdnsEnabled: true,
   companionAllowRemoteApprovals: false,
+  companionOffload: false,
   enabledWidgets: ["agents", "system", "weather", "media", "pomodoro", "notes"],
   pinnedApps: [],
+  appFolders: [],
 };
 
 const DEFAULT_PANEL: PanelState = {
@@ -225,10 +228,13 @@ export function useDockState() {
   useEffect(() => {
     if (!isPrimaryDockHost) return;
     ambientEngine.apply(vibeActive ? ambientPreset : "off", ambientVolume);
+  }, [isPrimaryDockHost, vibeActive, ambientPreset, ambientVolume]);
+
+  useEffect(() => {
     return () => {
       ambientEngine.stop();
     };
-  }, [isPrimaryDockHost, vibeActive, ambientPreset, ambientVolume]);
+  }, []);
 
   useEffect(() => {
     if (!vibeActive) return;
@@ -355,90 +361,125 @@ export function useDockState() {
         setMacros(initialMacros);
         setVibeSeconds(initialSettings.vibePresetMinutes * 60);
 
-        const unlistenWin = await dockBridge.onWindowsUpdated((next) => {
-          if (mounted) setSnapshot(next);
-        });
-        const unlistenSettings = await dockBridge.onSettingsUpdated((next) => {
-          if (mounted) setSettings(next);
-        });
-        const unlistenWidgets = await dockBridge.onWidgetsUpdated((next) => {
-          if (mounted) setTelemetry(next);
-        });
-        const unlistenPanel = await dockBridge.onPanelChanged((next) => {
-          if (mounted) setPanelState(next);
-        });
-        const unlistenAgents = await dockBridge.onAgentsUpdated((next) => {
-          if (mounted) setAgentSnapshot(next);
-        });
-        const unlistenNotes = await dockBridge.onNotesUpdated((next) => {
-          if (mounted) setNotes(next);
-        });
-        const unlistenSnips = await dockBridge.onSnippetsUpdated((next) => {
-          if (mounted) setSnippets(next);
-        });
-        const unlistenHooks = await dockBridge.onHooksUpdated((next) => {
-          if (mounted) setHookStatuses(next);
-        });
-        const unlistenVibeSync = await listen<{
-          active: boolean;
-          seconds: number;
-          ambient: AmbientPreset;
-          volume: number;
-        }>("dock://vibe-sync", (ev) => {
-          if (!mounted) return;
-          setVibeActive(ev.payload.active);
-          setVibeSeconds(ev.payload.seconds);
-          setAmbientPreset(ev.payload.ambient);
-          setAmbientVolume(ev.payload.volume);
-        });
-        const unlistenPomoSync = await listen<{
-          running: boolean;
-          seconds: number;
-          presetMins: number;
-        }>("dock://pomodoro-sync", (ev) => {
-          if (!mounted) return;
-          setPomodoroRunning(ev.payload.running);
-          setPomodoroSeconds(ev.payload.seconds);
-          setPomodoroPresetMins(ev.payload.presetMins);
-        });
-        const unlistenLiveReq = await listen("dock://request-live-sync", () => {
-          if (!mounted || !isPrimaryDockHost) return;
-          emit("dock://vibe-sync", vibeRef.current).catch(() => {});
-          emit("dock://pomodoro-sync", pomoRef.current).catch(() => {});
-        });
-        const unlistenVibeHotkey = await dockBridge.onVibeToggled(() => {
-          if (!mounted || !isPrimaryDockHost) return;
-          const s = settingsRef.current;
-          const cur = vibeRef.current;
-          const next = !cur.active;
-          const mins = s.vibePresetMinutes;
-          const nextSecs = next ? mins * 60 : cur.seconds;
-          const nextAmbient =
-            next && cur.ambient === "off" ? "brown" : cur.ambient;
-          setVibeActive(next);
-          setVibeSeconds(nextSecs);
-          setAmbientPreset(nextAmbient);
-          if (next && s.vibeMinimizeDistractions) {
-            dockBridge.minimizeDistractionsForVibe().catch(() => {});
+        const register = async (promise: Promise<() => void>) => {
+          const fn = await promise;
+          if (!mounted) {
+            fn();
+            return;
           }
-          if (!next && cur.seconds < mins * 60) {
-            const elapsed = mins * 60 - cur.seconds;
-            if (elapsed >= 30) {
-              dockBridge
-                .recordFocusSession(null, mins, elapsed, false)
-                .catch(() => {});
+          unlistenFns.push(fn);
+        };
+
+        await register(
+          dockBridge.onWindowsUpdated((next) => {
+            if (mounted) setSnapshot(next);
+          })
+        );
+        await register(
+          dockBridge.onSettingsUpdated((next) => {
+            if (mounted) setSettings(next);
+          })
+        );
+        await register(
+          dockBridge.onWidgetsUpdated((next) => {
+            if (mounted) setTelemetry(next);
+          })
+        );
+        await register(
+          dockBridge.onPanelChanged((next) => {
+            if (mounted) setPanelState(next);
+          })
+        );
+        await register(
+          dockBridge.onAgentsUpdated((next) => {
+            if (mounted) setAgentSnapshot(next);
+          })
+        );
+        await register(
+          dockBridge.onNotesUpdated((next) => {
+            if (mounted) setNotes(next);
+          })
+        );
+        await register(
+          dockBridge.onSnippetsUpdated((next) => {
+            if (mounted) setSnippets(next);
+          })
+        );
+        await register(
+          dockBridge.onHooksUpdated((next) => {
+            if (mounted) setHookStatuses(next);
+          })
+        );
+        await register(
+          listen<{
+            active: boolean;
+            seconds: number;
+            ambient: AmbientPreset;
+            volume: number;
+          }>("dock://vibe-sync", (ev) => {
+            if (!mounted) return;
+            setVibeActive(ev.payload.active);
+            setVibeSeconds(ev.payload.seconds);
+            setAmbientPreset(ev.payload.ambient);
+            setAmbientVolume(ev.payload.volume);
+          })
+        );
+        await register(
+          listen<{
+            running: boolean;
+            seconds: number;
+            presetMins: number;
+          }>("dock://pomodoro-sync", (ev) => {
+            if (!mounted) return;
+            setPomodoroRunning(ev.payload.running);
+            setPomodoroSeconds(ev.payload.seconds);
+            setPomodoroPresetMins(ev.payload.presetMins);
+          })
+        );
+        await register(
+          listen("dock://request-live-sync", () => {
+            if (!mounted || !isPrimaryDockHost) return;
+            emit("dock://vibe-sync", vibeRef.current).catch(() => {});
+            emit("dock://pomodoro-sync", pomoRef.current).catch(() => {});
+          })
+        );
+        await register(
+          dockBridge.onVibeToggled(() => {
+            if (!mounted || !isPrimaryDockHost) return;
+            const s = settingsRef.current;
+            const cur = vibeRef.current;
+            const next = !cur.active;
+            const mins = s.vibePresetMinutes;
+            const nextSecs = next ? mins * 60 : cur.seconds;
+            const nextAmbient =
+              next && cur.ambient === "off" ? "brown" : cur.ambient;
+            setVibeActive(next);
+            setVibeSeconds(nextSecs);
+            setAmbientPreset(nextAmbient);
+            if (next && s.vibeMinimizeDistractions) {
+              dockBridge.minimizeDistractionsForVibe().catch(() => {});
             }
-          }
-          emit("dock://vibe-sync", {
-            active: next,
-            seconds: nextSecs,
-            ambient: nextAmbient,
-            volume: cur.volume,
-          }).catch(() => {});
-        });
-        const unlistenEyedropper = await dockBridge.onEyedropperPreview((c) => {
-          if (mounted) setPickedColor(c);
-        });
+            if (!next && cur.seconds < mins * 60) {
+              const elapsed = mins * 60 - cur.seconds;
+              if (elapsed >= 30) {
+                dockBridge
+                  .recordFocusSession(null, mins, elapsed, false)
+                  .catch(() => {});
+              }
+            }
+            emit("dock://vibe-sync", {
+              active: next,
+              seconds: nextSecs,
+              ambient: nextAmbient,
+              volume: cur.volume,
+            }).catch(() => {});
+          })
+        );
+        await register(
+          dockBridge.onEyedropperPreview((c) => {
+            if (mounted) setPickedColor(c);
+          })
+        );
         const layoutFile = await dockBridge.listWorkLayouts().catch(() => null);
         if (mounted && layoutFile) {
           const active = layoutFile.layouts.find((layout) => layout.id === layoutFile.activeId);
@@ -452,41 +493,28 @@ export function useDockState() {
             setWorkLayout(notice);
           }
         }
-        const unlistenLayout = await dockBridge.onWorkLayout((notice) => {
-          if (!mounted) return;
-          workLayoutRef.current = notice;
-          setWorkLayout(notice);
-        });
-        const unlistenCompanion = await dockBridge.onCompanionUpdated(async () => {
-          if (!mounted) return;
-          const [st, devs, pairs, audit] = await Promise.all([
-            dockBridge.getCompanionStatus().catch(() => null),
-            dockBridge.listCompanionDevices().catch(() => null),
-            dockBridge.listCompanionPendingPairs().catch(() => null),
-            dockBridge.getAuditLogs().catch(() => null),
-          ]);
-          if (!mounted) return;
-          if (st) setCompanionStatus(st);
-          if (devs) setCompanionDevices(devs);
-          if (pairs) setPendingPairs(pairs);
-          if (audit) setAuditLogs(audit);
-        });
-        unlistenFns.push(
-          unlistenWin,
-          unlistenSettings,
-          unlistenWidgets,
-          unlistenPanel,
-          unlistenAgents,
-          unlistenNotes,
-          unlistenSnips,
-          unlistenHooks,
-          unlistenVibeSync,
-          unlistenPomoSync,
-          unlistenLiveReq,
-          unlistenVibeHotkey,
-          unlistenEyedropper,
-          unlistenCompanion,
-          unlistenLayout
+        await register(
+          dockBridge.onWorkLayout((notice) => {
+            if (!mounted) return;
+            workLayoutRef.current = notice;
+            setWorkLayout(notice);
+          })
+        );
+        await register(
+          dockBridge.onCompanionUpdated(async () => {
+            if (!mounted) return;
+            const [st, devs, pairs, audit] = await Promise.all([
+              dockBridge.getCompanionStatus().catch(() => null),
+              dockBridge.listCompanionDevices().catch(() => null),
+              dockBridge.listCompanionPendingPairs().catch(() => null),
+              dockBridge.getAuditLogs().catch(() => null),
+            ]);
+            if (!mounted) return;
+            if (st) setCompanionStatus(st);
+            if (devs) setCompanionDevices(devs);
+            if (pairs) setPendingPairs(pairs);
+            if (audit) setAuditLogs(audit);
+          })
         );
         if (!isPrimaryDockHost) {
           emit("dock://request-live-sync", {}).catch(() => {});
@@ -565,6 +593,27 @@ export function useDockState() {
     [showTransientStatus]
   );
 
+  const snapWindow = useCallback(
+    async (hwnd: number, side: "left" | "right" | "maximize") => {
+      try {
+        await dockBridge.snapWindow(hwnd, side);
+      } catch (err) {
+        showTransientStatus(
+          err instanceof Error ? err.message : "Failed to snap window"
+        );
+      }
+    },
+    [showTransientStatus]
+  );
+
+  const captureWindowPreview = useCallback(async (hwnd: number) => {
+    try {
+      return await dockBridge.captureWindowPreview(hwnd);
+    } catch {
+      return null;
+    }
+  }, []);
+
   const closePanel = useCallback(async () => {
     await dockBridge.openPanel("none");
   }, []);
@@ -633,21 +682,52 @@ export function useDockState() {
   );
 
   const reorderPinned = useCallback(
-    async (sourceKey: string, targetKey: string) => {
-      if (sourceKey === targetKey) return;
-      const pinnedKeys = settings.pinnedApps.map((p) => p.appKey.toLowerCase());
-      const srcIdx = pinnedKeys.indexOf(sourceKey.toLowerCase());
-      const dstIdx = pinnedKeys.indexOf(targetKey.toLowerCase());
+    async (
+      sourceKey: string,
+      targetKey: string,
+      place: "before" | "after" = "before"
+    ) => {
+      const srcNorm = sourceKey.toLowerCase();
+      const dstNorm = targetKey.toLowerCase();
+      if (srcNorm === dstNorm) return;
+
+      let currentPinned = settingsRef.current.pinnedApps;
+      const ensurePinned = async (key: string) => {
+        if (currentPinned.some((p) => p.appKey.toLowerCase() === key)) return;
+        const appGroup = snapshot.apps.find((a) => a.appKey.toLowerCase() === key);
+        if (!appGroup || !appGroup.exePath) return;
+        try {
+          const updated = await dockBridge.pinApp({
+            appKey: appGroup.appKey,
+            appName: appGroup.appName,
+            exePath: appGroup.exePath,
+          });
+          currentPinned = updated.pinnedApps;
+          setSettings(updated);
+        } catch {
+          // ignore unpinnable non-exe items
+        }
+      };
+
+      await ensurePinned(srcNorm);
+      await ensurePinned(dstNorm);
+
+      const pinnedKeys = currentPinned.map((p) => p.appKey.toLowerCase());
+      const srcIdx = pinnedKeys.indexOf(srcNorm);
+      let dstIdx = pinnedKeys.indexOf(dstNorm);
       if (srcIdx < 0 || dstIdx < 0) return;
 
       const nextOrder = [...pinnedKeys];
       const [moved] = nextOrder.splice(srcIdx, 1);
-      nextOrder.splice(dstIdx, 0, moved);
+      dstIdx = nextOrder.indexOf(dstNorm);
+      if (dstIdx < 0) return;
+      const insertAt = place === "after" ? dstIdx + 1 : dstIdx;
+      nextOrder.splice(insertAt, 0, moved);
 
       const updated = await dockBridge.reorderPinnedApps(nextOrder);
       setSettings(updated);
     },
-    [settings.pinnedApps]
+    [snapshot.apps]
   );
 
   const launchApp = useCallback(
@@ -1230,6 +1310,104 @@ export function useDockState() {
     [showTransientStatus]
   );
 
+  const openFolder = useCallback(
+    async (folderId: string) => {
+      try {
+        await dockBridge.openPanel("folder", folderId);
+      } catch (err) {
+        showTransientStatus(err instanceof Error ? err.message : "Klasör açılamadı");
+      }
+    },
+    [showTransientStatus]
+  );
+
+  const createAppFolder = useCallback(
+    async (name: string, appKeys: string[]) => {
+      const s = settingsRef.current;
+      const existing = s.appFolders ?? [];
+      const normKeys = Array.from(
+        new Set(appKeys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+      );
+      if (normKeys.length === 0) return null;
+      const keySet = new Set(normKeys);
+      const cleaned = existing
+        .map((f) => ({
+          ...f,
+          appKeys: f.appKeys.filter((k) => !keySet.has(k.toLowerCase())),
+        }))
+        .filter((f) => f.appKeys.length > 0);
+      const folder: DockFolder = {
+        id: `folder-${Date.now().toString(36)}`,
+        name: name.trim() || `Grup ${cleaned.length + 1}`,
+        color: "",
+        appKeys: normKeys,
+      };
+      await updateSettings({ ...s, appFolders: [...cleaned, folder] });
+      return folder;
+    },
+    [updateSettings]
+  );
+
+  const addAppToFolder = useCallback(
+    async (folderId: string, appKey: string) => {
+      const s = settingsRef.current;
+      const norm = appKey.trim().toLowerCase();
+      if (!norm) return;
+      const nextFolders = (s.appFolders ?? [])
+        .map((f) => {
+          const without = f.appKeys.filter((k) => k.toLowerCase() !== norm);
+          if (f.id === folderId) {
+            return { ...f, appKeys: [...without, norm] };
+          }
+          return { ...f, appKeys: without };
+        })
+        .filter((f) => f.appKeys.length > 0);
+      await updateSettings({ ...s, appFolders: nextFolders });
+    },
+    [updateSettings]
+  );
+
+  const removeAppFromFolder = useCallback(
+    async (folderId: string, appKey: string) => {
+      const s = settingsRef.current;
+      const norm = appKey.trim().toLowerCase();
+      const nextFolders = (s.appFolders ?? [])
+        .map((f) =>
+          f.id === folderId
+            ? { ...f, appKeys: f.appKeys.filter((k) => k.toLowerCase() !== norm) }
+            : f
+        )
+        .filter((f) => f.appKeys.length > 0);
+      await updateSettings({ ...s, appFolders: nextFolders });
+      if (!nextFolders.some((f) => f.id === folderId)) {
+        await dockBridge.openPanel("none").catch(() => {});
+      }
+    },
+    [updateSettings]
+  );
+
+  const renameAppFolder = useCallback(
+    async (folderId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const s = settingsRef.current;
+      const nextFolders = (s.appFolders ?? []).map((f) =>
+        f.id === folderId ? { ...f, name: trimmed } : f
+      );
+      await updateSettings({ ...s, appFolders: nextFolders });
+    },
+    [updateSettings]
+  );
+
+  const deleteAppFolder = useCallback(
+    async (folderId: string) => {
+      const s = settingsRef.current;
+      const nextFolders = (s.appFolders ?? []).filter((f) => f.id !== folderId);
+      await updateSettings({ ...s, appFolders: nextFolders });
+    },
+    [updateSettings]
+  );
+
   const saveMacrosList = useCallback(
     async (next: MacroTileConfig[]) => {
       const saved = await dockBridge.saveMacrosList(next);
@@ -1248,10 +1426,16 @@ export function useDockState() {
   const startOpen = panelState.kind === "start";
   const startFocusSearch = startOpen && panelState.popoverId === "search";
   const activePopover: ActivePopover =
-    panelState.kind === "popover" && panelState.popoverId !== "search" ? panelState.popoverId : null;
+    panelState.kind === "popover" && panelState.popoverId !== "search"
+      ? (panelState.popoverId as ActivePopover)
+      : null;
   const contextApp: AppGroup | null =
     panelState.kind === "context" && panelState.contextAppKey
       ? snapshot.apps.find((a) => a.appKey === panelState.contextAppKey) ?? null
+      : null;
+  const activeFolder: DockFolder | null =
+    panelState.kind === "folder" && panelState.popoverId
+      ? (settings.appFolders ?? []).find((f) => f.id === panelState.popoverId) ?? null
       : null;
 
   return {
@@ -1264,6 +1448,7 @@ export function useDockState() {
     startOpen,
     startFocusSearch,
     contextApp,
+    activeFolder,
     activePopover,
     telemetry,
     notes,
@@ -1292,11 +1477,19 @@ export function useDockState() {
     openDockMenu,
     openPanel,
     closePanel,
+    openFolder,
+    createAppFolder,
+    addAppToFolder,
+    removeAppFromFolder,
+    renameAppFolder,
+    deleteAppFolder,
     togglePin,
     reorderPinned,
     launchApp,
     focusWindow,
     closeWindow,
+    snapWindow,
+    captureWindowPreview,
     updateSettings,
     setSettingsOpen,
     setActivePopover,

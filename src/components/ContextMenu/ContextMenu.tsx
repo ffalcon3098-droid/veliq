@@ -77,7 +77,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           >
             <ExternalLink size={13} />
             <span>
-              {group.windows.length === 0 ? "Open" : "Launch New Window"}
+              {group.windows.length === 0 ? "Aç" : "Yeni pencere"}
             </span>
           </button>
         )}
@@ -91,7 +91,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           }}
         >
           {group.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-          <span>{group.isPinned ? "Unpin from Dock" : "Pin to Dock"}</span>
+          <span>{group.isPinned ? "Sabitlemeyi kaldır" : "Dock'a sabitle"}</span>
         </button>
       </div>
     </div>

@@ -44,6 +44,7 @@ pub struct CompanionHostStatus {
     pub mdns_active: bool,
     pub firewall: FirewallStatus,
     pub last_error: Option<String>,
+    pub active_device_count: usize,
 }
 
 pub struct CompanionManager {
@@ -92,7 +93,13 @@ impl CompanionManager {
     }
 
     pub fn status(&self) -> CompanionHostStatus {
-        self.status.lock().map(|g| g.clone()).unwrap_or_default()
+        let mut st = self.status.lock().map(|g| g.clone()).unwrap_or_default();
+        st.active_device_count = self
+            .active_ws_devices
+            .lock()
+            .map(|g| g.values().filter(|&&cnt| cnt > 0).count())
+            .unwrap_or(0);
+        st
     }
 
     pub fn broadcast_agents_changed(&self) {
@@ -266,6 +273,7 @@ impl CompanionManager {
                     mdns_active,
                     firewall,
                     last_error: None,
+                    active_device_count: 0,
                 };
             }
             info!(url = %bind_url, mdns_active, "Started encrypted Companion HTTPS/WSS host");

@@ -36,6 +36,9 @@ class ProceduralAmbientEngine {
     if (!AudioCtx) return;
 
     const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.001, ctx.currentTime);
     master.gain.linearRampToValueAtTime(clampedVol * 0.32, ctx.currentTime + 0.35);

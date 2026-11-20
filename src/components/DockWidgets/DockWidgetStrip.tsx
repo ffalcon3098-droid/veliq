@@ -205,9 +205,11 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             activePopover === "agents" ? "is-active" : ""
           } ${
             agentAnalytics.needsApprovalCount > 0
-              ? "is-needs-approval"
+              ? "is-needs-approval is-elevated"
               : agentAnalytics.workingCount > 0
-              ? "is-working"
+              ? "is-working is-elevated"
+              : agentAnalytics.errorCount > 0
+              ? "is-elevated"
               : totalAgents > 0
               ? "is-live-idle"
               : ""
@@ -513,7 +515,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
 
       {showMedia && (
         <div
-          className="widget-pill widget-media-pill"
+          className={`widget-pill widget-media-pill ${
+            media?.playing ? "is-media-playing is-elevated" : media?.active ? "is-media-active" : "is-media-idle"
+          }`}
           title={
             media?.active
               ? `${media.title}${media.artist ? ` — ${media.artist}` : ""}`
@@ -539,7 +543,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             onClick={() => onMediaControl("play_pause")}
             aria-label="Play or Pause"
           >
-            <Play size={12} />
+            {media?.playing ? <Pause size={12} /> : <Play size={12} />}
           </button>
           <button
             type="button"

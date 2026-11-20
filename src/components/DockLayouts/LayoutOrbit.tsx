@@ -16,6 +16,12 @@ interface SavedWindow {
   minimized?: boolean;
 }
 
+interface LayoutPin {
+  kind: string;
+  path: string;
+  label: string;
+}
+
 interface WorkLayout {
   id: string;
   name: string;
@@ -24,6 +30,7 @@ interface WorkLayout {
   focusTitle?: string;
   noteIds?: string[];
   windows?: SavedWindow[];
+  pins?: LayoutPin[];
 }
 
 interface WindowPreview {
@@ -62,6 +69,7 @@ interface LayoutApplyReport {
   placed: number;
   missing: number;
   launched: number;
+  opened: number;
   focusLabel: string;
 }
 
@@ -76,10 +84,11 @@ type Confirm =
 
 function detail(layout: WorkLayout): string {
   const windows = layout.windows?.length ?? 0;
+  const pins = layout.pins?.length ?? 0;
   const notes = layout.noteIds?.length ?? 0;
   const place = layout.focusLabel || layout.focusTitle;
   const focus = place ? ` · kaldığın yer ${place}` : "";
-  return `${windows} pencere · ${notes} not${focus}`;
+  return `${windows} pencere · ${pins} kayıt · ${notes} not${focus}`;
 }
 
 function windowLines(layout: WorkLayout): { key: string; text: string; focused: boolean }[] {
@@ -246,6 +255,8 @@ export const LayoutOrbit: React.FC = () => {
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<Editor>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [draftPins, setDraftPins] = useState<LayoutPin[]>([]);
+  const [siteDraft, setSiteDraft] = useState("");
   const closingRef = useRef(false);
   const editorRef = useRef(editor);
   const confirmRef = useRef(confirm);
@@ -304,8 +315,12 @@ export const LayoutOrbit: React.FC = () => {
     const pending = listen<{ phase: string }>("dock://layout-orbit", (event) => {
       if (event.payload.phase === "hide") close();
       if (event.payload.phase === "show") {
+        closingRef.current = false;
+        setClosing(false);
         setEntered(false);
-        requestAnimationFrame(() => setEntered(true));
+        requestAnimationFrame(() => {
+          if (alive) setEntered(true);
+        });
       }
     });
     return () => {
@@ -371,7 +386,12 @@ export const LayoutOrbit: React.FC = () => {
     if (!editor) return;
     try {
       if (editor.mode === "save") {
-        setFile(await invoke<WorkLayoutFile>("save_work_layout", { name: editor.value }));
+        setFile(await invoke<WorkLayoutFile>("save_work_layout", {
+          name: editor.value,
+          pins: draftPins.map(({ kind, path }) => ({ kind, path })),
+        }));
+        setDraftPins([]);
+        setSiteDraft("");
         setStatus("Masa kaydedildi");
       } else {
         setFile(await invoke<WorkLayoutFile>("rename_work_layout", { id: editor.id, name: editor.value }));
@@ -402,8 +422,68 @@ export const LayoutOrbit: React.FC = () => {
       setStatus(
         empty
           ? "Sabitler uygulandı. Pencere yok — sağ tıkla yaz."
-          : `${report.placed} yerine kondu · ${report.launched} açıldı · ${report.missing} yok${focus}`
+          : `${report.placed} yerine kondu · ${report.launched} program · ${report.opened} dosya · ${report.missing} yok${focus}`
       );
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const rememberPins = (pins: LayoutPin[]) => {
+    setDraftPins((current) => {
+      const next = [...current];
+      for (const pin of pins) {
+        if (next.some((item) => item.kind === pin.kind && item.path.toLowerCase() === pin.path.toLowerCase())) continue;
+        if (next.length >= 12) break;
+        next.push(pin);
+      }
+      return next;
+    });
+  };
+
+  const pickPins = async (kind: "file" | "folder" | "exe") => {
+    try {
+      const paths = await invoke<string[]>("pick_layout_paths", { kind });
+      if (paths.length === 0) return;
+      if (editor?.mode === "save") {
+        rememberPins(paths.map((path) => ({ kind, path, label: path.split(/[/\\]/).pop() || path })));
+        return;
+      }
+      if (!selected) return;
+      setFile(await invoke<WorkLayoutFile>("add_layout_pins", { id: selected.id, kind, paths }));
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const addSite = async () => {
+    const path = siteDraft.trim();
+    if (!path) return;
+    try {
+      if (editor?.mode === "save") {
+        rememberPins([{ kind: "site", path, label: path.replace(/^https?:\/\//i, "") }]);
+        setSiteDraft("");
+        return;
+      }
+      if (!selected) return;
+      setFile(await invoke<WorkLayoutFile>("add_layout_pins", { id: selected.id, kind: "site", paths: [path] }));
+      setSiteDraft("");
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const dropPin = async (index: number) => {
+    if (editor?.mode === "save") {
+      setDraftPins((pins) => pins.filter((_, item) => item !== index));
+      return;
+    }
+    if (!selected) return;
+    try {
+      setFile(await invoke<WorkLayoutFile>("remove_layout_pin", { id: selected.id, index }));
       setError("");
     } catch (err) {
       setError(String(err));
@@ -446,7 +526,7 @@ export const LayoutOrbit: React.FC = () => {
         title: confirm.name,
         detail:
           confirm.kind === "update"
-            ? "Şu anki pencereler, notlar ve odak yazılsın mı?"
+            ? "Pencereler ve odak yenilenir. Eklenen dosya ve programlar durur."
             : confirm.kind === "delete"
               ? "Bu düzen silinsin mi?"
               : "Açık masa son kayıttan farklı. Yine de geçilsin mi?",
@@ -454,17 +534,56 @@ export const LayoutOrbit: React.FC = () => {
     }
     if (selected) {
       const windows = selected.windows?.length ?? 0;
+      const pins = selected.pins?.length ?? 0;
       const notes = selected.noteIds?.length ?? 0;
       return {
         kicker: selected.id === RESUME_ID ? "Son kayıt" : file?.activeId === selected.id ? "Açık masa" : "Düzen",
         title: selected.name,
-        detail: status || `${windows} pencere · ${notes} not`,
+        detail: status || `${windows} pencere · ${pins} kayıt · ${notes} not`,
       };
     }
     if (hint) return { kicker: "Düzen", title: hint.split(" · ")[0] || hint, detail: hint.split(" · ").slice(1).join(" · ") };
     if (status) return { kicker: "Masa", title: active?.name || "Düzen", detail: status };
     return { kicker: "Çalışma düzeni", title: active?.name || "Düzenler", detail: active ? detail(active) : "Bir daire seç" };
   })();
+
+  const shownPins = editor?.mode === "save" ? draftPins : !editor && !confirm && selected ? selected.pins ?? [] : [];
+  const pinsUi = editor?.mode === "save" || (!editor && !confirm && selected) ? (
+    <>
+      {shownPins.length > 0 && (
+        <ul className="orbit-pins">
+          {shownPins.map((pin, index) => (
+            <li key={`${pin.kind}-${pin.path}`}>
+              <span>{pin.label}</span>
+              <button type="button" aria-label="Kaldır" onClick={() => void dropPin(index)}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="orbit-pin-actions">
+        <button type="button" onClick={() => void pickPins("exe")}>Program</button>
+        <button type="button" onClick={() => void pickPins("file")}>Dosya</button>
+        <button type="button" onClick={() => void pickPins("folder")}>Klasör</button>
+      </div>
+      <div className="orbit-site">
+        <input
+          className="orbit-input"
+          placeholder="https://…"
+          value={siteDraft}
+          onChange={(event) => setSiteDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void addSite();
+            }
+          }}
+        />
+        <button type="button" onClick={() => void addSite()}>Site</button>
+      </div>
+    </>
+  ) : null;
 
   return (
     <div className="orbit-root">
@@ -478,7 +597,7 @@ export const LayoutOrbit: React.FC = () => {
       >
         <div className="orbit-disc" />
         <div className="orbit-ring" />
-        <div className={`orbit-core ${!editor && !confirm && selected ? "is-detail" : ""}`}>
+        <div className={`orbit-core ${(!editor && !confirm && selected) || editor?.mode === "save" ? "is-detail" : ""}`}>
           <span className="orbit-kicker">{core.kicker}</span>
           <strong className="orbit-title">{core.title}</strong>
           {editor ? (
@@ -494,6 +613,7 @@ export const LayoutOrbit: React.FC = () => {
                 value={editor.value}
                 onChange={(event) => setEditor({ ...editor, value: event.target.value })}
               />
+              {pinsUi}
             </form>
           ) : (
             <span className="orbit-detail">{core.detail}</span>
@@ -513,6 +633,7 @@ export const LayoutOrbit: React.FC = () => {
                 ))}
                 {windowLines(selected).length === 0 && <li>Pencere yok</li>}
               </ul>
+              {pinsUi}
             </>
           )}
           {(editor || confirm) && (
@@ -599,6 +720,8 @@ export const LayoutOrbit: React.FC = () => {
           onClick={() => {
             const count = named.length + 1;
             setSelectedId("");
+            setDraftPins([]);
+            setSiteDraft("");
             setEditor({ mode: "save", value: `Masa ${count}` });
           }}
         >
@@ -643,7 +766,7 @@ export const LayoutOrbit: React.FC = () => {
             <button
               key={layout.id}
               type="button"
-              className={`orbit-node ${selectedId === layout.id ? "is-active" : ""} ${(layout.windows?.length ?? 0) === 0 ? "is-empty" : ""}`}
+              className={`orbit-node ${selectedId === layout.id ? "is-active" : ""} ${(layout.windows?.length ?? 0) === 0 && (layout.pins?.length ?? 0) === 0 ? "is-empty" : ""}`}
               style={{
                 ["--c" as string]: layout.color,
                 ["--x" as string]: `${x}px`,

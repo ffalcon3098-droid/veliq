@@ -1,30 +1,60 @@
-import React, { useRef } from "react";
+import React from "react";
 import { AppWindow } from "lucide-react";
-import type { AppGroup } from "../../types/dock";
+import type { AgentSession, AppGroup } from "../../types/dock";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
+
+export type AppDropIntent = "before" | "after" | "merge";
 
 interface DockAppIconProps {
   group: AppGroup;
   iconSize: number;
   hoverScale: number;
+  isDragging?: boolean;
+  draggedApp?: AppGroup | null;
+  dropIntent?: AppDropIntent | null;
+  livePort?: number | null;
+  liveAgent?: AgentSession | null;
+  registerRef?: (el: HTMLElement | null) => void;
   onHover: (appKey: string | null) => void;
   onActivate: (group: AppGroup) => void;
   onContextMenu: (group: AppGroup) => void;
-  onDragStart: (appKey: string) => void;
-  onDropOn: (targetKey: string) => void;
+  onPointerStart?: (e: React.PointerEvent<HTMLElement>, group: AppGroup) => void;
+}
+
+function agentBadgeLabel(agent?: AgentSession | null): string | null {
+  if (!agent) return null;
+  const task = agent.currentTask?.trim();
+  switch (agent.status) {
+    case "needs_approval":
+      return task ? `Onay: ${task}` : "Onay bekliyor";
+    case "working":
+      return task ? `Çalışıyor: ${task}` : "Ajan çalışıyor";
+    case "error":
+      return task ? `Hata: ${task}` : "Ajan hatası";
+    case "done":
+      return "Tamamlandı";
+    case "idle":
+      return "Durdu / Hazır";
+    default:
+      return null;
+  }
 }
 
 export const DockAppIcon: React.FC<DockAppIconProps> = ({
   group,
   iconSize,
   hoverScale,
+  isDragging = false,
+  draggedApp = null,
+  dropIntent = null,
+  livePort = null,
+  liveAgent = null,
+  registerRef,
   onHover,
   onActivate,
   onContextMenu,
-  onDragStart,
-  onDropOn,
+  onPointerStart,
 }) => {
-  const downPtRef = useRef<{ x: number; y: number } | null>(null);
   const isRunning = group.windows.length > 0;
   const windowCount = group.windows.length;
   const activeTitle =
@@ -40,93 +70,147 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
 
   const slotSize = iconSize + 10;
   const liftY = hoverScale > 1.01 ? -Math.round((hoverScale - 1) * 26) : 0;
+  const agentStatus =
+    liveAgent &&
+    (liveAgent.status === "needs_approval" ||
+      liveAgent.status === "working" ||
+      liveAgent.status === "error" ||
+      liveAgent.status === "done" ||
+      liveAgent.status === "idle")
+      ? liveAgent.status
+      : null;
+
+  const isMergePreview = dropIntent === "merge" && !isDragging;
 
   return (
-    <button
-      type="button"
-      className={`dock-item ${group.isActive ? "is-active" : ""} ${
-        isRunning ? "is-running" : "is-pinned-idle"
+    <div
+      ref={registerRef}
+      className={`dock-item-wrap ${isDragging ? "is-dragging" : ""} ${
+        dropIntent === "before" ? "is-drop-before" : ""
+      } ${dropIntent === "after" ? "is-drop-after" : ""} ${
+        isMergePreview ? "is-drop-merge" : ""
       }`}
-      style={{
-        width: `${slotSize}px`,
-        height: `${slotSize}px`,
-        transform: `translateY(${liftY}px) scale(${hoverScale})`,
-      }}
-      draggable={group.isPinned}
-      onMouseDown={(e) => {
-        if (e.button === 0) {
-          downPtRef.current = { x: e.clientX, y: e.clientY };
-        }
-      }}
-      onMouseEnter={() => onHover(group.appKey)}
-      onMouseLeave={() => onHover(null)}
-      onClick={() => onActivate(group)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu(group);
-      }}
-      onDragStart={(e) => {
-        if (!group.isPinned) {
-          e.preventDefault();
-          return;
-        }
-        const pt = downPtRef.current;
-        if (pt && Math.hypot(e.clientX - pt.x, e.clientY - pt.y) < 6) {
-          e.preventDefault();
-          return;
-        }
-        e.dataTransfer.effectAllowed = "move";
-        onDragStart(group.appKey);
-      }}
-      onDragOver={(e) => {
-        if (group.isPinned) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-        }
-      }}
-      onDrop={(e) => {
-        if (!group.isPinned) return;
-        e.preventDefault();
-        onDropOn(group.appKey);
-      }}
-      aria-label={tooltipText}
     >
-      <DockTooltip text={tooltipText} />
-
-      <span
-        className="dock-icon-frame"
+      <button
+        type="button"
+        className={`dock-item ${group.isActive ? "is-active" : ""} ${
+          isRunning ? "is-running" : "is-pinned-idle"
+        } ${agentStatus ? "has-agent-dot" : ""}`}
         style={{
-          width: `${iconSize}px`,
-          height: `${iconSize}px`,
+          width: `${slotSize}px`,
+          height: `${slotSize}px`,
+          transform: isMergePreview
+            ? "scale(1.12)"
+            : `translateY(${liftY}px) scale(${hoverScale})`,
         }}
+        onPointerDown={(e) => onPointerStart?.(e, group)}
+        onMouseEnter={() => onHover(group.appKey)}
+        onMouseLeave={() => onHover(null)}
+        onClick={() => onActivate(group)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(group);
+        }}
+        aria-label={tooltipText}
       >
-        {group.iconDataUrl ? (
-          <img
-            src={group.iconDataUrl}
-            alt={group.appName}
-            className="dock-icon-img"
-            draggable={false}
-          />
-        ) : (
-          <AppWindow
-            size={Math.round(iconSize * 0.56)}
-            className="dock-icon-fallback"
+        {!isDragging && !dropIntent && (
+          <DockTooltip
+            text={tooltipText}
+            port={livePort}
+            agentLabel={agentBadgeLabel(liveAgent)}
+            agentStatus={agentStatus}
           />
         )}
 
-        {windowCount > 1 && (
-          <span className="dock-window-badge">{windowCount}</span>
-        )}
-      </span>
+        <span
+          className={`dock-icon-frame ${
+            isMergePreview ? "is-merge-folder-preview" : ""
+          }`}
+          style={{
+            width: `${iconSize}px`,
+            height: `${iconSize}px`,
+          }}
+        >
+          {isMergePreview ? (
+            <span className="dock-folder-mini-grid">
+              <span className="dock-folder-mini-cell">
+                {group.iconDataUrl ? (
+                  <img
+                    src={group.iconDataUrl}
+                    alt=""
+                    className="dock-folder-mini-img"
+                    draggable={false}
+                  />
+                ) : (
+                  <AppWindow size={10} />
+                )}
+              </span>
+              <span className="dock-folder-mini-cell is-ghost-member">
+                {draggedApp?.iconDataUrl ? (
+                  <img
+                    src={draggedApp.iconDataUrl}
+                    alt=""
+                    className="dock-folder-mini-img"
+                    draggable={false}
+                  />
+                ) : (
+                  <AppWindow size={10} />
+                )}
+              </span>
+            </span>
+          ) : (
+            <>
+              {group.iconDataUrl ? (
+                <img
+                  src={group.iconDataUrl}
+                  alt={group.appName}
+                  className="dock-icon-img"
+                  draggable={false}
+                />
+              ) : (
+                <AppWindow
+                  size={Math.round(iconSize * 0.56)}
+                  className="dock-icon-fallback"
+                />
+              )}
 
-      <span className="dock-indicator-row">
-        {isRunning && (
-          <span
-            className={`dock-indicator ${group.isActive ? "active" : "running"}`}
-          />
-        )}
-      </span>
-    </button>
+              {agentStatus && (
+                <span
+                  className={`dock-agent-dot is-${agentStatus}`}
+                  aria-hidden="true"
+                />
+              )}
+
+              {windowCount > 1 && (
+                <span className="dock-window-badge">{windowCount}</span>
+              )}
+            </>
+          )}
+        </span>
+
+        <span className="dock-indicator-row">
+          {isRunning && (
+            <span
+              className={`dock-indicator ${group.isActive ? "active" : "running"}`}
+            />
+          )}
+        </span>
+      </button>
+
+      {livePort && !isMergePreview && (
+        <button
+          type="button"
+          className="dock-port-badge"
+          title={`http://localhost:${livePort} adresini aç`}
+          onClick={(e) => {
+            e.stopPropagation();
+            window.open(`http://localhost:${livePort}`, "_blank", "noopener,noreferrer");
+          }}
+        >
+          :{livePort}
+        </button>
+      )}
+    </div>
   );
 };

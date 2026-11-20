@@ -5,14 +5,11 @@ import {
   Bug,
   Check,
   CheckCircle2,
-  Cpu,
   ExternalLink,
   FolderGit2,
   GitBranch,
   Grid,
   Mic,
-  Monitor,
-  Moon,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -47,12 +44,6 @@ export interface CompanionSnapshotPayload {
 }
 
 const TOKEN_STORAGE_KEY = "veliq.companion.token";
-
-function formatMins(secs: number): string {
-  const m = Math.floor(secs / 60);
-  if (m < 60) return `${m}m`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
 
 const AuthQaImage: React.FC<{
   attachmentId: string;
@@ -110,8 +101,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
   const snapshot = demoSnapshot ?? hostSnapshot;
   const [connected, setConnected] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [wakeLocked, setWakeLocked] = useState(false);
-  const [oledBurnInSafe, setOledBurnInSafe] = useState(false);
+  const [oledBurnInSafe] = useState(false);
   const [burnInShift, setBurnInShift] = useState({ x: 0, y: 0 });
 
   // Pairing flow state
@@ -143,7 +133,6 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
   const [qaAttachmentId, setQaAttachmentId] = useState<string | null>(null);
   const [qaAnnotations, setQaAnnotations] = useState<string | null>(null);
 
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const prevApprovalsRef = useRef(0);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(
     () => typeof Notification !== "undefined" && Notification.permission === "granted"
@@ -208,28 +197,11 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
         y: Math.round(Math.random() * 2 - 1),
       });
     }, 75_000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      document.body.classList.remove("oled-burnin");
+    };
   }, [oledBurnInSafe]);
-
-  // WakeLock helper for Desk Mode
-  const toggleWakeLock = async () => {
-    if (wakeLocked) {
-      await wakeLockRef.current?.release().catch(() => {});
-      wakeLockRef.current = null;
-      setWakeLocked(false);
-      return;
-    }
-    try {
-      if ("wakeLock" in navigator) {
-        wakeLockRef.current = await navigator.wakeLock.request("screen");
-        setWakeLocked(true);
-      } else {
-        setBanner("Screen Wake Lock unsupported on this browser.");
-      }
-    } catch {
-      setBanner("Could not acquire Screen Wake Lock.");
-    }
-  };
 
   // Authenticated WebSocket + exponential backoff recovery
   useEffect(() => {

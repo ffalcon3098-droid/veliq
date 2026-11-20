@@ -59,11 +59,16 @@ unsafe fn grab_bgra(hwnd: HWND, width: i32, height: i32, print: bool) -> Option<
     let copied = if print {
         PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT).as_bool()
     } else {
-        let source = GetDC(hwnd);
-        let ok = BitBlt(mem, 0, 0, width, height, source, 0, 0, SRCCOPY).is_ok();
-        let _ = ReleaseDC(hwnd, source);
-        ok
+        let source = windows::Win32::Graphics::Gdi::GetWindowDC(hwnd);
+        if source.is_invalid() {
+            false
+        } else {
+            let ok = BitBlt(mem, 0, 0, width, height, source, 0, 0, SRCCOPY).is_ok();
+            let _ = ReleaseDC(hwnd, source);
+            ok
+        }
     };
+    SelectObject(mem, previous);
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
@@ -84,7 +89,6 @@ unsafe fn grab_bgra(hwnd: HWND, width: i32, height: i32, print: bool) -> Option<
         &mut info,
         DIB_RGB_COLORS,
     );
-    SelectObject(mem, previous);
     let _ = DeleteObject(bitmap);
     let _ = DeleteDC(mem);
     let _ = ReleaseDC(HWND(std::ptr::null_mut()), screen);

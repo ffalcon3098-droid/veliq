@@ -56,9 +56,11 @@ export const QaCanvas: React.FC<QaCanvasProps> = ({
       imgRef.current = null;
       return;
     }
+    let cancelled = false;
     const url = URL.createObjectURL(imageFile);
     const img = new Image();
     img.onload = () => {
+      if (cancelled) return;
       imgRef.current = img;
       const canvas = canvasRef.current;
       if (canvas) {
@@ -71,7 +73,14 @@ export const QaCanvas: React.FC<QaCanvasProps> = ({
       }
       URL.revokeObjectURL(url);
     };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+    };
     img.src = url;
+    return () => {
+      cancelled = true;
+      URL.revokeObjectURL(url);
+    };
   }, [imageFile]);
 
   const toCanvasPt = (e: React.PointerEvent<HTMLCanvasElement>) => {

@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Check, Eye, Sparkles, Square, X } from "lucide-react";
 import { useDockState } from "../../hooks/useDockState";
-import { DockAppGroup } from "../DockAppGroup/DockAppGroup";
+import { DockAppGroup, type AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
-import { DockSearchButton, DockStartButton } from "../DockStartButton/DockStartButton";
+import { DockStartButton } from "../DockStartButton/DockStartButton";
 import { DockUtilityArea } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
 import { DockBarMenu } from "../DockMenu/DockBarMenu";
+import type { AgentSession } from "../../types/dock";
 
 const VIEWPORT_HORIZ_PADDING = 64;
 
@@ -18,11 +20,65 @@ export const DockShell: React.FC = () => {
 export type DockShellState = Pick<ReturnType<typeof useDockState>,
   | "snapshot" | "settings" | "settingsOpen" | "activePopover" | "telemetry"
   | "notes" | "pomodoroSeconds" | "pomodoroRunning" | "vibeActive" | "vibeSeconds"
-  | "agentSnapshot" | "statusMessage" | "activateAppGroup" | "openContextMenu" | "openDockMenu" | "panelState" | "openTaskbarSettings" | "quit"
+  | "agentSnapshot" | "companionStatus" | "statusMessage" | "activateAppGroup" | "openContextMenu" | "openDockMenu" | "panelState" | "openTaskbarSettings" | "quit"
   | "reorderPinned" | "setSettingsOpen" | "setActivePopover" | "toggleAgentCenter"
-  | "mediaControl" | "openStartMenu" | "startOpen" | "startFocusSearch"
+  | "mediaControl" | "openWindowsStart" | "decideApproval" | "focusAgentWorkspace" | "toggleDeepVibe"
+  | "openFolder" | "createAppFolder" | "addAppToFolder"
   | "syncContentWidth" | "initialized"
 >;
+
+function matchAppAgent(
+  sessions: AgentSession[],
+  appKey: string,
+  appName: string,
+  exePath: string,
+  titles: string[]
+): AgentSession | null {
+  if (sessions.length === 0) return null;
+  const hay = `${appKey} ${appName} ${exePath}`.toLowerCase();
+  const titleHay = titles.join(" ").toLowerCase();
+  const priority = (s: AgentSession["status"]) =>
+    s === "needs_approval"
+      ? 0
+      : s === "working"
+      ? 1
+      : s === "error"
+      ? 2
+      : s === "done"
+      ? 3
+      : s === "idle"
+      ? 4
+      : 5;
+
+  const isTerminalOrIde =
+    hay.includes("windowsterminal") ||
+    hay.includes("pwsh") ||
+    hay.includes("powershell") ||
+    hay.includes("cmd") ||
+    hay.includes("code");
+
+  const matches = sessions.filter((s) => {
+    if (s.status === "disconnected") return false;
+    const prov = s.provider.toLowerCase();
+    const provShort = prov.replace(/-cli|-code/g, "").replace(/_/g, " ").trim();
+    const proj = (s.projectName ?? "").toLowerCase();
+    if (proj && titleHay.includes(proj)) return true;
+    if (prov.includes("cursor") && hay.includes("cursor")) return true;
+    if (prov.includes("antigravity") && hay.includes("antigravity")) return true;
+    if (prov.includes("codex") && (hay.includes("codex") || hay.includes("chatgpt"))) return true;
+    if (prov.includes("claude") && hay.includes("claude")) return true;
+    if (isTerminalOrIde && provShort && titleHay.includes(provShort)) return true;
+    return false;
+  });
+  if (matches.length === 0) return null;
+  return [...matches].sort((a, b) => priority(a.status) - priority(b.status))[0];
+}
+
+function formatClockMmSs(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 export function DockShellView({ state, nativeChrome = false }: {
   state: DockShellState;
@@ -40,6 +96,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     vibeActive,
     vibeSeconds,
     agentSnapshot,
+    companionStatus,
     statusMessage,
     activateAppGroup,
     openContextMenu,
@@ -52,9 +109,13 @@ export function DockShellView({ state, nativeChrome = false }: {
     setActivePopover,
     toggleAgentCenter,
     mediaControl,
-    openStartMenu,
-    startOpen,
-    startFocusSearch,
+    openWindowsStart,
+    decideApproval,
+    focusAgentWorkspace,
+    toggleDeepVibe,
+    openFolder,
+    createAppFolder,
+    addAppToFolder,
     syncContentWidth,
     initialized,
   } = state;
@@ -67,13 +128,19 @@ export function DockShellView({ state, nativeChrome = false }: {
 
   useEffect(() => {
     if (!nativeChrome) return;
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<{ phase?: string }>("dock-chrome", (event) => {
       setChromePhase(event.payload.phase === "out" ? "out" : "in");
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [nativeChrome]);
@@ -180,7 +247,12 @@ export function DockShellView({ state, nativeChrome = false }: {
     settings.showStartButton,
     settings.position,
     settings.layoutStyle,
+    settings.theme,
     settings.enabledWidgets.length,
+    settings.appFolders?.length,
+    settings.companionOffload,
+    companionStatus?.activeDeviceCount,
+    agentSnapshot.pendingApprovals?.[0]?.id,
     telemetry.system.batteryPercent,
     telemetry.weather.status,
     telemetry.github.events.length,
@@ -203,7 +275,17 @@ export function DockShellView({ state, nativeChrome = false }: {
     snapshot.compositionEnabled &&
     settings.theme !== "solid-dark";
 
-  const themeClass = !useGlass ? "theme-solid-dark" : `theme-${settings.theme}`;
+  const isSignatureTheme =
+    settings.theme === "split-islands" ||
+    settings.theme === "monolith-hud" ||
+    settings.theme === "kinetic-shelf" ||
+    settings.theme === "editorial-mono";
+
+  const themeClass =
+    !useGlass && !isSignatureTheme
+      ? "theme-solid-dark"
+      : `theme-${settings.theme}`;
+  const glassModeClass = useGlass ? "is-glass" : "is-opaque";
 
   const positionClass =
     settings.position === "top"
@@ -221,6 +303,46 @@ export function DockShellView({ state, nativeChrome = false }: {
   const openNotes = notes.filter((n) => !n.done);
   const openNotesCount = openNotes.length;
   const latestNoteText = openNotes[0]?.text ?? notes[0]?.text ?? null;
+
+  const activeApproval = agentSnapshot.pendingApprovals?.[0] ?? null;
+  const companionOffloaded = Boolean(
+    settings.companionOffload &&
+      (companionStatus?.activeDeviceCount ?? 0) > 0 &&
+      !activeApproval &&
+      !vibeActive
+  );
+  const isVibeMorph = vibeActive && !activeApproval;
+
+  const liveMetaByApp = useMemo<Record<string, AppLiveMeta>>(() => {
+    const map: Record<string, AppLiveMeta> = {};
+    const portsByPid = new Map<number, number>();
+    for (const entry of telemetry.ports.ports) {
+      if (!portsByPid.has(entry.pid)) {
+        portsByPid.set(entry.pid, entry.port);
+      }
+    }
+    for (const app of snapshot.apps) {
+      let port: number | null = null;
+      for (const win of app.windows) {
+        const hit = portsByPid.get(win.pid);
+        if (hit) {
+          port = hit;
+          break;
+        }
+      }
+      const agent = matchAppAgent(
+        agentSnapshot.sessions,
+        app.appKey,
+        app.appName,
+        app.exePath,
+        app.windows.map((w) => w.title)
+      );
+      if (port || agent) {
+        map[app.appKey] = { port, agent };
+      }
+    }
+    return map;
+  }, [snapshot.apps, telemetry.ports.ports, agentSnapshot.sessions]);
 
   const edgePad = 0;
 
@@ -243,7 +365,7 @@ export function DockShellView({ state, nativeChrome = false }: {
             void openDockMenu();
           }}
           onStart={() => {
-            void openStartMenu(false);
+            void openWindowsStart();
           }}
           onQuit={() => {
             void quit();
@@ -258,7 +380,11 @@ export function DockShellView({ state, nativeChrome = false }: {
 
       <nav
         ref={barRef}
-        className={`dock-bar ${themeClass} ${layoutClass}`}
+        className={`dock-bar ${themeClass} ${glassModeClass} ${layoutClass}${
+          activeApproval ? " has-approval-morph" : ""
+        }${isVibeMorph ? " is-vibe-morph" : ""}${
+          companionOffloaded ? " is-companion-offloaded" : ""
+        }`}
         aria-label="Application Dock"
         style={
           fitScale < 0.995
@@ -277,68 +403,161 @@ export function DockShellView({ state, nativeChrome = false }: {
         }
       >
         {settings.showStartButton && (
-          <>
+          <div className="dock-cluster dock-cluster-start">
             <DockStartButton
               iconSize={settings.iconSize}
-              active={startOpen && !startFocusSearch}
-              onClick={() => openStartMenu(false)}
-            />
-            <DockSearchButton
-              active={startOpen && startFocusSearch}
-              onClick={() => openStartMenu(true)}
+              onClick={() => {
+                void openWindowsStart();
+              }}
             />
             <DockDivider />
-          </>
+          </div>
         )}
 
-        <DockAppGroup
-          apps={snapshot.apps}
-          iconSize={settings.iconSize}
-          onActivate={activateAppGroup}
-          onContextMenu={(g) => openContextMenu(g)}
-          onReorderPinned={reorderPinned}
-        />
+        <div className="dock-cluster dock-cluster-apps">
+          <DockAppGroup
+            apps={snapshot.apps}
+            folders={settings.appFolders ?? []}
+            iconSize={settings.iconSize}
+            isVertical={settings.position === "left" || settings.position === "right"}
+            liveMetaByApp={liveMetaByApp}
+            onActivate={activateAppGroup}
+            onContextMenu={(g) => openContextMenu(g)}
+            onReorderPinned={reorderPinned}
+            onOpenFolder={(folderId) => {
+              void openFolder(folderId);
+            }}
+            onDropAppOnFolder={(folderId, sourceKey) => {
+              void addAppToFolder(folderId, sourceKey);
+            }}
+            onCreateFolderWith={(sourceKey, targetKey) => {
+              void createAppFolder("Grup", [sourceKey, targetKey]);
+            }}
+          />
+        </div>
 
-        {settings.enabledWidgets.length > 0 && (
-          <>
-            <DockDivider />
-            <DockWidgetStrip
-              enabledWidgets={settings.enabledWidgets}
-              agentAnalytics={agentSnapshot.analytics}
-              agentSessions={agentSnapshot.sessions}
-              system={telemetry.system}
-              weather={telemetry.weather}
-              github={telemetry.github}
-              ports={telemetry.ports}
-              git={telemetry.git}
-              docker={telemetry.docker}
-              logs={telemetry.logs}
-              activePopover={activePopover}
-              pomodoroSeconds={pomodoroSeconds}
-              pomodoroRunning={pomodoroRunning}
-              vibeActive={vibeActive}
-              vibeSeconds={vibeSeconds}
-              openNotesCount={openNotesCount}
-              latestNoteText={latestNoteText}
-              onOpenAgentCenter={() => toggleAgentCenter()}
-              onTogglePopover={setActivePopover}
-              media={telemetry.media}
-              onMediaControl={mediaControl}
-            />
-          </>
-        )}
+        <div className="dock-cluster dock-cluster-meta">
+          {activeApproval ? (
+            <div className="dock-approval-ribbon" role="alert">
+              <span className="dock-approval-pill">
+                <span className="dock-approval-dot" />
+                <strong>{activeApproval.provider}</strong>
+                <span className="dock-approval-tool">{activeApproval.toolName}</span>
+              </span>
+              <span
+                className="dock-approval-summary"
+                title={activeApproval.summary}
+              >
+                {activeApproval.summary}
+              </span>
+              <div className="dock-approval-actions">
+                <button
+                  type="button"
+                  className="dock-morph-btn is-allow"
+                  onClick={() => {
+                    void decideApproval(activeApproval.id, true);
+                  }}
+                  title="Onayla"
+                >
+                  <Check size={12} />
+                  <span>Onayla</span>
+                </button>
+                <button
+                  type="button"
+                  className="dock-morph-btn is-deny"
+                  onClick={() => {
+                    void decideApproval(activeApproval.id, false);
+                  }}
+                  title="Reddet"
+                >
+                  <X size={12} />
+                  <span>Reddet</span>
+                </button>
+                <button
+                  type="button"
+                  className="dock-morph-btn"
+                  onClick={() => {
+                    void focusAgentWorkspace(
+                      activeApproval.workspacePath ?? null,
+                      activeApproval.provider
+                    );
+                  }}
+                  title="IDE'ye Geç"
+                >
+                  <Eye size={12} />
+                </button>
+              </div>
+            </div>
+          ) : isVibeMorph ? (
+            <div className="dock-vibe-capsule">
+              <button
+                type="button"
+                className="dock-vibe-status"
+                onClick={() => setActivePopover("vibe")}
+                title="Deep Vibe Detayları"
+              >
+                <Sparkles size={13} className="widget-accent-amber" />
+                <span className="dock-vibe-label">FLOW</span>
+                <span className="dock-vibe-timer">{formatClockMmSs(vibeSeconds)}</span>
+              </button>
+              <button
+                type="button"
+                className="dock-morph-btn is-deny"
+                onClick={() => {
+                  void toggleDeepVibe();
+                }}
+                title="Deep Vibe Modunu Bitir"
+              >
+                <Square size={10} />
+                <span>Bitir</span>
+              </button>
+            </div>
+          ) : (
+            !companionOffloaded &&
+            settings.enabledWidgets.length > 0 && (
+              <>
+                <DockDivider />
+                <DockWidgetStrip
+                  enabledWidgets={settings.enabledWidgets}
+                  agentAnalytics={agentSnapshot.analytics}
+                  agentSessions={agentSnapshot.sessions}
+                  system={telemetry.system}
+                  weather={telemetry.weather}
+                  github={telemetry.github}
+                  ports={telemetry.ports}
+                  git={telemetry.git}
+                  docker={telemetry.docker}
+                  logs={telemetry.logs}
+                  activePopover={activePopover}
+                  pomodoroSeconds={pomodoroSeconds}
+                  pomodoroRunning={pomodoroRunning}
+                  vibeActive={vibeActive}
+                  vibeSeconds={vibeSeconds}
+                  openNotesCount={openNotesCount}
+                  latestNoteText={latestNoteText}
+                  onOpenAgentCenter={() => toggleAgentCenter()}
+                  onTogglePopover={setActivePopover}
+                  media={telemetry.media}
+                  onMediaControl={mediaControl}
+                />
+              </>
+            )
+          )}
 
-        <DockDivider />
+          <DockDivider />
 
-        <DockUtilityArea
-          iconSize={settings.iconSize}
-          settingsOpen={settingsOpen}
-          calendarOpen={activePopover === "calendar"}
-          onToggleCalendar={() =>
-            setActivePopover(activePopover === "calendar" ? null : "calendar")
-          }
-          onToggleSettings={() => setSettingsOpen(!settingsOpen)}
-        />
+          <DockUtilityArea
+            iconSize={settings.iconSize}
+            settingsOpen={settingsOpen}
+            calendarOpen={activePopover === "calendar"}
+            noticeCount={agentSnapshot.analytics.needsApprovalCount + agentSnapshot.analytics.errorCount}
+            companionOffloaded={companionOffloaded}
+            onToggleCalendar={() =>
+              setActivePopover(activePopover === "calendar" ? null : "calendar")
+            }
+            onToggleSettings={() => setSettingsOpen(!settingsOpen)}
+          />
+        </div>
       </nav>
     </div>
   );

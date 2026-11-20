@@ -287,22 +287,88 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
           />
         </label>
 
-        <label className="settings-row">
-          <span className="settings-label-inline">
-            <Palette size={13} /> Material & Theme
+        <div className="settings-mode-box">
+          <span className="settings-section-label">
+            <Palette size={12} /> Dock Architecture & Theme
           </span>
-          <select
-            value={settings.theme}
-            onChange={(e) => updateField("theme", e.target.value as DockTheme)}
-          >
-            <option value="dark-glass">Graphite Glass (Dark)</option>
-            <option value="midnight-glass">Midnight Navy Glass</option>
-            <option value="ios-glass">iOS Frosted Glass</option>
-            <option value="light-glass">Light Frosted Glass</option>
-            <option value="emerald-tint">Emerald Tint Glass</option>
-            <option value="solid-dark">Solid Graphite (Opaque)</option>
-          </select>
-        </label>
+          <div className="theme-arch-grid">
+            {(
+              [
+                {
+                  id: "split-islands",
+                  title: "Split Islands",
+                  sub: "3 yüzen modül + temiz HUD",
+                },
+                {
+                  id: "monolith-hud",
+                  title: "Monolith Blade",
+                  sub: "Keskin hatlı endüstriyel HUD",
+                },
+                {
+                  id: "kinetic-shelf",
+                  title: "Kinetic Shelf",
+                  sub: "2.5D üste taşan raf & kartlar",
+                },
+                {
+                  id: "editorial-mono",
+                  title: "Editorial Quiet",
+                  sub: "Sessiz monokrom & ince çizgi",
+                },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`theme-arch-card ${
+                  settings.theme === item.id ? "is-selected" : ""
+                }`}
+                data-arch={item.id}
+                onClick={() => updateField("theme", item.id as DockTheme)}
+              >
+                <span className="theme-arch-preview" aria-hidden="true">
+                  <span className="arch-p1" />
+                  <span className="arch-p2" />
+                  <span className="arch-p3" />
+                </span>
+                <span className="theme-arch-title">{item.title}</span>
+                <span className="theme-arch-sub">{item.sub}</span>
+              </button>
+            ))}
+          </div>
+
+          <label className="settings-row">
+            <span className="settings-label-inline">Classic Material Presets</span>
+            <select
+              value={
+                [
+                  "dark-glass",
+                  "midnight-glass",
+                  "ios-glass",
+                  "light-glass",
+                  "emerald-tint",
+                  "solid-dark",
+                ].includes(settings.theme)
+                  ? settings.theme
+                  : ""
+              }
+              onChange={(e) => {
+                if (e.target.value) {
+                  updateField("theme", e.target.value as DockTheme);
+                }
+              }}
+            >
+              <option value="" disabled>
+                — Signature Architecture Active —
+              </option>
+              <option value="dark-glass">Graphite Glass (Dark)</option>
+              <option value="midnight-glass">Midnight Navy Glass</option>
+              <option value="ios-glass">iOS Frosted Glass</option>
+              <option value="light-glass">Light Frosted Glass</option>
+              <option value="emerald-tint">Emerald Tint Glass</option>
+              <option value="solid-dark">Solid Graphite (Opaque)</option>
+            </select>
+          </label>
+        </div>
 
         <label className="settings-row">
           <span className="settings-label-inline">
@@ -485,6 +551,19 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               checked={settings.companionMdnsEnabled}
               onChange={(e) =>
                 updateField("companionMdnsEnabled", e.target.checked)
+              }
+            />
+          </label>
+          <label
+            className="settings-toggle"
+            title="Telefon/tablet bağlıyken masaüstü widget'larını Companion'a devredip dock'u ultra-sade tutar"
+          >
+            <span>Offload Dock Widgets when Online</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.companionOffload)}
+              onChange={(e) =>
+                updateField("companionOffload", e.target.checked)
               }
             />
           </label>

@@ -2,13 +2,21 @@ use serde::Serialize;
 use std::process::Command;
 use tracing::{info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, IsWindow, PostMessageW, SetForegroundWindow, ShowWindow,
-    SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
+    BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsZoomed, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP,
+    HWND_TOPMOST, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_CLOSE,
 };
+use windows::core::{HSTRING, PCWSTR};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +97,101 @@ pub fn close_window(hwnd_val: isize) -> bool {
     }
 }
 
+pub fn snap_window(hwnd_val: isize, side: &str) -> bool {
+    let hwnd = HWND(hwnd_val as *mut _);
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if side == "maximize" {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            let _ = SetForegroundWindow(hwnd);
+            return true;
+        }
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            return false;
+        }
+        let work = mi.rcWork;
+        let full_w = (work.right - work.left).max(320);
+        let full_h = (work.bottom - work.top).max(240);
+        let half_w = full_w / 2;
+        let (x, y, w, h) = match side {
+            "left" => (work.left, work.top, half_w, full_h),
+            "right" => (work.left + half_w, work.top, full_w - half_w, full_h),
+            _ => return false,
+        };
+        if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let ok = SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW).is_ok();
+        let _ = SetForegroundWindow(hwnd);
+        ok
+    }
+}
+
+pub fn open_document(path: &str) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Yol boş".to_string());
+    }
+    let file = HSTRING::from(trimmed);
+    let operation = HSTRING::from("open");
+    let code = unsafe {
+        ShellExecuteW(
+            HWND(std::ptr::null_mut()),
+            &operation,
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (code.0 as isize) <= 32 {
+        Err(format!("Açılamadı: {trimmed}"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Bring one of our own windows in front of whichever app currently has the foreground.
+pub fn focus_owned_window(hwnd_val: isize) {
+    let hwnd = HWND(hwnd_val as *mut _);
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        let foreground = GetForegroundWindow();
+        let foreground_thread = GetWindowThreadProcessId(foreground, None);
+        let our_thread = GetCurrentThreadId();
+        let attached = foreground_thread != 0
+            && foreground_thread != our_thread
+            && AttachThreadInput(foreground_thread, our_thread, true).as_bool();
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(foreground_thread, our_thread, false);
+        }
+    }
+}
+
 pub fn launch_app(exe_path: &str) -> Result<(), String> {
     if exe_path.trim().is_empty() {
         return Err("Executable path is empty.".to_string());
@@ -97,6 +200,43 @@ pub fn launch_app(exe_path: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Failed to launch {exe_path}: {e}"))?;
     info!(exe_path, "Launched application from dock");
+    Ok(())
+}
+
+pub fn open_shell_view(target: &str) -> Result<(), String> {
+    let key = match target {
+        "notifications" => 0x4Eu16,
+        "quick-settings" => 0x41u16,
+        _ => return Err("Bilinmeyen panel".to_string()),
+    };
+    send_win_chord(VIRTUAL_KEY(key))?;
+    info!(target, "Opened Windows shell view");
+    Ok(())
+}
+
+fn send_win_chord(key: VIRTUAL_KEY) -> Result<(), String> {
+    let press = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [
+        press(VK_LWIN, false),
+        press(key, false),
+        press(key, true),
+        press(VK_LWIN, true),
+    ];
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent != inputs.len() as u32 {
+        return Err("Windows paneli açılamadı".to_string());
+    }
     Ok(())
 }
 

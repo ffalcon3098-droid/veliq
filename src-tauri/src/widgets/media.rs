@@ -3,7 +3,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,14 +14,25 @@ pub struct MediaSnapshot {
     pub playing: bool,
 }
 
-fn ensure_mta() {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+struct MtaComGuard(bool);
+
+impl MtaComGuard {
+    fn init() -> Self {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Self(hr.is_ok())
+    }
+}
+
+impl Drop for MtaComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
     }
 }
 
 pub fn read_media_session() -> MediaSnapshot {
-    ensure_mta();
+    let _com = MtaComGuard::init();
     let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
         return MediaSnapshot::default();
     };
@@ -51,7 +62,7 @@ pub fn read_media_session() -> MediaSnapshot {
 }
 
 pub fn control_media_session(action: &str) -> Result<(), String> {
-    ensure_mta();
+    let _com = MtaComGuard::init();
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .map_err(|e| e.to_string())?
         .get()

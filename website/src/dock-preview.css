@@ -1,0 +1,172 @@
+html,body,#root{background:transparent}
+.preview{width:100%;height:100%;position:relative;overflow:hidden;color:#d6dceb;font-family:system-ui,sans-serif;background:radial-gradient(ellipse 70% 80% at 50% 70%,#313a60 0%,#1b2338 58%,#121827 100%)}
+.preview:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(130deg,transparent 25%,#b7a5ff0a 50%,transparent 70%),repeating-linear-gradient(0deg,transparent 0 47px,#d0dbff05 48px),repeating-linear-gradient(90deg,transparent 0 47px,#d0dbff05 48px)}
+.preview-label{position:absolute;top:20px;left:22px;font-size:9px;letter-spacing:.12em;color:#d4d8e8;display:flex;flex-direction:column;gap:6px}
+.preview-label:before{content:"";width:22px;height:2px;background:linear-gradient(90deg,#9a7bff,#60d7f2);border-radius:3px;margin-bottom:3px}
+.preview-label span{letter-spacing:0;color:#a7b3c9;font-size:10px}
+.preview-message{position:absolute;top:44%;left:20px;right:20px;text-align:center;font-size:12px;line-height:1.6;color:#c1cadc;animation:message-in .35s ease both}
+.preview .dock-viewport{padding:12px;align-items:center}
+.preview .dock-bar{max-width:100%;transform-origin:center bottom;box-shadow:0 20px 45px #05091399,0 0 0 1px #c7bbff12}
+.preview .dock-bar button:focus-visible{outline:2px solid #c2b3ff;outline-offset:2px}
+@keyframes message-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:420px){.preview .dock-bar{transform:scale(.8)}.preview .dock-viewport{padding:0}.preview-message{font-size:11px}.preview-label{top:14px;left:16px}}
+@media(prefers-reduced-motion:reduce){.preview-message,.preview .dock-viewport{animation:none!important}.preview *{transition-duration:.01ms!important}}
+.preview .dock-bar{width:max-content;max-width:none;flex-shrink:0}
+
+.preview-activity{position:absolute;top:26%;left:7%;width:min(86%,310px);display:grid;gap:6px}
+.preview-activity>div{display:grid;grid-template-columns:7px 1fr auto;align-items:center;gap:8px;padding:7px 9px;background:#0d1529d9;border:1px solid #c5d7ff22;border-radius:8px;animation:message-in .45s both;font-size:11px}
+.preview-activity>div+div{animation-delay:.14s}
+.preview-activity i{width:6px;height:6px;background:#6ce8b7;border-radius:50%}
+.preview-activity>div+div i{background:#f8bd6b}
+.preview-activity small{display:block;color:#b0bdd4;font-size:9px;margin-top:2px}
+.preview-activity b{font-size:8px;color:#abf5d4}
+.preview-activity>div+div b{color:#ffce94}
+.preview-message{top:auto;bottom:64px;left:8px;right:8px;font-size:10px}
+.preview-label{top:12px}
+.preview .dock-items .dock-item:nth-child(1) .dock-icon-fallback{color:#bfb1ff}
+.preview .dock-items .dock-item:nth-child(2) .dock-icon-fallback{color:#7ae6ee}
+.preview .dock-items .dock-item:nth-child(3) .dock-icon-fallback{color:#a5ebaf}
+@media(max-width:420px){.preview .dock-bar{transform:none}}
+@media(prefers-reduced-motion:reduce){.preview-activity>div{animation:none!important}}
+
+.editorial-preview .preview {
+  background: linear-gradient(90deg, #15162cd9, #19193250), url("/classical-print.jpg") 78% 36% / cover no-repeat, #1c1b39;
+}
+.editorial-preview .preview-activity {
+  width: min(53%, 285px);
+}
+@media (max-width: 460px) {
+  .editorial-preview .preview-activity { width: min(70%, 250px); }
+}
+
+.preview {
+  background: radial-gradient(ellipse at 68% 12%, #e3d7eb, #eee5d7 75%);
+  color: #30283c;
+}
+.editorial-preview .preview {
+  background: linear-gradient(90deg, #e8dfecd9, #eee3e176), url("/classical-print.jpg") 78% 36% / cover no-repeat, #e8deec;
+}
+.preview-label,.preview-label span,.preview-message { color: #382e48; }
+.preview-message { background: #f6f1e8e8; width: fit-content; margin-inline: auto; padding: 2px 6px; border-radius: 4px; }
+.preview-activity > div { background: #fcf7f0ef; border-color: #786c8a55; }
+.preview-activity small { color: #60556c; }
+.preview-activity b { color: #2e5e49; }
+.preview-activity > div + div b { color: #794715; }
+.preview .dock-bar { box-shadow: 0 9px 20px #34294740; }
+.preview .dock-items .dock-item .dock-icon-fallback { color: #5c497d; }
+
+body:has(.agent-preview-surface) { overflow: auto; background: #faf5ed; }
+.agent-preview-surface { padding: 16px; color: #30283c; font-family: system-ui, sans-serif; }
+.agent-preview-surface h1 { margin: 0; font-size: 17px; }
+.agent-preview-surface p { margin: 4px 0 12px; color: #61556b; font-size: 12px; }
+.agent-preview-surface .agent-metric-chip,
+.agent-preview-surface .agent-tab-btn,
+.agent-preview-surface .agent-empty { color: #382e48; background: #ece4ec; border-color: #cdbfce; }
+.agent-preview-surface .agent-metric-k,
+.agent-preview-surface .agent-metric-v { color: #382e48; }
+.agent-preview-surface .agent-tab-btn.is-active { color: #fffaf2; background: #51436f; }
+
+.preview .dock-empty { color: #4b4659; }
+.preview .dock-search-btn { color: #49435b; }
+@media (max-width: 360px) {
+  .agent-preview-surface { padding: 10px; }
+  .agent-preview-surface .agent-metric-chip { min-width: 0; }
+}
+
+.demo-dock-panel {
+  position: absolute;
+  top: 61px;
+  left: 12px;
+  width: min(53%, 350px);
+  min-width: 150px;
+  padding: 10px;
+  background: #fcf7efee;
+  border: 1px solid #89749b88;
+  border-radius: 10px;
+  color: #342847;
+  font-size: 12px;
+  animation: message-in .22s ease both;
+}
+.demo-dock-panel:empty { display: none; }
+.demo-dock-panel p { margin: 8px 0 0; font-size: 11px; }
+.demo-agent-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.demo-agent-list button {
+  display: inline-flex; gap: 4px; align-items: center; padding: 4px 6px;
+  cursor: pointer; border: 1px solid #b4a6bd; border-radius: 5px;
+  background: #f9f5fb; color: #38294c; font: inherit; font-size: 10px;
+}
+.demo-agent-list button[aria-pressed="true"] { border-color: #584079; background: #ebe2f1; }
+.demo-agent-list i { width: 5px; height: 5px; border-radius: 50%; background: #ac6b30; }
+.demo-agent-list .is-working i { background: #24835c; animation: demo-working 2s ease infinite; }
+@keyframes demo-working { 50% { box-shadow: 0 0 0 3px #24835c36; } }
+@media (prefers-reduced-motion: reduce) { .demo-dock-panel,.demo-agent-list .is-working i { animation: none; } }
+.preview .dock-items .dock-item:nth-child(2) .dock-icon-fallback { color: #27687c; }
+.preview .dock-items .dock-item:nth-child(3) .dock-icon-fallback { color: #33755a; }
+.preview .dock-items .dock-item:nth-child(4) .dock-icon-fallback { color: #87531a; }
+
+.print-stage:has(.live-dock-frame) { padding-right: 0; }
+.demo-dock-panel { width: min(74%, 430px); }
+.demo-window small { color: #61536a; font-weight: 400; }
+.demo-window pre {
+  margin: 8px 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  color: #322447;
+  background: #eee6ef;
+  border-radius: 6px;
+  font: 11px/1.5 ui-monospace, monospace;
+}
+.demo-window button {
+  margin: 2px 5px 0 0;
+  padding: 5px 8px;
+  border: 1px solid #9985aa;
+  border-radius: 5px;
+  background: #fcf7ef;
+  color: #38294c;
+  cursor: pointer;
+  font: 11px system-ui, sans-serif;
+}
+.demo-window button:disabled { opacity: .6; cursor: wait; }
+.demo-window button:focus-visible { outline: 2px solid #5d4484; outline-offset: 2px; }
+
+.preview .dock-bar.theme-midnight-glass {
+  background: #202735ef;
+  border-color: #8da2ba80;
+  box-shadow: 0 12px 24px #1c182d69;
+}
+.preview .dock-bar.theme-midnight-glass .dock-icon-img { border-radius: 7px; }
+.preview .dock-bar.theme-midnight-glass .dock-search-btn { color: #c0cbe0; }
+.preview .dock-bar .dock-item.is-active { background: #91afe036; }
+.demo-window { animation: message-in .18s ease both; }
+.demo-window-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid #d0bed3;
+}
+.demo-window-title img { border-radius: 5px; }
+.demo-window-title small { margin-left: auto; }
+.demo-window .demo-file-tab { font: 10px ui-monospace, monospace; color: #61536a; }
+.demo-window .demo-terminal { background: #222a38; color: #edf4ec; }
+.demo-test-progress {
+  height: 3px;
+  margin: 5px 0;
+  border-radius: 2px;
+  background: #dfd3e6;
+  overflow: hidden;
+}
+.demo-test-progress span {
+  display: block;
+  height: 100%;
+  background: #567a6c;
+  transform-origin: left;
+  animation: fill-test-progress 2.4s linear both;
+}
+@keyframes fill-test-progress { from { transform: scaleX(.06); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .demo-window,.demo-test-progress span { animation: none; }
+}
+@media (max-width: 520px) {
+  .demo-dock-panel { width: calc(100% - 24px); }
+}

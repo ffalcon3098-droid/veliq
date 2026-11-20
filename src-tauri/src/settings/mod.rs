@@ -18,6 +18,17 @@ pub struct PinnedApp {
     pub exe_path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockFolder {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub app_keys: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockSettings {
@@ -71,10 +82,14 @@ pub struct DockSettings {
     pub companion_port: u16,
     #[serde(default = "default_true")]
     pub companion_mdns_enabled: bool,
+    #[serde(default)]
+    pub companion_offload: bool,
     #[serde(default = "default_enabled_widgets")]
     pub enabled_widgets: Vec<String>,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedApp>,
+    #[serde(default)]
+    pub app_folders: Vec<DockFolder>,
 }
 
 fn default_companion_port() -> u16 {
@@ -156,8 +171,10 @@ impl Default for DockSettings {
             companion_lan_access: true,
             companion_port: default_companion_port(),
             companion_mdns_enabled: true,
+            companion_offload: false,
             enabled_widgets: default_enabled_widgets(),
             pinned_apps: Vec::new(),
+            app_folders: Vec::new(),
         }
     }
 }
@@ -169,7 +186,11 @@ impl DockSettings {
         self.bottom_margin = self.bottom_margin.clamp(0, 80);
         if !matches!(
             self.theme.as_str(),
-            "dark-glass"
+            "split-islands"
+                | "monolith-hud"
+                | "kinetic-shelf"
+                | "editorial-mono"
+                | "dark-glass"
                 | "midnight-glass"
                 | "ios-glass"
                 | "light-glass"
@@ -197,6 +218,35 @@ impl DockSettings {
         if self.companion_port < 1024 {
             self.companion_port = default_companion_port();
         }
+        let mut seen_folder_ids = std::collections::HashSet::new();
+        let mut assigned_apps = std::collections::HashSet::new();
+        self.app_folders = self
+            .app_folders
+            .into_iter()
+            .filter_map(|mut folder| {
+                folder.id = folder.id.trim().to_string();
+                folder.name = folder.name.trim().chars().take(28).collect();
+                if folder.name.is_empty() {
+                    folder.name = "Grup".to_string();
+                }
+                if folder.id.is_empty() || !seen_folder_ids.insert(folder.id.clone()) {
+                    return None;
+                }
+                let mut keys = Vec::new();
+                for raw_key in folder.app_keys {
+                    let norm = raw_key.trim().to_lowercase();
+                    if !norm.is_empty() && assigned_apps.insert(norm.clone()) {
+                        keys.push(norm);
+                    }
+                }
+                if keys.is_empty() {
+                    return None;
+                }
+                folder.app_keys = keys;
+                Some(folder)
+            })
+            .take(16)
+            .collect();
         self
     }
 }
@@ -291,6 +341,15 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
     let value_name: Vec<u16> = "veliq\0".encode_utf16().collect();
     let legacy_value_name: Vec<u16> = "WindowsDock\0".encode_utf16().collect();
 
+    let wide_exe: Option<Vec<u16>> = if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Cannot resolve current exe: {e}"))?;
+        let quoted = format!("\"{}\"", exe.display());
+        Some(quoted.encode_utf16().chain(std::iter::once(0)).collect())
+    } else {
+        None
+    };
+
     // SAFETY: Opens HKCU Run key with KEY_SET_VALUE and sets/deletes a REG_SZ entry for this user only.
     unsafe {
         let mut hkey = HKEY::default();
@@ -308,11 +367,7 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
         // Remove legacy WindowsDock autostart value if present so only `veliq` exists.
         let _ = RegDeleteValueW(hkey, PCWSTR(legacy_value_name.as_ptr()));
 
-        let result = if enabled {
-            let exe = std::env::current_exe()
-                .map_err(|e| format!("Cannot resolve current exe: {e}"))?;
-            let quoted = format!("\"{}\"", exe.display());
-            let mut wide: Vec<u16> = quoted.encode_utf16().chain(std::iter::once(0)).collect();
+        let result = if let Some(mut wide) = wide_exe {
             let bytes = std::slice::from_raw_parts(
                 wide.as_mut_ptr() as *const u8,
                 wide.len() * std::mem::size_of::<u16>(),
@@ -351,5 +406,19 @@ mod tests {
         assert_eq!(s.max_width, 1800);
         assert_eq!(s.bottom_margin, 0);
         assert_eq!(s.theme, "dark-glass");
+
+        for valid_theme in [
+            "split-islands",
+            "monolith-hud",
+            "kinetic-shelf",
+            "editorial-mono",
+        ] {
+            let kept = DockSettings {
+                theme: valid_theme.to_string(),
+                ..DockSettings::default()
+            }
+            .sanitized();
+            assert_eq!(kept.theme, valid_theme);
+        }
     }
 }

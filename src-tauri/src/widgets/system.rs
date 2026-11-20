@@ -9,8 +9,8 @@ use windows::Win32::Devices::Bluetooth::{
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, SendMessageW,
-    GW_HWNDNEXT, WM_APPCOMMAND,
+    GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_HWNDNEXT,
+    WM_APPCOMMAND,
 };
 use windows::Win32::System::Power::{
     GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
@@ -241,7 +241,9 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
         "prev" => 12,
         _ => 0,
     };
+    let mut handled_by_appcommand = false;
     unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG};
         let self_pid = GetCurrentProcessId();
         let mut hwnd = GetForegroundWindow();
         for _ in 0..16 {
@@ -251,12 +253,19 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid != 0 && pid != self_pid && IsWindowVisible(hwnd).as_bool() {
-                let _ = SendMessageW(
+                let mut res: usize = 0;
+                let ok = SendMessageTimeoutW(
                     hwnd,
                     WM_APPCOMMAND,
                     WPARAM(hwnd.0 as usize),
                     LPARAM(app_cmd << 16),
+                    SMTO_ABORTIFHUNG,
+                    100,
+                    Some(&mut res),
                 );
+                if ok.0 != 0 && res != 0 {
+                    handled_by_appcommand = true;
+                }
                 break;
             }
             hwnd = match GetWindow(hwnd, GW_HWNDNEXT) {
@@ -264,6 +273,9 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
                 Err(_) => break,
             };
         }
+    }
+    if handled_by_appcommand {
+        return Ok(());
     }
 
     let inputs = [

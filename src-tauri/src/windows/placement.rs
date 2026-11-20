@@ -182,7 +182,7 @@ pub fn place_window(hwnd_val: isize, saved: &LayoutWindow) -> bool {
         let minimized = saved.minimized || show_cmd == SW_SHOWMINIMIZED.0 as u32 || show_cmd == 7;
         // Put a maximized window back on the monitor where it actually was, not its restore rectangle.
         if maximized && !minimized && saved.visual_width > 80 && saved.visual_height > 60 {
-            if IsIconic(hwnd).as_bool() {
+            if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
             let _ = SetWindowPos(

@@ -20,9 +20,14 @@ pub struct GitWorkspaceStatus {
 }
 
 fn run_git(repo_path: &str, args: &[&str]) -> Result<String, String> {
+    let trimmed = repo_path.trim();
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("Invalid repository path".into());
+    }
     let out = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath="])
         .arg("-C")
-        .arg(repo_path)
+        .arg(trimmed)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -127,7 +132,7 @@ pub fn git_wip_checkpoint(workspace_path: &str, mode: &str) -> Result<String, St
             run_git(workspace_path, &["add", "-A"])?;
             run_git(
                 workspace_path,
-                &["commit", "-m", &format!("wip: veliq checkpoint {ts}")],
+                &["commit", "--no-verify", "-m", &format!("wip: veliq checkpoint {ts}")],
             )?;
             Ok(format!(
                 "Committed WIP checkpoint ({} files)",

@@ -19,8 +19,8 @@ use crate::integrations::github::{fetch_github_activity, GITHUB_SECRET_KEY};
 use crate::integrations::weather::fetch_weather;
 use crate::security::{delete_secret, store_secret};
 use crate::settings::layouts::{
-    create_layout, delete_layout, layout_settings, load_layouts, overwrite_layout, rename_layout,
-    WorkLayoutFile,
+    add_pins, checked_pins, create_layout, delete_layout, layout_settings, load_layouts, overwrite_layout,
+    remove_pin, rename_layout, PinInput, WorkLayoutFile,
 };
 use crate::settings::{apply_windows_autostart, save_settings, DockSettings, PinnedApp};
 use crate::widgets::docker::{control_docker_container, scan_docker_containers};
@@ -257,19 +257,84 @@ pub async fn close_window(
 }
 
 #[tauri::command]
+pub async fn snap_window(
+    hwnd: isize,
+    side: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bool, String> {
+    if !matches!(side.as_str(), "left" | "right" | "maximize") {
+        return Err("Unsupported snap side".into());
+    }
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let known = state_arc
+            .registry
+            .read()
+            .map(|r| r.windows.iter().any(|w| w.hwnd == hwnd))
+            .unwrap_or(false);
+        if !known {
+            return false;
+        }
+        let ok = activation::snap_window(hwnd, &side);
+        if let Ok(guard) = state_arc.tracker.lock() {
+            if let Some(tracker) = guard.as_ref() {
+                tracker.trigger_refresh();
+            }
+        }
+        let snapshot = state_arc.build_snapshot();
+        emit_windows_updated(&app, &snapshot);
+        ok
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn capture_window_preview(
+    hwnd: isize,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let known = state_arc
+            .registry
+            .read()
+            .map(|r| r.windows.iter().any(|w| w.hwnd == hwnd))
+            .unwrap_or(false);
+        if !known {
+            return None;
+        }
+        use base64::Engine as _;
+        crate::windows::preview::capture_window_png(hwnd).map(|bytes| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn launch_app(
     exe_path: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
+    let trimmed = exe_path.trim();
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("UNC executable paths are not allowed.".into());
+    }
     let allowed = {
         let settings = state.settings.read().map_err(|e| e.to_string())?;
         let registry = state.registry.read().map_err(|e| e.to_string())?;
-        let target = std::path::Path::new(exe_path.trim());
+        let target = std::path::Path::new(trimmed);
         let canon = target
             .canonicalize()
             .map_err(|_| "Executable path is not a file.".to_string())?;
-        if !canon.is_file() {
-            return Err("Executable path is not a file.".into());
+        if !canon.is_file() || canon.display().to_string().starts_with(r"\\?\UNC\") {
+            return Err("Executable path is not a local file.".into());
         }
         let ext = canon
             .extension()
@@ -309,6 +374,13 @@ pub async fn open_start_menu() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn open_shell_view(target: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || activation::open_shell_view(&target))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn pin_app(
     app_item: PinnedApp,
     app: AppHandle,
@@ -316,17 +388,53 @@ pub async fn pin_app(
 ) -> Result<DockSettings, String> {
     let state_arc = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
+        let trimmed_exe = app_item.exe_path.trim();
+        if trimmed_exe.starts_with(r"\\") || trimmed_exe.starts_with("//") {
+            return Err("UNC executable paths cannot be pinned.".to_string());
+        }
+        let canon = std::path::Path::new(trimmed_exe)
+            .canonicalize()
+            .map_err(|_| "Pinned executable does not exist.".to_string())?;
+        let canon_str = canon.display().to_string();
+        if !canon.is_file()
+            || canon_str.starts_with(r"\\?\UNC\")
+            || !canon
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            return Err("Only local .exe programs can be pinned.".to_string());
+        }
+        let clean_exe = canon_str.trim_start_matches(r"\\?\").to_string();
+        let observed = {
+            let registry = state_arc.registry.read().map_err(|e| e.to_string())?;
+            registry.windows.iter().any(|w| {
+                std::path::Path::new(&w.exe_path)
+                    .canonicalize()
+                    .map(|c| c == canon)
+                    .unwrap_or(false)
+            })
+        };
         let mut next = state_arc
             .settings
             .read()
             .expect("Settings read lock poisoned")
             .clone();
+        let already_pinned = next.pinned_apps.iter().any(|p| {
+            std::path::Path::new(&p.exe_path)
+                .canonicalize()
+                .map(|c| c == canon)
+                .unwrap_or(false)
+        });
+        if !observed && !already_pinned {
+            return Err("Only running or existing dock programs can be pinned.".to_string());
+        }
         let norm = app_item.app_key.to_lowercase();
         if !next.pinned_apps.iter().any(|p| p.app_key.to_lowercase() == norm) {
             next.pinned_apps.push(PinnedApp {
                 app_key: norm,
                 app_name: app_item.app_name,
-                exe_path: app_item.exe_path,
+                exe_path: clean_exe,
             });
         }
         state_arc.persist_and_broadcast_settings(&app, next.sanitized(), true)
@@ -424,7 +532,48 @@ pub async fn update_settings(
                 s.layout_style.clone(),
             )
         };
-        let sanitized = new_settings.sanitized();
+        let mut sanitized = new_settings.sanitized();
+
+        // Prevent arbitrary executable injection via update_settings: only allow
+        // keeping/reordering previously pinned apps or observed running windows.
+        let observed_canons: Vec<std::path::PathBuf> = {
+            let registry = state_arc.registry.read().map_err(|e| e.to_string())?;
+            registry
+                .windows
+                .iter()
+                .filter_map(|w| std::path::Path::new(&w.exe_path).canonicalize().ok())
+                .collect()
+        };
+        let prev_canons: Vec<std::path::PathBuf> = prev_pinned
+            .iter()
+            .filter_map(|p| std::path::Path::new(&p.exe_path).canonicalize().ok())
+            .collect();
+        sanitized.pinned_apps.retain(|p| {
+            let trimmed = p.exe_path.trim();
+            if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+                return false;
+            }
+            let Ok(canon) = std::path::Path::new(trimmed).canonicalize() else {
+                return false;
+            };
+            prev_canons.contains(&canon) || observed_canons.contains(&canon)
+        });
+
+        // Validate tracked_log_file against app_data_dir or authorized workspaces.
+        if !sanitized.tracked_log_file.trim().is_empty() {
+            let allowed_roots: Vec<std::path::PathBuf> = state_arc
+                .agent_store
+                .snapshot()
+                .map(|s| s.projects)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| std::path::PathBuf::from(p.workspace_path))
+                .chain(std::iter::once(state_arc.app_data_dir.clone()))
+                .collect();
+            if !is_safe_log_path(&sanitized.tracked_log_file, &allowed_roots) {
+                sanitized.tracked_log_file.clear();
+            }
+        }
 
         if sanitized.position != prev_pos || sanitized.layout_style != prev_layout {
             if let Ok(mut ds) = state_arc.dock_state.lock() {
@@ -470,6 +619,16 @@ pub fn open_panel(
             .dock_state
             .lock()
             .expect("SharedDockState lock poisoned");
+        if kind == "none"
+            && ds.panel_shown_at.is_none()
+            && ds
+                .panel_opened_at
+                .map(|t| t.elapsed() < std::time::Duration::from_millis(1500))
+                .unwrap_or(false)
+        {
+            tracing::info!("Ignoring panel close while the window is still opening");
+            return;
+        }
         let source = if window.label() == "dock-panel" {
             ds.panel_state.source_label.clone()
         } else {
@@ -502,6 +661,7 @@ pub fn open_panel(
                 source_label: source,
             }
         };
+        ds.panel_shown_at = None;
         ds.panel_opened_at = if next.kind == "none" {
             None
         } else {
@@ -1733,9 +1893,11 @@ fn publish_notes(app: &AppHandle, state: &AppState) {
 #[tauri::command]
 pub fn save_work_layout(
     name: String,
+    pins: Vec<PinInput>,
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<WorkLayoutFile, String> {
+    let pins = checked_pins(&pins)?;
     let settings = state.settings.read().expect("Settings read lock poisoned").clone();
     let shot = capture_layout_shot(&state);
     let previews = shot.previews;
@@ -1747,6 +1909,7 @@ pub fn save_work_layout(
         &shot.focus_exe,
         &shot.focus_title,
         shot.windows,
+        pins,
     )?;
     store_shot_previews(&state, &file.active_id, &previews);
     publish_notes(&app, &state);
@@ -1761,6 +1924,7 @@ pub struct LayoutApplyReport {
     pub placed: u32,
     pub missing: u32,
     pub launched: u32,
+    pub opened: u32,
     pub focus_label: String,
 }
 
@@ -1816,6 +1980,39 @@ pub fn delete_work_layout(
     state.persist_and_broadcast_settings(&app, next, true)?;
     publish_work_layout(&app, &file);
     Ok(file)
+}
+
+#[tauri::command]
+pub async fn pick_layout_paths(
+    kind: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
+    if let Ok(mut dock) = state.dock_state.lock() {
+        dock.layout_picker_open = true;
+    }
+    let paths = crate::windows::picker::pick_paths(&app, &kind).await;
+    if let Ok(mut dock) = state.dock_state.lock() {
+        dock.layout_picker_open = false;
+    }
+    paths
+}
+
+#[tauri::command]
+pub fn add_layout_pins(
+    id: String,
+    kind: String,
+    paths: Vec<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    add_pins(&state.app_data_dir, &settings, &id, &kind, &paths)
+}
+
+#[tauri::command]
+pub fn remove_layout_pin(id: String, index: usize, state: State<'_, Arc<AppState>>) -> Result<WorkLayoutFile, String> {
+    let settings = state.settings.read().expect("Settings read lock poisoned").clone();
+    remove_pin(&state.app_data_dir, &settings, &id, index)
 }
 
 #[tauri::command]
@@ -1882,6 +2079,7 @@ pub fn apply_work_layout(
     if let Some(hwnd) = focus_hwnd {
         let _ = crate::windows::activation::activate_window(hwnd);
     }
+    let opened = open_layout_pins(&state, &layout.pins, 8u32.saturating_sub(launched));
     tracing::info!(
         id = %layout.id,
         placed,
@@ -1895,10 +2093,59 @@ pub fn apply_work_layout(
     Ok(LayoutApplyReport {
         file,
         placed,
-        missing,
+        missing: missing + opened.1,
         launched,
+        opened: opened.0,
         focus_label: layout.focus_label,
     })
+}
+
+fn open_layout_pins(state: &AppState, pins: &[crate::settings::layouts::LayoutPin], exe_budget: u32) -> (u32, u32) {
+    let mut opened = 0u32;
+    let mut missing = 0u32;
+    let mut exes = 0u32;
+    refresh_layout_registry(state);
+    let running = live_windows(state);
+    for pin in pins {
+        match pin.kind.as_str() {
+            "exe" => {
+                let key = crate::windows::placement::norm_exe(&pin.path);
+                let already = running.iter().any(|live| crate::windows::placement::norm_exe(&live.exe_path) == key);
+                if already {
+                    continue;
+                }
+                if exes >= exe_budget {
+                    missing += 1;
+                    continue;
+                }
+                match crate::windows::placement::layout_skips_exe(&pin.path) {
+                    true => missing += 1,
+                    false => {
+                        if let Some(exe) = launchable_saved_exe(&pin.path) {
+                            if crate::windows::activation::launch_app(&exe).is_ok() {
+                                opened += 1;
+                                exes += 1;
+                            } else {
+                                missing += 1;
+                            }
+                        } else {
+                            missing += 1;
+                        }
+                    }
+                }
+            }
+            "file" | "folder" | "site" => {
+                let ready = pin.kind == "site" || std::path::Path::new(&pin.path).exists();
+                if ready && crate::windows::activation::open_document(&pin.path).is_ok() {
+                    opened += 1;
+                } else {
+                    missing += 1;
+                }
+            }
+            _ => missing += 1,
+        }
+    }
+    (opened, missing)
 }
 
 fn launch_missing_programs(state: &AppState, windows: &[crate::windows::placement::LayoutWindow]) -> u32 {
@@ -2091,4 +2338,37 @@ pub fn quit_app(
         cleanup_main_runtime();
         app_handle.exit(0);
     });
+}
+
+pub fn is_safe_log_path(raw: &str, allowed_roots: &[std::path::PathBuf]) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return false;
+    }
+    let path = std::path::Path::new(trimmed);
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    let Ok(canon) = path.canonicalize() else {
+        return false;
+    };
+    if canon.display().to_string().starts_with(r"\\?\UNC\") {
+        return false;
+    }
+    let ext_ok = canon
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("log") || e.eq_ignore_ascii_case("txt"));
+    if !ext_ok {
+        return false;
+    }
+    allowed_roots.iter().any(|root| {
+        root.canonicalize()
+            .map(|r| canon.starts_with(&r))
+            .unwrap_or(false)
+    })
 }

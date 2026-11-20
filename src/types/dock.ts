@@ -25,7 +25,18 @@ export interface PinnedApp {
   exePath: string;
 }
 
+export interface DockFolder {
+  id: string;
+  name: string;
+  color?: string;
+  appKeys: string[];
+}
+
 export type DockTheme =
+  | "split-islands"
+  | "monolith-hud"
+  | "kinetic-shelf"
+  | "editorial-mono"
   | "dark-glass"
   | "midnight-glass"
   | "ios-glass"
@@ -93,8 +104,10 @@ export interface DockSettings {
   companionPort: number;
   companionMdnsEnabled: boolean;
   companionAllowRemoteApprovals: boolean;
+  companionOffload?: boolean;
   enabledWidgets: string[];
   pinnedApps: PinnedApp[];
+  appFolders?: DockFolder[];
 }
 
 export interface DevPortEntry {
@@ -388,6 +401,7 @@ export interface CompanionHostStatus {
   mdnsActive: boolean;
   firewall?: FirewallStatus;
   lastError?: string | null;
+  activeDeviceCount?: number;
 }
 
 export interface PairingSessionInfo {
@@ -468,8 +482,8 @@ export interface AgentCenterSnapshot {
 }
 
 export interface PanelState {
-  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu" | "layouts";
-  popoverId: ActivePopover | "search";
+  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu" | "layouts" | "folder";
+  popoverId: ActivePopover | "search" | (string & {});
   contextAppKey: string | null;
   sourceLabel: string;
 }

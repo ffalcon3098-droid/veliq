@@ -55,6 +55,14 @@ export const dockBridge = {
     return invoke<boolean>("close_window", { hwnd });
   },
 
+  snapWindow(hwnd: number, side: "left" | "right" | "maximize"): Promise<boolean> {
+    return invoke<boolean>("snap_window", { hwnd, side });
+  },
+
+  captureWindowPreview(hwnd: number): Promise<string | null> {
+    return invoke<string | null>("capture_window_preview", { hwnd });
+  },
+
   launchApp(exePath: string): Promise<void> {
     return invoke<void>("launch_app", { exePath });
   },
@@ -91,6 +99,10 @@ export const dockBridge = {
     target: "wifi" | "bluetooth" | "power" | "focus" | "sound"
   ): Promise<void> {
     return invoke<void>("open_windows_quick_panel", { target });
+  },
+
+  openShellView(target: "notifications" | "quick-settings"): Promise<void> {
+    return invoke<void>("open_shell_view", { target });
   },
 
   setDockContentWidth(

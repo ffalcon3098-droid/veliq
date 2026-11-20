@@ -15,12 +15,13 @@ use windows::Win32::UI::Shell::{
     ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, IsWindow, IsWindowVisible, SetWindowPos, ShowWindow,
+    EnumWindows, FindWindowW, GetClassNameW, IsWindow, IsWindowVisible, SetWindowPos,
     ShowWindowAsync, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WM_USER,
 };
 
 pub static SUPPRESS_NATIVE_TASKBAR: AtomicBool = AtomicBool::new(false);
+static TASKBAR_VISIBILITY_LOCK: Mutex<()> = Mutex::new(());
 static CACHED_TRAY_HWNDS: Mutex<Option<(Instant, Vec<isize>)>> = Mutex::new(None);
 
 const APPBAR_CALLBACK_MSG: u32 = WM_USER + 101;
@@ -125,7 +126,10 @@ impl TaskbarIntegrationController {
     /// Non-blocking check safe for high-frequency background watcher threads: uses cached tray HWNDs
     /// (refreshed every 1500ms) and immediately hides any visible Windows taskbar (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd`).
     pub fn enforce_taskbar_hidden_fast() {
-        if !SUPPRESS_NATIVE_TASKBAR.load(Ordering::Relaxed) {
+        let Ok(_vis_guard) = TASKBAR_VISIBILITY_LOCK.try_lock() else {
+            return;
+        };
+        if !SUPPRESS_NATIVE_TASKBAR.load(Ordering::Acquire) {
             return;
         }
         let hwnds: Vec<isize> = {
@@ -163,6 +167,9 @@ impl TaskbarIntegrationController {
     /// Finds all primary (`Shell_TrayWnd`) and secondary (`Shell_SecondaryTrayWnd`) taskbars
     /// across all monitors and ensures their visibility matches `hide`.
     pub fn enforce_native_taskbar_hidden(&mut self, hide: bool) {
+        let _vis_guard = TASKBAR_VISIBILITY_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         SUPPRESS_NATIVE_TASKBAR.store(hide, Ordering::SeqCst);
         let tray_hwnds = find_all_taskbar_windows();
         let mut changed = false;
@@ -180,7 +187,7 @@ impl TaskbarIntegrationController {
                 } else {
                     Self::set_window_cloaked(hwnd, false);
                     if !vis && self.native_taskbar_hidden {
-                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        let _ = ShowWindowAsync(hwnd, SW_SHOW);
                         changed = true;
                     }
                 }

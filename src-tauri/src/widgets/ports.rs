@@ -147,18 +147,33 @@ fn collect_tcp_listeners_for_family(
             return;
         }
 
-        let mut buf = vec![0u8; size as usize];
-        let res = GetExtendedTcpTable(
-            Some(buf.as_mut_ptr() as *mut _),
-            &mut size,
-            true,
-            address_family as u32,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        );
-        if res != NO_ERROR.0 {
+        let mut buf: Vec<u32> = Vec::new();
+        let mut success = false;
+        for _ in 0..3 {
+            let word_len = (size as usize).div_ceil(std::mem::size_of::<u32>()).max(1);
+            buf.resize(word_len, 0);
+            let res = GetExtendedTcpTable(
+                Some(buf.as_mut_ptr().cast()),
+                &mut size,
+                true,
+                address_family as u32,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+            if res == NO_ERROR.0 {
+                success = true;
+                break;
+            }
+            if res != ERROR_INSUFFICIENT_BUFFER.0 {
+                return;
+            }
+        }
+        if !success || buf.is_empty() {
             return;
         }
+
+        let buf_bytes = buf.len() * std::mem::size_of::<u32>();
+        let dw_num_entries = buf[0] as usize;
 
         let mut push_entry = |raw_port: u32, pid: u32| {
             let port = u16::from_be((raw_port & 0xFFFF) as u16);
@@ -183,32 +198,42 @@ fn collect_tcp_listeners_for_family(
         };
 
         if address_family == AF_INET.0 {
-            let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
-            let header_offset =
-                (table.table.as_ptr() as usize).saturating_sub(buf.as_ptr() as usize);
+            let header_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
             let safe_max = max_table_rows(
-                buf.len(),
+                buf_bytes,
                 header_offset,
                 std::mem::size_of::<MIB_TCPROW_OWNER_PID>(),
             );
-            let num = (table.dwNumEntries as usize).min(safe_max);
-            let rows = std::slice::from_raw_parts(table.table.as_ptr(), num);
-            for row in rows {
-                push_entry(row.dwLocalPort, row.dwOwningPid);
+            let num = dw_num_entries.min(safe_max);
+            if num > 0 {
+                let row_ptr = buf
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(header_offset)
+                    .cast::<MIB_TCPROW_OWNER_PID>();
+                let rows = std::slice::from_raw_parts(row_ptr, num);
+                for row in rows {
+                    push_entry(row.dwLocalPort, row.dwOwningPid);
+                }
             }
         } else if address_family == AF_INET6.0 {
-            let table = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
-            let header_offset =
-                (table.table.as_ptr() as usize).saturating_sub(buf.as_ptr() as usize);
+            let header_offset = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
             let safe_max = max_table_rows(
-                buf.len(),
+                buf_bytes,
                 header_offset,
                 std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>(),
             );
-            let num = (table.dwNumEntries as usize).min(safe_max);
-            let rows = std::slice::from_raw_parts(table.table.as_ptr(), num);
-            for row in rows {
-                push_entry(row.dwLocalPort, row.dwOwningPid);
+            let num = dw_num_entries.min(safe_max);
+            if num > 0 {
+                let row_ptr = buf
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(header_offset)
+                    .cast::<MIB_TCP6ROW_OWNER_PID>();
+                let rows = std::slice::from_raw_parts(row_ptr, num);
+                for row in rows {
+                    push_entry(row.dwLocalPort, row.dwOwningPid);
+                }
             }
         }
     }

@@ -1,11 +1,28 @@
-import React from "react";
-import { ExternalLink, Pin, PinOff, X, XCircle } from "lucide-react";
-import type { AppGroup } from "../../types/dock";
+import React, { useEffect, useState } from "react";
+import {
+  ExternalLink,
+  FolderMinus,
+  FolderPlus,
+  Maximize2,
+  PanelLeft,
+  PanelRight,
+  Pin,
+  PinOff,
+  X,
+  XCircle,
+} from "lucide-react";
+import type { AppGroup, DockFolder } from "../../types/dock";
 
 interface DockContextMenuProps {
   group: AppGroup;
+  folders?: DockFolder[];
   onFocusWindow: (hwnd: number) => void;
   onCloseWindow: (hwnd: number) => void;
+  onSnapWindow?: (hwnd: number, side: "left" | "right" | "maximize") => void;
+  onCapturePreview?: (hwnd: number) => Promise<string | null>;
+  onAddToFolder?: (folderId: string, appKey: string) => void;
+  onRemoveFromFolder?: (folderId: string, appKey: string) => void;
+  onCreateFolder?: (name: string, appKeys: string[]) => void;
   onLaunch: (exePath: string) => void;
   onTogglePin: (group: AppGroup) => void;
   onClose: () => void;
@@ -13,12 +30,42 @@ interface DockContextMenuProps {
 
 export const DockContextMenu: React.FC<DockContextMenuProps> = ({
   group,
+  folders = [],
   onFocusWindow,
   onCloseWindow,
+  onSnapWindow,
+  onCapturePreview,
+  onAddToFolder,
+  onRemoveFromFolder,
+  onCreateFolder,
   onLaunch,
   onTogglePin,
   onClose,
 }) => {
+  const primaryWin = group.windows.find((w) => w.isActive) ?? group.windows[0] ?? null;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const currentFolder = folders.find((f) =>
+    f.appKeys.some((k) => k.toLowerCase() === group.appKey.toLowerCase())
+  );
+
+  useEffect(() => {
+    if (!primaryWin || !onCapturePreview) {
+      setPreviewUrl(null);
+      return;
+    }
+    let alive = true;
+    onCapturePreview(primaryWin.hwnd)
+      .then((url) => {
+        if (alive) setPreviewUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [primaryWin?.hwnd, onCapturePreview]);
+
   return (
     <div className="dock-context-menu" role="menu" aria-label={group.appName}>
       <div className="context-header">
@@ -27,11 +74,69 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
           type="button"
           className="settings-icon-btn"
           onClick={onClose}
-          title="Close menu"
+          title="Kapat"
         >
           <X size={13} />
         </button>
       </div>
+
+      {primaryWin && (
+        <div className="context-peek-card">
+          {previewUrl ? (
+            <button
+              type="button"
+              className="context-peek-thumb-btn"
+              onClick={() => {
+                onFocusWindow(primaryWin.hwnd);
+                onClose();
+              }}
+              title="Pencereye odaklan"
+            >
+              <img src={previewUrl} alt={primaryWin.title} className="context-peek-img" />
+            </button>
+          ) : null}
+          {onSnapWindow && (
+            <div className="context-snap-row">
+              <button
+                type="button"
+                className="context-snap-btn"
+                onClick={() => {
+                  onSnapWindow(primaryWin.hwnd, "left");
+                  onClose();
+                }}
+                title="Sol yarıya yasla"
+              >
+                <PanelLeft size={12} />
+                <span>Sol</span>
+              </button>
+              <button
+                type="button"
+                className="context-snap-btn"
+                onClick={() => {
+                  onSnapWindow(primaryWin.hwnd, "right");
+                  onClose();
+                }}
+                title="Sağ yarıya yasla"
+              >
+                <PanelRight size={12} />
+                <span>Sağ</span>
+              </button>
+              <button
+                type="button"
+                className="context-snap-btn"
+                onClick={() => {
+                  onSnapWindow(primaryWin.hwnd, "maximize");
+                  onClose();
+                }}
+                title="Ekranı kapla"
+              >
+                <Maximize2 size={12} />
+                <span>Tam</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {group.windows.length > 0 && (
         <div className="context-section">
@@ -52,7 +157,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
               <button
                 type="button"
                 className="context-close-win-btn"
-                title="Close window"
+                title="Pencereyi kapat"
                 onClick={() => {
                   onCloseWindow(win.hwnd);
                   onClose();
@@ -76,9 +181,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
             }}
           >
             <ExternalLink size={13} />
-            <span>
-              {group.windows.length === 0 ? "Open" : "Launch New Window"}
-            </span>
+            <span>{group.windows.length === 0 ? "Aç" : "Yeni pencere"}</span>
           </button>
         )}
 
@@ -91,8 +194,79 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
           }}
         >
           {group.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-          <span>{group.isPinned ? "Unpin from Dock" : "Pin to Dock"}</span>
+          <span>{group.isPinned ? "Sabitlemeyi kaldır" : "Dock'a sabitle"}</span>
         </button>
+
+        {currentFolder && onRemoveFromFolder ? (
+          <button
+            type="button"
+            className="context-action"
+            onClick={() => {
+              onRemoveFromFolder(currentFolder.id, group.appKey);
+              onClose();
+            }}
+          >
+            <FolderMinus size={13} />
+            <span>Klasörden çıkar ({currentFolder.name})</span>
+          </button>
+        ) : (
+          onCreateFolder && (
+            <>
+              <button
+                type="button"
+                className="context-action"
+                onClick={() => setNewFolderOpen((v) => !v)}
+              >
+                <FolderPlus size={13} />
+                <span>Klasöre ekle / Grupla</span>
+              </button>
+              {newFolderOpen && (
+                <div className="context-folder-box">
+                  {folders.length > 0 && onAddToFolder && (
+                    <div className="context-folder-chips">
+                      {folders.map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          className="agent-proj-chip"
+                          onClick={() => {
+                            onAddToFolder(f.id, group.appKey);
+                            onClose();
+                          }}
+                        >
+                          + {f.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <form
+                    className="context-folder-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      onCreateFolder(
+                        newFolderName.trim() || `Grup ${folders.length + 1}`,
+                        [group.appKey]
+                      );
+                      onClose();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="settings-input"
+                      placeholder="Yeni klasör adı..."
+                      value={newFolderName}
+                      maxLength={28}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                    />
+                    <button type="submit" className="dock-morph-btn is-allow">
+                      Oluştur
+                    </button>
+                  </form>
+                </div>
+              )}
+            </>
+          )
+        )}
       </div>
     </div>
   );

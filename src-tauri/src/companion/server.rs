@@ -72,6 +72,7 @@ impl CompanionServerState {
 struct WsActiveGuard {
     map: Arc<Mutex<HashMap<String, usize>>>,
     device_id: String,
+    ui_bridge: Option<Arc<dyn CompanionUiBridge>>,
 }
 
 impl Drop for WsActiveGuard {
@@ -83,6 +84,9 @@ impl Drop for WsActiveGuard {
                     guard.remove(&self.device_id);
                 }
             }
+        }
+        if let Some(ref bridge) = self.ui_bridge {
+            bridge.emit_companion();
         }
     }
 }
@@ -953,7 +957,9 @@ async fn handle_ws_socket(
     let _ws_guard = WsActiveGuard {
         map: Arc::clone(&state.active_ws_devices),
         device_id: device_id.clone(),
+        ui_bridge: state.ui_bridge.clone(),
     };
+    state.emit_companion();
 
     if let Ok(initial) = build_companion_snapshot(&state, device.clone()) {
         if let Ok(msg) = serde_json::to_string(&json!({ "type": "snapshot", "payload": initial })) {

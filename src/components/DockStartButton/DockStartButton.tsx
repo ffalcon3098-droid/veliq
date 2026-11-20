@@ -22,9 +22,9 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
       className={`dock-start-btn ${active ? "is-active" : ""}`}
       style={{ width: `${btnSize}px`, height: `${btnSize}px` }}
       onClick={onClick}
-      aria-label="Start Menu"
+      aria-label="Başlat"
     >
-      <DockTooltip text="Start" />
+      <DockTooltip text="Başlat" />
       <svg
         width={glyphSize}
         height={glyphSize}
@@ -49,9 +49,9 @@ export const DockSearchButton: React.FC<{ active?: boolean; onClick: () => void 
     type="button"
     className={`dock-search-btn ${active ? "is-active" : ""}`}
     onClick={onClick}
-    aria-label="Search"
+    aria-label="Ara"
   >
-    <DockTooltip text="Search" />
+    <DockTooltip text="Ara" />
     <Search size={14} strokeWidth={2.2} />
   </button>
 );

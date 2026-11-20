@@ -18,11 +18,11 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+    FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
-    PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 
 pub fn start_pipe_server<F, R>(
@@ -47,6 +47,7 @@ pub fn start_pipe_server<F, R>(
         .spawn(move || {
             info!(pipe = PIPE_NAME, "Starting AI Agent Named Pipe server");
 
+            let mut is_first_instance = true;
             while !shutdown.load(Ordering::Relaxed) {
                 let handle = unsafe {
                     let mut psd = PSECURITY_DESCRIPTOR::default();
@@ -58,24 +59,36 @@ pub fn start_pipe_server<F, R>(
                     )
                     .is_ok();
 
+                    if !has_sd {
+                        warn!("Failed to build Named Pipe security descriptor; refusing to start fail-open");
+                        thread::sleep(std::time::Duration::from_secs(2));
+                        continue;
+                    }
+
                     let sa = SECURITY_ATTRIBUTES {
                         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-                        lpSecurityDescriptor: if has_sd { psd.0 } else { std::ptr::null_mut() },
+                        lpSecurityDescriptor: psd.0,
                         bInheritHandle: false.into(),
+                    };
+
+                    let open_mode = if is_first_instance {
+                        PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE
+                    } else {
+                        PIPE_ACCESS_DUPLEX
                     };
 
                     let h = CreateNamedPipeW(
                         PCWSTR(pipe_wide.as_ptr()),
-                        PIPE_ACCESS_DUPLEX,
-                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                        open_mode,
+                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                         32,
                         4096,
                         8192,
                         0,
-                        if has_sd { Some(&sa) } else { None },
+                        Some(&sa),
                     );
 
-                    if has_sd && !psd.0.is_null() {
+                    if !psd.0.is_null() {
                         let _ = LocalFree(HLOCAL(psd.0));
                     }
                     h
@@ -86,6 +99,7 @@ pub fn start_pipe_server<F, R>(
                     thread::sleep(std::time::Duration::from_secs(1));
                     continue;
                 }
+                is_first_instance = false;
 
                 let connected = unsafe {
                     match ConnectNamedPipe(handle, None) {

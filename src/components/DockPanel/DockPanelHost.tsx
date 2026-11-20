@@ -1,9 +1,9 @@
 import React, { useEffect } from "react";
 import { useDockState } from "../../hooks/useDockState";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
+import { DockFolderPopover } from "../DockFolders/DockFolderPopover";
 import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
-import { StartMenu } from "../StartMenu/StartMenu";
 
 
 export const DockPanelHost: React.FC = () => {
@@ -13,11 +13,8 @@ export const DockPanelHost: React.FC = () => {
     monitors,
     taskbarState,
     settingsOpen,
-    setSettingsOpen,
-    startOpen,
-    startFocusSearch,
-    openWindowsStart,
     contextApp,
+    activeFolder,
     activePopover,
     telemetry,
     notes,
@@ -34,10 +31,18 @@ export const DockPanelHost: React.FC = () => {
     ambientPreset,
     ambientVolume,
     closePanel,
+    activateAppGroup,
+    createAppFolder,
+    addAppToFolder,
+    removeAppFromFolder,
+    renameAppFolder,
+    deleteAppFolder,
     togglePin,
     launchApp,
     focusWindow,
     closeWindow,
+    snapWindow,
+    captureWindowPreview,
     updateSettings,
     addNote,
     updateNote,
@@ -81,7 +86,9 @@ export const DockPanelHost: React.FC = () => {
   }, [closePanel]);
 
   return (
-    <div className="panel-host-viewport">
+    <div
+      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}`}
+    >
       {settingsOpen && (
         <DockSettings
           settings={settings}
@@ -93,24 +100,6 @@ export const DockPanelHost: React.FC = () => {
           onRefresh={refresh}
           onClose={closePanel}
           onQuit={quit}
-        />
-      )}
-
-      {startOpen && (
-        <StartMenu
-          apps={snapshot.apps}
-          focusSearch={startFocusSearch}
-          onLaunch={(exe) => {
-            void launchApp(exe);
-            void closePanel();
-          }}
-          onOpenSettings={() => {
-            void setSettingsOpen(true);
-          }}
-          onOpenWindowsStart={() => {
-            void openWindowsStart();
-          }}
-          onClose={closePanel}
         />
       )}
 
@@ -184,10 +173,31 @@ export const DockPanelHost: React.FC = () => {
       {contextApp && (
         <DockContextMenu
           group={contextApp}
+          folders={settings.appFolders ?? []}
           onFocusWindow={focusWindow}
           onCloseWindow={closeWindow}
+          onSnapWindow={snapWindow}
+          onCapturePreview={captureWindowPreview}
+          onAddToFolder={addAppToFolder}
+          onRemoveFromFolder={removeAppFromFolder}
+          onCreateFolder={createAppFolder}
           onLaunch={launchApp}
           onTogglePin={togglePin}
+          onClose={closePanel}
+        />
+      )}
+
+      {activeFolder && (
+        <DockFolderPopover
+          folder={activeFolder}
+          allApps={snapshot.apps}
+          allFolders={settings.appFolders ?? []}
+          agentSessions={agentSnapshot.sessions}
+          onActivateApp={activateAppGroup}
+          onAddApp={addAppToFolder}
+          onRemoveApp={removeAppFromFolder}
+          onRename={renameAppFolder}
+          onDeleteFolder={deleteAppFolder}
           onClose={closePanel}
         />
       )}

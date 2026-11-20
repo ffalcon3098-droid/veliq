@@ -19,112 +19,76 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowLongW, GetWindowRect,
-    SetWindowLongPtrW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWLP_WNDPROC, HTTRANSPARENT,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, WNDPROC, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WM_NCHITTEST,
+    GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
+    GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_NCDESTROY, WM_NCHITTEST,
+    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_WINDOWEDGE,
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
 const HOVER_OVERFLOW_LOGICAL: f64 = 44.0;
+const DOCK_HOVER_SUBCLASS_ID: usize = 0x5645_4C51; // "VELQ"
 
-struct HoverHit {
-    prev: WNDPROC,
-    edge: u8,
-    band: i32,
-}
-
-static HOVER_HITS: Mutex<Option<HashMap<isize, HoverHit>>> = Mutex::new(None);
+static CREATING_DOCK_WINDOWS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static AGENT_CENTER_CREATING: AtomicBool = AtomicBool::new(false);
 static LAYOUT_ORBIT_CREATING: AtomicBool = AtomicBool::new(false);
 static PANEL_CREATING: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "system" fn dock_hover_wndproc(
+unsafe extern "system" fn dock_hover_subclass(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
+    _uid_subclass: usize,
+    dw_ref_data: usize,
 ) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(dock_hover_subclass), DOCK_HOVER_SUBCLASS_ID);
+        return DefSubclassProc(hwnd, msg, wparam, lparam);
+    }
     if msg == WM_NCHITTEST {
-        let key = hwnd.0 as isize;
-        let hit = HOVER_HITS
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().and_then(|map| {
-                map.get(&key).map(|h| (h.edge, h.band, h.prev))
-            }));
-        if let Some((edge, band, prev)) = hit {
-            if band > 0 {
-                let mut rc = RECT::default();
-                if GetWindowRect(hwnd, &mut rc).is_ok() {
-                    let packed = lparam.0 as u32;
-                    let sx = packed as i16 as i32;
-                    let sy = (packed >> 16) as i16 as i32;
-                    let local_x = sx - rc.left;
-                    let local_y = sy - rc.top;
-                    let width = rc.right - rc.left;
-                    let height = rc.bottom - rc.top;
-                    let in_band = match edge {
-                        1 => local_y >= height - band,
-                        2 => local_x >= width - band,
-                        3 => local_x < band,
-                        _ => local_y < band,
-                    };
-                    if in_band {
-                        return LRESULT(HTTRANSPARENT as isize);
-                    }
+        let edge = (dw_ref_data & 0xFF) as u8;
+        let band = (dw_ref_data >> 8) as i32;
+        if band > 0 {
+            let mut rc = RECT::default();
+            if GetWindowRect(hwnd, &mut rc).is_ok() {
+                let packed = lparam.0 as u32;
+                let sx = packed as i16 as i32;
+                let sy = (packed >> 16) as i16 as i32;
+                let local_x = sx - rc.left;
+                let local_y = sy - rc.top;
+                let width = rc.right - rc.left;
+                let height = rc.bottom - rc.top;
+                let in_band = match edge {
+                    1 => local_y >= height - band,
+                    2 => local_x >= width - band,
+                    3 => local_x < band,
+                    _ => local_y < band,
+                };
+                if in_band {
+                    return LRESULT(HTTRANSPARENT as isize);
                 }
-            }
-            if let Some(proc) = prev {
-                return CallWindowProcW(Some(proc), hwnd, msg, wparam, lparam);
             }
         }
     }
-    let prev = HOVER_HITS.lock().ok().and_then(|guard| {
-        guard.as_ref().and_then(|map| map.get(&(hwnd.0 as isize)).and_then(|h| h.prev))
-    });
-    if let Some(proc) = prev {
-        CallWindowProcW(Some(proc), hwnd, msg, wparam, lparam)
-    } else {
-        LRESULT(0)
-    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
 fn install_hover_hitband(hwnd_val: isize, edge: &str, band_px: i32) {
     let edge_code = match edge {
-        "top" => 1u8,
+        "top" => 1usize,
         "left" => 2,
         "right" => 3,
         _ => 0,
     };
-    let mut guard = match HOVER_HITS.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let map = guard.get_or_insert_with(HashMap::new);
-    if let Some(hit) = map.get_mut(&hwnd_val) {
-        hit.edge = edge_code;
-        hit.band = band_px.max(0);
-        return;
-    }
+    let packed = edge_code | ((band_px.max(0) as usize) << 8);
     let hwnd = HWND(hwnd_val as *mut _);
-    // SAFETY: subclasses our own dock HWND so the overflow band above the bar
-    // is click-through while the bar itself still receives input.
-    let prev_raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
-    let installed = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, dock_hover_wndproc as isize) };
-    if installed == 0 && prev_raw == 0 {
-        return;
-    }
-    let prev: WNDPROC = unsafe { std::mem::transmute(prev_raw) };
-    map.insert(
-        hwnd_val,
-        HoverHit {
-            prev,
-            edge: edge_code,
-            band: band_px.max(0),
-        },
-    );
+    // SAFETY: Subclasses our own dock HWND via SetWindowSubclass; calling again with
+    // the same ID updates dwRefData without a global mutex or leak.
+    let _ = unsafe { SetWindowSubclass(hwnd, Some(dock_hover_subclass), DOCK_HOVER_SUBCLASS_ID, packed) };
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -161,12 +125,14 @@ pub struct SharedDockState {
     pub layout_orbit_open: bool,
     pub layout_orbit_source_label: String,
     pub layout_orbit_opened_at: Option<Instant>,
+    pub layout_picker_open: bool,
     pub layout_orbit_anchor_x: f64,
     pub layout_orbit_anchor_y: f64,
     pub layout_orbit_origin_x: f64,
     pub layout_orbit_origin_y: f64,
     pub panel_state: PanelState,
     pub panel_opened_at: Option<std::time::Instant>,
+    pub panel_shown_at: Option<std::time::Instant>,
     pub panel_closed_at: Option<(std::time::Instant, String, Option<String>)>,
     pub content_logical_widths: HashMap<String, u32>,
     pub content_logical_heights: HashMap<String, u32>,
@@ -290,7 +256,9 @@ impl MainThreadDockRuntime {
             self.last_cursor_near_by_label.clear();
             if let Some(win) = app.get_webview_window("dock") {
                 if let Ok(hwnd) = win.hwnd() {
-                    self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
+                    let hwnd_val = hwnd.0 as isize;
+                    self.taskbar.unregister_appbar_hwnd(hwnd_val);
+                    self.configured_dwm_hwnds.remove(&hwnd_val);
                 }
                 let _ = win.hide();
                 let _ = win.close();
@@ -357,40 +325,33 @@ impl MainThreadDockRuntime {
         let multi_monitor = input.settings.show_on_all_monitors && monitors.len() > 1;
         let panel_open = matches!(
             input.panel_state.kind.as_str(),
-            "settings" | "popover" | "context" | "start"
+            "settings" | "popover" | "context" | "start" | "folder"
         );
 
         if multi_monitor {
-            let primary_win = match app.get_webview_window("dock") {
-                Some(existing) => Some(existing),
-                None => create_dock_window(app, "dock", &monitors[0], input),
-            };
-            if let Some(primary_win) = primary_win {
+            if let Some(primary_win) = app.get_webview_window("dock") {
                 self.sync_single_window(app, &primary_win, "dock", &monitors[0], input, panel_open, true);
+            } else {
+                spawn_create_dock_window(app, "dock", &monitors[0], input);
             }
 
             for (idx, monitor) in monitors.iter().enumerate().skip(1) {
                 let label = format!("dock-{idx}");
-                let win = match app.get_webview_window(&label) {
-                    Some(existing) => existing,
-                    None => match create_dock_window(app, &label, monitor, input) {
-                        Some(created) => created,
-                        None => continue,
-                    },
-                };
-                self.sync_single_window(app, &win, &label, monitor, input, panel_open, false);
+                if let Some(win) = app.get_webview_window(&label) {
+                    self.sync_single_window(app, &win, &label, monitor, input, panel_open, false);
+                } else {
+                    spawn_create_dock_window(app, &label, monitor, input);
+                }
             }
 
             self.close_extra_dock_windows(app, monitors.len());
         } else {
             self.close_extra_dock_windows(app, 1);
             if let Some(monitor) = monitor_for_index(&monitors, input.settings.monitor_index) {
-                let primary_win = match app.get_webview_window("dock") {
-                    Some(existing) => Some(existing),
-                    None => create_dock_window(app, "dock", &monitor, input),
-                };
-                if let Some(primary_win) = primary_win {
+                if let Some(primary_win) = app.get_webview_window("dock") {
                     self.sync_single_window(app, &primary_win, "dock", &monitor, input, panel_open, true);
+                } else {
+                    spawn_create_dock_window(app, "dock", &monitor, input);
                 }
             }
         }
@@ -405,7 +366,9 @@ impl MainThreadDockRuntime {
             let label = format!("dock-{idx}");
             if let Some(win) = app.get_webview_window(&label) {
                 if let Ok(hwnd) = win.hwnd() {
-                    self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
+                    let hwnd_val = hwnd.0 as isize;
+                    self.taskbar.unregister_appbar_hwnd(hwnd_val);
+                    self.configured_dwm_hwnds.remove(&hwnd_val);
                 }
                 let _ = win.close();
                 self.last_geometries.remove(&label);
@@ -527,6 +490,11 @@ impl MainThreadDockRuntime {
         if input.panel_state.kind == "none" || input.panel_state.kind == "dock-menu" {
             self.last_panel_open = false;
             self.last_panel_geom = None;
+            if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {
+                if let Ok(mut ds) = st.dock_state.lock() {
+                    ds.panel_shown_at = None;
+                }
+            }
             PANEL_CREATING.store(false, Ordering::SeqCst);
             if let Some(panel_win) = app.get_webview_window("dock-panel") {
                 let _ = panel_win.close();
@@ -567,18 +535,26 @@ impl MainThreadDockRuntime {
         };
         self.ensure_dwm_clean(&panel_win);
 
+        let scale = monitor.scale_factor.max(1.0);
+        let logical_screen = monitor.width as f64 / scale;
+        let max_panel = (logical_screen - 32.0).max(360.0);
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (416.0, 532.0),
-            "start" => (392.0, 508.0),
-            "context" => (322.0, 300.0),
+            "start" if input.panel_state.popover_id.as_deref() == Some("search") => {
+                (max_panel.min(560.0), 400.0)
+            }
+            "start" => (max_panel.min(760.0), 548.0),
+            "context" => (338.0, 420.0),
+            "folder" => (336.0, 360.0),
             "dock-menu" => (248.0, 196.0),
             "popover" if input.panel_state.popover_id.as_deref() == Some("notes") => {
                 (392.0, 520.0)
             }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("calendar") => {
+                (360.0, 468.0)
+            }
             _ => (376.0, 384.0),
         };
-
-        let scale = monitor.scale_factor.max(1.0);
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
 
@@ -600,17 +576,32 @@ impl MainThreadDockRuntime {
         };
         let dock_bar_thickness = reported_bar_thickness_px(input, source, scale, is_vertical);
         let gap = (8.0 * scale).round() as i32;
+        let tray = input.panel_state.kind == "popover"
+            && input.panel_state.popover_id.as_deref() == Some("calendar");
+        let dock_box = self.last_geometries.get(source).copied();
 
         let target_x = if is_left {
             monitor.x + phys_margin + dock_bar_thickness + gap
         } else if is_right {
             (monitor.x + monitor.width - phys_margin - dock_bar_thickness - gap - phys_w as i32)
                 .max(monitor.x + 8)
+        } else if tray {
+            dock_box
+                .map(|(x, _, w, _)| x + w as i32 - phys_w as i32)
+                .unwrap_or_else(|| monitor.x + monitor.width - phys_w as i32 - gap)
+                .max(monitor.x + 8)
         } else {
             monitor.x + (monitor.width - phys_w as i32) / 2
         };
         let target_y = if is_vertical {
-            monitor.y + (monitor.height - phys_h as i32) / 2
+            if tray {
+                dock_box
+                    .map(|(_, y, _, h)| y + h as i32 - phys_h as i32 - gap)
+                    .unwrap_or_else(|| monitor.y + monitor.height - phys_h as i32 - gap)
+                    .max(monitor.y + 8)
+            } else {
+                monitor.y + (monitor.height - phys_h as i32) / 2
+            }
         } else if is_top {
             monitor.y + phys_margin + dock_bar_thickness + gap
         } else {
@@ -637,8 +628,16 @@ impl MainThreadDockRuntime {
         let just_opened = !self.last_panel_open;
         self.last_panel_open = true;
         if just_opened || !panel_win.is_visible().unwrap_or(false) {
+            if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {
+                if let Ok(mut ds) = st.dock_state.lock() {
+                    ds.panel_shown_at = Some(Instant::now());
+                }
+            }
             let _ = panel_win.show();
             self.ensure_dwm_clean(&panel_win);
+            if let Ok(hwnd) = panel_win.hwnd() {
+                crate::windows::activation::focus_owned_window(hwnd.0 as isize);
+            }
             let _ = panel_win.set_focus();
         }
     }
@@ -660,12 +659,30 @@ impl MainThreadDockRuntime {
             return;
         }
 
-        let win = match app.get_webview_window("agent-center") {
-            Some(existing) => existing,
-            None => match create_agent_center_window(app, &monitor, input.settings.edge_panel_pinned) {
-                Some(created) => created,
-                None => return,
-            },
+        let Some(win) = app.get_webview_window("agent-center") else {
+            if AGENT_CENTER_CREATING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let app_handle = app.clone();
+                let monitor_clone = monitor.clone();
+                let pinned = input.settings.edge_panel_pinned;
+                std::thread::spawn(move || {
+                    let created = create_agent_center_window(&app_handle, &monitor_clone, pinned).is_some();
+                    let app_back = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        AGENT_CENTER_CREATING.store(false, Ordering::SeqCst);
+                        if created {
+                            if let Some(st) =
+                                app_back.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                            {
+                                st.sync_dock_window(&app_back);
+                            }
+                        }
+                    });
+                });
+            }
+            return;
         };
         self.ensure_dwm_clean(&win);
 
@@ -1220,14 +1237,22 @@ fn create_agent_center_window(
 }
 
 fn bar_logical_thickness(input: &DockSyncInput) -> f64 {
-    // Match the painted icon row. A taller window becomes empty work-area
-    // below maximized apps, which reads as a gap above the dock.
+    // Match the painted icon row. Kinetic Shelf adds 10px clickable headroom
+    // above its slimmer rail so elevated icons and live cards stay clickable.
+    if input.settings.theme == "kinetic-shelf" {
+        return (input.settings.icon_size as f64 + 18.0).clamp(50.0, 74.0);
+    }
+    if input.settings.theme == "monolith-hud" {
+        return (input.settings.icon_size as f64 + 4.0).clamp(38.0, 60.0);
+    }
     (input.settings.icon_size as f64 + 8.0).clamp(40.0, 64.0)
 }
 
 fn hover_overflow_logical(input: &DockSyncInput) -> f64 {
     if input.panel_state.kind == "dock-menu" {
         0.0
+    } else if input.settings.theme == "kinetic-shelf" {
+        34.0
     } else {
         HOVER_OVERFLOW_LOGICAL
     }
@@ -1266,6 +1291,9 @@ fn model_logical_width(input: &DockSyncInput) -> u32 {
             "media" => 156,
             _ => 76,
         };
+    }
+    if input.settings.theme == "split-islands" {
+        width += 48;
     }
     width + icon + 36
 }
@@ -1371,6 +1399,46 @@ fn reported_bar_thickness_px(
 ) -> i32 {
     let logical = bar_logical_thickness(input);
     (logical * scale).round() as i32
+}
+
+fn spawn_create_dock_window(
+    app: &AppHandle,
+    label: &str,
+    monitor: &MonitorInfo,
+    input: &DockSyncInput,
+) {
+    let mut guard = CREATING_DOCK_WINDOWS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if !set.insert(label.to_string()) {
+        return;
+    }
+    drop(guard);
+
+    let app_handle = app.clone();
+    let label_owned = label.to_string();
+    let monitor_owned = monitor.clone();
+    let input_owned = input.clone();
+    std::thread::spawn(move || {
+        let created = create_dock_window(&app_handle, &label_owned, &monitor_owned, &input_owned).is_some();
+        let app_back = app_handle.clone();
+        let label_back = label_owned.clone();
+        let _ = app_handle.run_on_main_thread(move || {
+            let mut guard = CREATING_DOCK_WINDOWS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(set) = guard.as_mut() {
+                set.remove(&label_back);
+            }
+            drop(guard);
+            if created {
+                if let Some(st) = app_back.try_state::<std::sync::Arc<crate::commands::AppState>>() {
+                    st.sync_dock_window(&app_back);
+                }
+            }
+        });
+    });
 }
 
 fn create_dock_window(

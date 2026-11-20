@@ -1264,13 +1264,19 @@ export const AgentCenterWindow: React.FC = () => {
                     key={m.id}
                     type="button"
                     className="agent-proj-chip"
-                    onClick={() =>
-                      runSafeMacro(
+                    onClick={() => {
+                      if (
+                        m.requiresConfirm &&
+                        !window.confirm(`Run macro "${m.label}" (${m.kind})?`)
+                      ) {
+                        return;
+                      }
+                      void runSafeMacro(
                         m.id,
                         activeWorkspacePath || undefined,
                         m.requiresConfirm
-                      )
-                    }
+                      );
+                    }}
                     title={`${m.kind} (${m.workspacePath ?? "Active workspace"})`}
                   >
                     {m.label}

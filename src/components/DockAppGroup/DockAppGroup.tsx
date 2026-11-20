@@ -1,27 +1,227 @@
-import React, { useState } from "react";
-import type { AppGroup } from "../../types/dock";
-import { DockAppIcon } from "../DockAppIcon/DockAppIcon";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AppWindow } from "lucide-react";
+import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
+import { DockAppIcon, type AppDropIntent } from "../DockAppIcon/DockAppIcon";
+import { DockFolderIcon } from "../DockFolders/DockFolderIcon";
+
+export interface AppLiveMeta {
+  port?: number | null;
+  agent?: AgentSession | null;
+}
 
 interface DockAppGroupProps {
   apps: AppGroup[];
+  folders?: DockFolder[];
   iconSize: number;
+  isVertical?: boolean;
+  liveMetaByApp?: Record<string, AppLiveMeta>;
   onActivate: (group: AppGroup) => void;
   onContextMenu: (group: AppGroup) => void;
-  onReorderPinned: (sourceKey: string, targetKey: string) => void;
+  onReorderPinned: (sourceKey: string, targetKey: string, place?: "before" | "after") => void;
+  onOpenFolder?: (folderId: string) => void;
+  onDropAppOnFolder?: (folderId: string, sourceKey: string) => void;
+  onCreateFolderWith?: (sourceKey: string, targetKey: string) => void;
+}
+
+type DockSlot =
+  | { kind: "app"; key: string; group: AppGroup }
+  | { kind: "folder"; key: string; folder: DockFolder; members: AppGroup[] };
+
+interface DragSession {
+  sourceKey: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
 }
 
 export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   apps,
+  folders = [],
   iconSize,
+  isVertical = false,
+  liveMetaByApp,
   onActivate,
   onContextMenu,
   onReorderPinned,
+  onOpenFolder,
+  onDropAppOnFolder,
+  onCreateFolderWith,
 }) => {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [drag, setDrag] = useState<DragSession | null>(null);
+  const [dropState, setDropState] = useState<{
+    kind: "app" | "folder";
+    targetKey: string;
+    intent: AppDropIntent;
+  } | null>(null);
 
-  const hoveredIndex = hoveredKey
-    ? apps.findIndex((a) => a.appKey === hoveredKey)
+  const slotRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const suppressClickRef = useRef(false);
+  const dragRef = useRef<DragSession | null>(null);
+  dragRef.current = drag;
+  const dropRef = useRef(dropState);
+  dropRef.current = dropState;
+
+  const slots = useMemo<DockSlot[]>(() => {
+    if (folders.length === 0) {
+      return apps.map((group) => ({ kind: "app", key: group.appKey, group }));
+    }
+    const folderByApp = new Map<string, DockFolder>();
+    for (const folder of folders) {
+      for (const k of folder.appKeys) {
+        folderByApp.set(k.toLowerCase(), folder);
+      }
+    }
+    const membersByFolder = new Map<string, AppGroup[]>();
+    for (const app of apps) {
+      const folder = folderByApp.get(app.appKey.toLowerCase());
+      if (folder) {
+        const list = membersByFolder.get(folder.id) ?? [];
+        list.push(app);
+        membersByFolder.set(folder.id, list);
+      }
+    }
+    const out: DockSlot[] = [];
+    const emittedFolders = new Set<string>();
+    for (const app of apps) {
+      const folder = folderByApp.get(app.appKey.toLowerCase());
+      if (!folder) {
+        out.push({ kind: "app", key: app.appKey, group: app });
+      } else if (!emittedFolders.has(folder.id)) {
+        emittedFolders.add(folder.id);
+        const members = membersByFolder.get(folder.id) ?? [app];
+        out.push({
+          kind: "folder",
+          key: `folder:${folder.id}`,
+          folder,
+          members,
+        });
+      }
+    }
+    return out;
+  }, [apps, folders]);
+
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
+
+  const draggedApp = useMemo(
+    () => (drag?.active ? apps.find((a) => a.appKey === drag.sourceKey) ?? null : null),
+    [apps, drag]
+  );
+
+  useEffect(() => {
+    if (!drag) return;
+
+    const hitTest = (cx: number, cy: number) => {
+      for (const slot of slotsRef.current) {
+        const el = slotRefs.current.get(slot.key);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const pad = 6;
+        if (
+          cx < rect.left - pad ||
+          cx > rect.right + pad ||
+          cy < rect.top - pad ||
+          cy > rect.bottom + pad
+        ) {
+          continue;
+        }
+        if (slot.kind === "folder") {
+          return {
+            kind: "folder" as const,
+            targetKey: slot.folder.id,
+            intent: "merge" as AppDropIntent,
+          };
+        }
+        if (slot.group.appKey === dragRef.current?.sourceKey) {
+          return null;
+        }
+        const ratio = isVertical
+          ? (cy - rect.top) / Math.max(1, rect.height)
+          : (cx - rect.left) / Math.max(1, rect.width);
+        const intent: AppDropIntent =
+          ratio < 0.27 ? "before" : ratio > 0.73 ? "after" : "merge";
+        return {
+          kind: "app" as const,
+          targetKey: slot.group.appKey,
+          intent,
+        };
+      }
+      return null;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const cur = dragRef.current;
+      if (!cur) return;
+      const movedEnough =
+        cur.active || Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) >= 7;
+      if (!movedEnough) return;
+      setDrag({
+        ...cur,
+        active: true,
+        x: e.clientX,
+        y: e.clientY,
+      });
+      setDropState(hitTest(e.clientX, e.clientY));
+    };
+
+    const onUp = () => {
+      const cur = dragRef.current;
+      const drop = dropRef.current;
+      setDrag(null);
+      setDropState(null);
+      if (!cur?.active) return;
+
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 120);
+
+      if (!drop) return;
+      if (drop.kind === "folder") {
+        onDropAppOnFolder?.(drop.targetKey, cur.sourceKey);
+      } else if (drop.intent === "merge") {
+        onCreateFolderWith?.(cur.sourceKey, drop.targetKey);
+      } else {
+        onReorderPinned(
+          cur.sourceKey,
+          drop.targetKey,
+          drop.intent === "after" ? "after" : "before"
+        );
+      }
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDrag(null);
+        setDropState(null);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [Boolean(drag), isVertical, onCreateFolderWith, onDropAppOnFolder, onReorderPinned]);
+
+  const registerSlotRef = (key: string) => (el: HTMLElement | null) => {
+    if (el) {
+      slotRefs.current.set(key, el);
+    } else {
+      slotRefs.current.delete(key);
+    }
+  };
+
+  const hoveredIndex = hoveredKey && !drag?.active
+    ? slots.findIndex((s) => s.key === hoveredKey)
     : -1;
 
   const getHoverScale = (index: number): number => {
@@ -32,30 +232,95 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
     return 1;
   };
 
-  if (apps.length === 0) {
+  if (slots.length === 0) {
     return <span className="dock-empty">No open apps</span>;
   }
 
   return (
     <div className="dock-items">
-      {apps.map((group, idx) => (
-        <DockAppIcon
-          key={group.appKey}
-          group={group}
-          iconSize={iconSize}
-          hoverScale={getHoverScale(idx)}
-          onHover={setHoveredKey}
-          onActivate={onActivate}
-          onContextMenu={onContextMenu}
-          onDragStart={(key) => setDragKey(key)}
-          onDropOn={(targetKey) => {
-            if (dragKey) {
-              onReorderPinned(dragKey, targetKey);
-              setDragKey(null);
-            }
+      {slots.map((slot, idx) => {
+        if (slot.kind === "folder") {
+          return (
+            <DockFolderIcon
+              key={slot.key}
+              folder={slot.folder}
+              members={slot.members}
+              iconSize={iconSize}
+              hoverScale={getHoverScale(idx)}
+              draggedApp={draggedApp}
+              isDropTarget={
+                dropState?.kind === "folder" && dropState.targetKey === slot.folder.id
+              }
+              liveMetaByApp={liveMetaByApp}
+              registerRef={registerSlotRef(slot.key)}
+              onHover={setHoveredKey}
+              onOpen={(id) => onOpenFolder?.(id)}
+            />
+          );
+        }
+        const { group } = slot;
+        const meta = liveMetaByApp?.[group.appKey];
+        const intentForThis =
+          dropState?.kind === "app" && dropState.targetKey === group.appKey
+            ? dropState.intent
+            : null;
+        return (
+          <DockAppIcon
+            key={group.appKey}
+            group={group}
+            iconSize={iconSize}
+            hoverScale={getHoverScale(idx)}
+            isDragging={Boolean(drag?.active && drag.sourceKey === group.appKey)}
+            draggedApp={draggedApp}
+            dropIntent={intentForThis}
+            livePort={meta?.port}
+            liveAgent={meta?.agent}
+            registerRef={registerSlotRef(slot.key)}
+            onHover={setHoveredKey}
+            onActivate={(g) => {
+              if (!suppressClickRef.current) {
+                onActivate(g);
+              }
+            }}
+            onContextMenu={onContextMenu}
+            onPointerStart={(e, g) => {
+              if (e.button !== 0) return;
+              setDrag({
+                sourceKey: g.appKey,
+                startX: e.clientX,
+                startY: e.clientY,
+                x: e.clientX,
+                y: e.clientY,
+                active: false,
+              });
+            }}
+          />
+        );
+      })}
+
+      {drag?.active && draggedApp && (
+        <div
+          className="dock-drag-ghost"
+          style={{
+            left: `${drag.x}px`,
+            top: `${drag.y}px`,
+            width: `${iconSize}px`,
+            height: `${iconSize}px`,
           }}
-        />
-      ))}
+          aria-hidden="true"
+        >
+          {draggedApp.iconDataUrl ? (
+            <img
+              src={draggedApp.iconDataUrl}
+              alt=""
+              className="dock-icon-img"
+              draggable={false}
+            />
+          ) : (
+            <AppWindow size={Math.round(iconSize * 0.56)} />
+          )}
+        </div>
+      )}
     </div>
   );
 };

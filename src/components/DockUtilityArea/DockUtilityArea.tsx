@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal, Smartphone } from "lucide-react";
 import { DockLayoutFan } from "../DockLayouts/DockLayoutFan";
 
 interface DockUtilityAreaProps {
   iconSize: number;
   settingsOpen: boolean;
   calendarOpen: boolean;
+  noticeCount: number;
+  companionOffloaded?: boolean;
   onToggleCalendar: () => void;
   onToggleSettings: () => void;
 }
@@ -14,6 +16,8 @@ export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
   iconSize,
   settingsOpen,
   calendarOpen,
+  noticeCount,
+  companionOffloaded = false,
   onToggleCalendar,
   onToggleSettings,
 }) => {
@@ -35,15 +39,25 @@ export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
 
   return (
     <div className="dock-utility-area">
+      {companionOffloaded && (
+        <span
+          className="dock-offload-badge"
+          title="Companion bağlı — widget'lar telefon/tablete aktarıldı"
+        >
+          <Smartphone size={12} />
+        </span>
+      )}
       <DockLayoutFan />
       <button
         type="button"
         className={`dock-clock-btn ${calendarOpen ? "is-active" : ""}`}
         onClick={onToggleCalendar}
-        title="Open Calendar"
+        title="Saat ve bildirimler"
+        aria-label="Saat ve bildirimler"
       >
         <span className="dock-clock-time">{timeStr}</span>
         <span className="dock-clock-date">{dateStr}</span>
+        {noticeCount > 0 && <span className="dock-notice-dot" aria-hidden="true" />}
       </button>
 
       <button

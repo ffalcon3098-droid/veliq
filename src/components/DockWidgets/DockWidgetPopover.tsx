@@ -42,6 +42,7 @@ import {
 } from "../../widgets/registry";
 import { AgentCenterPopover } from "./AgentCenterPopover";
 import { NotesBoard } from "../Notes/NotesBoard";
+import { TrayCenter } from "../TrayCenter/TrayCenter";
 
 interface DockWidgetPopoverProps {
   activePopover: Exclude<ActivePopover, null>;
@@ -204,7 +205,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
-    calendar: "Calendar",
+    calendar: "Bildirimler",
     notes: "Quick To-Do & Notes",
     pomodoro: "Focus Timer",
   };
@@ -217,7 +218,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       role="dialog"
       aria-label={titleMap[activePopover]}
     >
-      <div className="settings-header">
+      {activePopover !== "calendar" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
         <div className="settings-header-actions">
           {(activePopover === "weather" || activePopover === "github") && (
@@ -239,7 +240,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
             <X size={13} />
           </button>
         </div>
-      </div>
+      </div>}
 
       {activePopover === "hub" && (
         <div className="popover-body">
@@ -911,7 +912,19 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       )}
 
-      {activePopover === "calendar" && <CalendarView />}
+      {activePopover === "calendar" && (
+        <TrayCenter
+          notes={notes}
+          sessions={agentSnapshot.sessions}
+          system={system}
+          weather={weather}
+          vibeActive={vibeActive}
+          vibeSeconds={vibeSeconds}
+          onOpenNotes={() => onSelectPopover?.("notes")}
+          onOpenAgents={() => onSelectPopover?.("agents")}
+          onClose={onClose}
+        />
+      )}
 
       {activePopover === "pomodoro" && (
         <div className="popover-pomodoro">
@@ -961,47 +974,3 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   );
 };
 
-const CalendarView: React.FC = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const today = now.getDate();
-
-  const monthLabel = now.toLocaleDateString([], {
-    month: "long",
-    year: "numeric",
-  });
-
-  const firstDay = new Date(year, month, 1).getDay();
-  const mondayOffset = (firstDay + 6) % 7;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-  const cells: Array<number | null> = [];
-  for (let i = 0; i < mondayOffset; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-
-  const weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-
-  return (
-    <div className="popover-calendar">
-      <div className="calendar-month-label">{monthLabel}</div>
-      <div className="calendar-grid">
-        {weekdays.map((wd) => (
-          <span key={wd} className="calendar-weekday">
-            {wd}
-          </span>
-        ))}
-        {cells.map((day, idx) => (
-          <span
-            key={idx}
-            className={`calendar-day ${day === today ? "is-today" : ""} ${
-              day === null ? "is-empty" : ""
-            }`}
-          >
-            {day ?? ""}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-};

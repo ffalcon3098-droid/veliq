@@ -1,4 +1,5 @@
 pub mod activation;
+pub mod picker;
 pub mod placement;
 pub mod preview;
 pub mod enumeration;
