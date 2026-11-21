@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub fn csprng_hex(num_bytes: usize) -> String {
+pub fn csprng_hex(num_bytes: usize) -> Result<String, String> {
     let rng = SystemRandom::new();
     let mut bytes = vec![0u8; num_bytes];
-    let _ = rng.fill(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    rng.fill(&mut bytes)
+        .map_err(|_| "OS CSPRNG failure; refusing to generate predictable secret".to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,7 +81,7 @@ impl PairingCoordinator {
         cert_fingerprint: &str,
     ) -> Result<PairingSessionInfo, String> {
         let now = now_epoch_secs();
-        let pair_code = csprng_hex(12);
+        let pair_code = csprng_hex(12)?;
         let ttl = 90i64;
 
         if let Ok(mut guard) = self.codes.lock() {
@@ -144,7 +145,7 @@ impl PairingCoordinator {
         };
 
         let meta = PendingPairRequest {
-            req_id: format!("pair-{}", csprng_hex(10)),
+            req_id: format!("pair-{}", csprng_hex(10)?),
             device_name: safe_name,
             device_type: safe_type,
             requested_role,
@@ -203,8 +204,8 @@ impl PairingCoordinator {
             rec.meta.clone()
         };
 
-        let device_id = format!("dev-{}", csprng_hex(8));
-        let raw_token = format!("vq_{}", csprng_hex(24));
+        let device_id = format!("dev-{}", csprng_hex(8)?);
+        let raw_token = format!("vq_{}", csprng_hex(24)?);
         let dev = store.add_device(
             &device_id,
             &meta.device_name,

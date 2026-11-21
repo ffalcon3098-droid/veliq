@@ -135,12 +135,22 @@ export function applyAtelierRuntimeTokens(
     root.style.setProperty("--at-accent-soft", tokens.accentSoft);
     root.style.setProperty("--at-select-border", tokens.selectBorder);
     root.style.setProperty("--at-accent-ink", tokens.accentInk);
+    root.style.setProperty("--at-accent-custom", tokens.accent);
+    root.style.setProperty("--at-accent-hover-custom", tokens.accentHover);
+    root.style.setProperty("--at-accent-soft-custom", tokens.accentSoft);
+    root.style.setProperty("--at-select-border-custom", tokens.selectBorder);
+    root.style.setProperty("--at-accent-ink-custom", tokens.accentInk);
   } else {
     root.style.removeProperty("--at-accent");
     root.style.removeProperty("--at-accent-hover");
     root.style.removeProperty("--at-accent-soft");
     root.style.removeProperty("--at-select-border");
     root.style.removeProperty("--at-accent-ink");
+    root.style.removeProperty("--at-accent-custom");
+    root.style.removeProperty("--at-accent-hover-custom");
+    root.style.removeProperty("--at-accent-soft-custom");
+    root.style.removeProperty("--at-select-border-custom");
+    root.style.removeProperty("--at-accent-ink-custom");
   }
 
   const ea = settings.elementAppearance ?? DEFAULT_ELEMENT_APPEARANCE;

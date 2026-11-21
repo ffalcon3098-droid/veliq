@@ -493,7 +493,7 @@ impl MainThreadDockRuntime {
         let monitor =
             monitor_for_label(monitors, &input.settings, &input.panel_state.source_label);
 
-        if input.panel_state.kind == "none" || input.panel_state.kind == "dock-menu" {
+        if input.panel_state.kind == "none" {
             self.last_panel_open = false;
             self.last_panel_geom = None;
             if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {

@@ -154,21 +154,6 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   if (effectiveIds.length === 0) return null;
 
   const { inlineIds, overflowDefs } = partitionEnabledWidgets(effectiveIds, 7);
-  const showAgents = inlineIds.includes("agents");
-  const showVibe = inlineIds.includes("vibe");
-  const showPorts = inlineIds.includes("ports");
-  const showGit = inlineIds.includes("git");
-  const showSnippets = inlineIds.includes("snippets");
-  const showEyedropper = inlineIds.includes("eyedropper");
-  const showLogs = inlineIds.includes("logs");
-  const showDocker = inlineIds.includes("docker");
-  const showControls = inlineIds.includes("controls");
-  const showSystem = inlineIds.includes("system");
-  const showWeather = inlineIds.includes("weather");
-  const showGitHub = inlineIds.includes("github");
-  const showMedia = inlineIds.includes("media");
-  const showPomodoro = inlineIds.includes("pomodoro");
-  const showNotes = inlineIds.includes("notes");
 
   const totalAgents = Math.max(
     agentSessions.length,
@@ -207,9 +192,10 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       : 0;
   const batRingOffset = ringCircumference * (1 - batPctClamped / 100);
 
-  return (
-    <div className="dock-widget-strip">
-      {showAgents && (
+  const renderWidget = (id: string): React.ReactNode => {
+    switch (id) {
+      case "agents":
+        return (
         <button
           type="button"
           className={`widget-pill widget-pill-agents ${
@@ -266,8 +252,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             </span>
           )}
         </button>
-      )}
-      {showVibe && (
+        );
+      case "vibe":
+        return (
         <button
           type="button"
           className={`widget-pill widget-pill-vibe ${
@@ -283,8 +270,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             {vibeActive ? formatTimer(vibeSeconds) : "Vibe"}
           </span>
         </button>
-      )}
-      {showPorts && (
+        );
+      case "ports":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -300,8 +288,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             {ports.ports.length > 0 ? `${ports.ports.length}P` : "Ports"}
           </span>
         </button>
-      )}
-      {showGit && (
+        );
+      case "git":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -319,8 +308,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               : "Git"}
           </span>
         </button>
-      )}
-      {showSnippets && (
+        );
+      case "snippets":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -333,8 +323,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         >
           <TerminalSquare size={13} className="widget-accent-purple" />
         </button>
-      )}
-      {showEyedropper && (
+        );
+      case "eyedropper":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -347,8 +338,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         >
           <Pipette size={13} className="widget-accent-amber" />
         </button>
-      )}
-      {showLogs && (
+        );
+      case "logs":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -369,8 +361,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <span className="widget-count-badge">{logs.errorCount}</span>
           )}
         </button>
-      )}
-      {showDocker && (
+        );
+      case "docker":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -388,8 +381,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             </span>
           )}
         </button>
-      )}
-      {showControls && (
+        );
+      case "controls":
+        return (
         <button
           type="button"
           className={`widget-pill widget-controls-pill ${
@@ -415,8 +409,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <Bluetooth size={12} />
           </span>
         </button>
-      )}
-      {showSystem && (
+        );
+      case "system":
+        return (
         <button
           type="button"
           className={`widget-pill widget-pill-system ${
@@ -484,9 +479,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             </span>
           )}
         </button>
-      )}
-
-      {showWeather && (
+        );
+      case "weather":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -504,9 +499,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               : "--°"}
           </span>
         </button>
-      )}
-
-      {showGitHub && (
+        );
+      case "github":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -522,9 +517,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <span className="widget-mono-val">{github.events.length}</span>
           )}
         </button>
-      )}
-
-      {showMedia && (
+        );
+      case "media":
+        return (
         <div
           className={`widget-pill widget-media-pill ${
             media?.playing ? "is-media-playing is-elevated" : media?.active ? "is-media-active" : "is-media-idle"
@@ -566,9 +561,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <SkipForward size={12} />
           </button>
         </div>
-      )}
-
-      {showPomodoro && (
+        );
+      case "pomodoro":
+        return (
         <button
           type="button"
           className={`widget-pill ${
@@ -586,9 +581,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           )}
           <span className="widget-mono-val">{formatTimer(pomodoroSeconds)}</span>
         </button>
-      )}
-
-      {showNotes && (
+        );
+      case "notes":
+        return (
         <button
           type="button"
           className={`widget-pill widget-pill-notes ${
@@ -615,7 +610,17 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             </span>
           </div>
         </button>
-      )}
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className="dock-widget-strip">
+      {inlineIds.map((id) => (
+        <React.Fragment key={id}>{renderWidget(id)}</React.Fragment>
+      ))}
       {overflowDefs.length > 0 && (
         <button
           type="button"

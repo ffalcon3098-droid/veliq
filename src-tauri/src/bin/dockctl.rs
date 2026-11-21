@@ -61,7 +61,12 @@ fn stdin_has_piped_data_or_eof() -> bool {
 
 fn read_stdin_if_piped() -> Option<String> {
     if !stdin_has_piped_data_or_eof() {
-        thread::sleep(Duration::from_millis(10));
+        for _ in 0..50 {
+            thread::sleep(Duration::from_millis(5));
+            if stdin_has_piped_data_or_eof() {
+                break;
+            }
+        }
         if !stdin_has_piped_data_or_eof() {
             return None;
         }
@@ -85,12 +90,19 @@ fn send_pipe_message(payload: &Value) -> Option<Value> {
             Ok(mut file) => {
                 if file.write_all(&bytes).is_ok() {
                     let _ = file.flush();
-                    let mut resp_buf = String::new();
-                    let _ = file.read_to_string(&mut resp_buf);
-                    if let Ok(v) = serde_json::from_str::<Value>(resp_buf.trim()) {
-                        return Some(v);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    thread::spawn(move || {
+                        let mut resp_buf = String::new();
+                        let _ = file.read_to_string(&mut resp_buf);
+                        let _ = tx.send(resp_buf);
+                    });
+                    if let Ok(resp_buf) = rx.recv_timeout(Duration::from_secs(2)) {
+                        if let Ok(v) = serde_json::from_str::<Value>(resp_buf.trim()) {
+                            return Some(v);
+                        }
+                        return Some(json!({ "ok": true }));
                     }
-                    return Some(json!({ "ok": true }));
+                    return None;
                 }
             }
             Err(_) => {
@@ -101,6 +113,40 @@ fn send_pipe_message(payload: &Value) -> Option<Value> {
         }
     }
     None
+}
+
+#[cfg(windows)]
+fn attach_parent_console_if_needed() -> Option<std::fs::File> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dwProcessId: u32) -> i32;
+        fn GetStdHandle(nStdHandle: u32) -> isize;
+        fn GetFileType(hFile: isize) -> u32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const FILE_TYPE_UNKNOWN: u32 = 0x0000;
+    unsafe {
+        let h = GetStdHandle(STD_OUTPUT_HANDLE);
+        if h == 0 || h == -1 || GetFileType(h) == FILE_TYPE_UNKNOWN {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+            return OpenOptions::new().write(true).open("CONOUT$").ok();
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console_if_needed() -> Option<std::fs::File> {
+    None
+}
+
+fn emit_cli_line(con: &mut Option<std::fs::File>, text: &str) {
+    if let Some(f) = con.as_mut() {
+        let _ = writeln!(f, "{text}");
+    } else {
+        println!("{text}");
+    }
 }
 
 /// Lightweight stdio JSON-RPC 2.0 MCP server so AI agents can list, add, and complete veliq tasks.
@@ -297,20 +343,26 @@ fn run_fetch_card() {
         }
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows-host".into());
-    println!("╭──────────────────────────────────────────────╮");
-    println!("│  veliq. Atelier Status Card                  │");
-    println!("├──────────────────────────────────────────────┤");
-    println!("│  Host     : {:<32} │", trunc32(&host));
-    println!(
-        "│  Daemon   : {:<32} │",
-        if running { "online (named pipe)" } else { "offline" }
-    );
-    println!("│  Surface  : {:<32} │", trunc32(surface));
-    println!("│  Dock     : {:<32} │", trunc32(theme));
-    println!("│  Accent   : {:<32} │", trunc32(accent));
-    println!("│  Language : {:<32} │", trunc32(lang));
-    println!("│  Tasks    : {:<32} │", task_count);
-    println!("╰──────────────────────────────────────────────╯");
+    let mut con = attach_parent_console_if_needed();
+    let lines = [
+        "╭──────────────────────────────────────────────╮".to_string(),
+        "│  veliq. Atelier Status Card                  │".to_string(),
+        "├──────────────────────────────────────────────┤".to_string(),
+        format!("│  Host     : {:<32} │", trunc32(&host)),
+        format!(
+            "│  Daemon   : {:<32} │",
+            if running { "online (named pipe)" } else { "offline" }
+        ),
+        format!("│  Surface  : {:<32} │", trunc32(surface)),
+        format!("│  Dock     : {:<32} │", trunc32(theme)),
+        format!("│  Accent   : {:<32} │", trunc32(accent)),
+        format!("│  Language : {:<32} │", trunc32(lang)),
+        format!("│  Tasks    : {:<32} │", task_count),
+        "╰──────────────────────────────────────────────╯".to_string(),
+    ];
+    for line in lines {
+        emit_cli_line(&mut con, &line);
+    }
 }
 
 fn main() {
@@ -327,7 +379,7 @@ fn main() {
     }
 
     let req: Option<Value> = match cmd {
-        "ping" => Some(json!({ "op": "ping" })),
+        "ping" | "status" => Some(json!({ "op": "ping" })),
         "emit" => {
             let mut provider = "generic".to_string();
             let mut event_name: Option<String> = None;
@@ -429,10 +481,11 @@ fn main() {
     };
 
     let pipe_resp = req.as_ref().and_then(send_pipe_message);
-    if cmd == "ping" || cmd == "task" {
+    if cmd == "ping" || cmd == "status" || cmd == "task" {
+        let mut con = attach_parent_console_if_needed();
         match pipe_resp {
-            Some(r) => println!("{r}"),
-            None => println!("{}", json!({ "ok": false, "message": "veliq pipe unavailable" })),
+            Some(r) => emit_cli_line(&mut con, &r.to_string()),
+            None => emit_cli_line(&mut con, &json!({ "ok": false, "message": "veliq pipe unavailable" }).to_string()),
         }
         return;
     }

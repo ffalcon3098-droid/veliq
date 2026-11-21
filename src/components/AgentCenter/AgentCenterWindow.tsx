@@ -1285,25 +1285,48 @@ export const AgentCenterWindow: React.FC = () => {
                       QA Reports ({agentSnapshot.qaIssues!.length})
                     </span>
                     {agentSnapshot.qaIssues!.slice(0, 3).map((q) => (
-                      <div key={q.id} className="agent-port-row">
-                        <span className="agent-port-info">
-                          <strong>{q.title}</strong>
-                        </span>
-                        {q.attachmentId && !qaPreviewUrl[q.id] && (
-                          <button
-                            type="button"
-                            className="settings-btn"
-                            onClick={async () => {
-                              const url = await dockBridge
-                                .getQaAttachmentDataUrl(q.attachmentId!)
-                                .catch(() => null);
-                              if (url) {
-                                setQaPreviewUrl((prev) => ({ ...prev, [q.id]: url }));
-                              }
+                      <div key={q.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div className="agent-port-row">
+                          <span className="agent-port-info">
+                            <strong>{q.title}</strong>
+                          </span>
+                          {q.attachmentId && (
+                            <button
+                              type="button"
+                              className="settings-btn"
+                              onClick={async () => {
+                                if (qaPreviewUrl[q.id]) {
+                                  setQaPreviewUrl((prev) => {
+                                    const next = { ...prev };
+                                    delete next[q.id];
+                                    return next;
+                                  });
+                                  return;
+                                }
+                                const url = await dockBridge
+                                  .getQaAttachmentDataUrl(q.attachmentId!)
+                                  .catch(() => null);
+                                if (url) {
+                                  setQaPreviewUrl((prev) => ({ ...prev, [q.id]: url }));
+                                }
+                              }}
+                            >
+                              {qaPreviewUrl[q.id] ? "Hide" : "View"}
+                            </button>
+                          )}
+                        </div>
+                        {qaPreviewUrl[q.id] && (
+                          <img
+                            src={qaPreviewUrl[q.id]}
+                            alt={q.title}
+                            style={{
+                              width: "100%",
+                              maxHeight: 160,
+                              objectFit: "contain",
+                              borderRadius: 6,
+                              border: "1px solid var(--at-rule-strong)",
                             }}
-                          >
-                            View
-                          </button>
+                          />
                         )}
                       </div>
                     ))}

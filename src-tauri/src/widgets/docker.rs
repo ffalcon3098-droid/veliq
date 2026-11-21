@@ -86,11 +86,22 @@ pub fn control_docker_container(container_id: &str, action: &str) -> Result<Stri
     if !matches!(action, "start" | "stop" | "restart") {
         return Err(format!("Unsupported docker action: {action}"));
     }
-    if container_id.trim().is_empty() {
-        return Err("Container ID is required".into());
+    let id = container_id.trim();
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_alphanumeric())
+            .unwrap_or(false)
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return Err("Invalid container ID".into());
     }
     let out = Command::new("docker")
-        .args([action, container_id.trim()])
+        .args([action, "--", id])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed to invoke docker: {e}"))?;

@@ -644,8 +644,8 @@ const CLEAN_RESET_DEFAULTS: Omit<
   vibePresetMinutes: 50,
   vibeMinimizeDistractions: false,
   companionEnabled: false,
-  companionLanAccess: true,
-  companionPort: 47221,
+  companionLanAccess: false,
+  companionPort: 47832,
   companionMdnsEnabled: true,
   companionAllowRemoteApprovals: false,
   companionOffload: false,
@@ -769,6 +769,11 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     setGithubDraft(settings.githubUsername);
   }, [settings.githubUsername]);
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+
   useEffect(() => {
     setPortDraft(String(settings.companionPort));
   }, [settings.companionPort]);
@@ -777,6 +782,12 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     return () => {
       if (sliderTimerRef.current !== null) {
         window.clearTimeout(sliderTimerRef.current);
+        sliderTimerRef.current = null;
+      }
+      if (Object.keys(pendingPatchRef.current).length > 0) {
+        const merged = pendingPatchRef.current;
+        pendingPatchRef.current = {};
+        onUpdateRef.current({ ...settingsRef.current, ...merged });
       }
     };
   }, []);
@@ -785,7 +796,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     key: K,
     value: DockSettingsType[K]
   ) => {
-    onUpdate({ ...settings, ...pendingPatchRef.current, [key]: value });
+    onUpdate({ ...settingsRef.current, ...pendingPatchRef.current, [key]: value });
     pendingPatchRef.current = {};
   };
 
@@ -798,7 +809,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
       sliderTimerRef.current = null;
       const merged = pendingPatchRef.current;
       pendingPatchRef.current = {};
-      onUpdate({ ...settings, ...merged });
+      onUpdateRef.current({ ...settingsRef.current, ...merged });
     }, 90);
   };
 

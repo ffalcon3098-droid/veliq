@@ -211,12 +211,39 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
     let backoff = 1000;
     let timer: number | null = null;
 
-    const connect = () => {
+    const connect = async () => {
       if (cancelled) return;
+      let ticketParam = "";
+      try {
+        const res = await fetch("/api/ws-ticket", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+          setToken("");
+          setSnapshot(null);
+          setConnected(false);
+          setBanner("Device access was revoked or expired.");
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { ticket?: string };
+          if (data.ticket) {
+            ticketParam = `ticket=${encodeURIComponent(data.ticket)}`;
+          }
+        }
+      } catch {
+        // Fall through to retry timer on network error
+      }
+      if (cancelled) return;
+      if (!ticketParam) {
+        timer = window.setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 1.7, 10000);
+        return;
+      }
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(
-        `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
-      );
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?${ticketParam}`);
       ws.onopen = () => {
         if (cancelled) return;
         backoff = 1000;

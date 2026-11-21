@@ -2573,10 +2573,14 @@ fn launch_missing_programs(state: &AppState, windows: &[crate::windows::placemen
 }
 
 fn launchable_saved_exe(path: &str) -> Option<String> {
-    if crate::windows::placement::layout_skips_exe(path) {
+    let trimmed = path.trim();
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
         return None;
     }
-    let canon = std::path::Path::new(path.trim()).canonicalize().ok()?;
+    if crate::windows::placement::layout_skips_exe(trimmed) {
+        return None;
+    }
+    let canon = std::path::Path::new(trimmed).canonicalize().ok()?;
     if !canon.is_file() {
         return None;
     }
@@ -2584,8 +2588,11 @@ fn launchable_saved_exe(path: &str) -> Option<String> {
     if !ext.eq_ignore_ascii_case("exe") {
         return None;
     }
-    let text = canon.to_string_lossy();
-    let text = text.trim_start_matches(r"\\?\").to_string();
+    let raw_canon = canon.to_string_lossy();
+    if raw_canon.starts_with(r"\\?\UNC\") {
+        return None;
+    }
+    let text = raw_canon.trim_start_matches(r"\\?\").to_string();
     if crate::windows::placement::layout_skips_exe(&text) {
         None
     } else {

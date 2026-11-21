@@ -123,13 +123,17 @@ impl WindowTracker {
 
     pub fn refresh_registry(registry: &Arc<RwLock<WindowRegistry>>, exclude_pid: u32) -> bool {
         let known_icons: HashSet<String> = {
-            let guard = registry.read().expect("WindowRegistry read lock poisoned");
+            let guard = registry
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard.icon_cache.keys().cloned().collect()
         };
 
         let scan = scan_windows(exclude_pid, &known_icons);
 
-        let mut guard = registry.write().expect("WindowRegistry write lock poisoned");
+        let mut guard = registry
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.update_from_scan(scan.windows, scan.active_hwnd, scan.new_icons)
     }
 

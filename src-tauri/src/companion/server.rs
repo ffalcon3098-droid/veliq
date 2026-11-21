@@ -39,6 +39,7 @@ pub struct CompanionServerState {
     pub pair_rate: Arc<Mutex<VecDeque<Instant>>>,
     pub auth_fail_rate: Arc<Mutex<VecDeque<Instant>>>,
     pub active_ws_devices: Arc<Mutex<HashMap<String, usize>>>,
+    pub ws_tickets: Arc<Mutex<HashMap<String, (CompanionDeviceInfo, Instant)>>>,
     pub dev_dist_dir: Option<PathBuf>,
 }
 
@@ -124,6 +125,7 @@ fn default_read_role() -> DeviceRole {
 
 #[derive(Deserialize)]
 pub struct WsAuthQuery {
+    pub ticket: Option<String>,
     pub token: Option<String>,
 }
 
@@ -192,6 +194,7 @@ pub fn build_router(state: CompanionServerState) -> Router {
         .route("/api/qa/issues", post(handle_create_qa_issue))
         .route("/api/qa/upload", post(handle_upload_qa_image))
         .route("/api/qa/attachments/:id", get(handle_get_qa_attachment))
+        .route("/api/ws-ticket", post(handle_create_ws_ticket))
         .route("/ws", get(handle_ws_upgrade))
         .layer(DefaultBodyLimit::max(9 * 1024 * 1024))
         .with_state(state)
@@ -209,7 +212,6 @@ fn verify_same_origin(headers: &HeaderMap) -> Result<(), Response> {
     let origin_auth = origin_raw
         .trim()
         .strip_prefix("https://")
-        .or_else(|| origin_raw.trim().strip_prefix("http://"))
         .map(|s| s.split('/').next().unwrap_or(s).to_ascii_lowercase());
     let host_auth = headers
         .get(header::HOST)
@@ -305,26 +307,48 @@ fn load_frontend_asset(state: &CompanionServerState, rel_path: &str) -> Option<V
         }
     }
     if let Some(ref dist_dir) = state.dev_dist_dir {
-        let candidate = dist_dir.join(clean);
-        if candidate.is_file() {
-            if let Ok(bytes) = fs::read(candidate) {
-                return Some(bytes);
+        if let (Ok(base_canon), Ok(cand_canon)) = (
+            dist_dir.canonicalize(),
+            dist_dir.join(clean).canonicalize(),
+        ) {
+            if cand_canon.starts_with(&base_canon) && cand_canon.is_file() {
+                if let Ok(bytes) = fs::read(cand_canon) {
+                    return Some(bytes);
+                }
             }
         }
     }
     None
 }
 
+const COMPANION_CSP: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
 async fn serve_companion_index(State(state): State<CompanionServerState>) -> Response {
     if let Some(bytes) = load_frontend_asset(&state, "companion.html") {
         return (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CONTENT_SECURITY_POLICY, COMPANION_CSP),
+                (header::X_FRAME_OPTIONS, "DENY"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
             bytes,
         )
             .into_response();
     }
     let fallback = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>veliq. Companion</title></head><body style="background:#0b1120;color:#e2e8f0;font-family:system-ui;padding:24px"><h2>veliq. Companion Host Active</h2><p>Build frontend assets (<code>npm run build</code>) so companion.html is available.</p></body></html>"#;
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], fallback).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CONTENT_SECURITY_POLICY, COMPANION_CSP),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        fallback,
+    )
+        .into_response()
 }
 
 async fn serve_companion_asset(
@@ -818,7 +842,13 @@ async fn handle_upload_qa_image(
             if let Err(e) = fs::create_dir_all(&qa_dir) {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
             }
-            let attachment_id = format!("{}.{ext}", csprng_hex(12));
+            let rand_id = match csprng_hex(12) {
+                Ok(id) => id,
+                Err(e) => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
+                }
+            };
+            let attachment_id = format!("{rand_id}.{ext}");
             let target = qa_dir.join(&attachment_id);
             if let Err(e) = fs::write(&target, &bytes) {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
@@ -861,6 +891,9 @@ async fn handle_get_qa_attachment(
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, ct)
                 .header(header::CACHE_CONTROL, "private, no-store")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(header::X_FRAME_OPTIONS, "DENY")
+                .header(header::REFERRER_POLICY, "no-referrer")
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
@@ -921,6 +954,38 @@ async fn handle_create_qa_issue(
     }
 }
 
+async fn handle_create_ws_ticket(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    let ticket = match csprng_hex(16) {
+        Ok(t) => t,
+        Err(e) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
+        }
+    };
+    if let Ok(mut guard) = state.ws_tickets.lock() {
+        let now = Instant::now();
+        guard.retain(|_, (_, exp)| *exp > now);
+        if guard.len() >= 128 {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "Too many pending WS tickets" })),
+            )
+                .into_response();
+        }
+        guard.insert(ticket.clone(), (device, now + std::time::Duration::from_secs(15)));
+    }
+    (StatusCode::OK, Json(json!({ "ticket": ticket }))).into_response()
+}
+
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
@@ -933,11 +998,21 @@ async fn handle_ws_upgrade(
     if let Err(resp) = check_auth_rate_limited(&state) {
         return resp;
     }
-    let Some(token) = q.token.as_deref() else {
-        record_auth_failure(&state);
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let Some(device) = state.app_state.agent_store.authenticate_device_token(token) else {
+    let ticket_device = q.ticket.as_deref().and_then(|t| {
+        let mut guard = state.ws_tickets.lock().ok()?;
+        let now = Instant::now();
+        guard.retain(|_, (_, exp)| *exp > now);
+        guard.remove(t).map(|(d, _)| d)
+    });
+    let device = if let Some(d) = ticket_device {
+        d
+    } else if let Some(token) = q.token.as_deref() {
+        let Some(d) = state.app_state.agent_store.authenticate_device_token(token) else {
+            record_auth_failure(&state);
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        d
+    } else {
         record_auth_failure(&state);
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -1031,7 +1106,10 @@ mod tests {
         let store = Arc::new(AgentStore::open_in_memory().unwrap());
         let mut settings = DockSettings::default();
         settings.companion_allow_remote_approvals = allow_remote;
-        let dir = std::env::temp_dir().join(format!("veliq_srv_test_{}", csprng_hex(4)));
+        let dir = std::env::temp_dir().join(format!(
+            "veliq_srv_test_{}",
+            csprng_hex(4).unwrap_or_else(|_| "0000".into())
+        ));
         let _ = std::fs::create_dir_all(&dir);
         let ws = dir.to_string_lossy().to_string();
         store
@@ -1073,6 +1151,7 @@ mod tests {
                 pair_rate: Arc::new(Mutex::new(VecDeque::new())),
                 auth_fail_rate: Arc::new(Mutex::new(VecDeque::new())),
                 active_ws_devices: Arc::new(Mutex::new(HashMap::new())),
+                ws_tickets: Arc::new(Mutex::new(HashMap::new())),
                 dev_dist_dir: None,
             },
             ws,

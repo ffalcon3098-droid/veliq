@@ -1,8 +1,9 @@
 use crate::windows::MonitorInfo;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -35,11 +36,73 @@ pub struct TaskbarStateInfo {
 
 type AppBarSpec = (i32, i32, i32, i32, i32, i32);
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct TaskbarRecoveryMarker {
+    hidden_by_veliq: bool,
+    autohide_enabled_by_veliq: bool,
+}
+
+fn recovery_marker_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("veliq").join("taskbar_recovery.json")
+}
+
+fn read_recovery_marker() -> TaskbarRecoveryMarker {
+    let path = recovery_marker_path();
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_recovery_marker(marker: &TaskbarRecoveryMarker) {
+    let path = recovery_marker_path();
+    if !marker.hidden_by_veliq && !marker.autohide_enabled_by_veliq {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(marker) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Restores Windows taskbar visibility and auto-hide state if a previous VELIQ
+/// process crashed or was killed while Taskbar Replacement mode was active.
+pub fn restore_taskbar_from_crash_if_needed() {
+    let marker = read_recovery_marker();
+    if !marker.hidden_by_veliq && !marker.autohide_enabled_by_veliq {
+        return;
+    }
+    SUPPRESS_NATIVE_TASKBAR.store(false, Ordering::SeqCst);
+    if marker.hidden_by_veliq {
+        for hwnd in find_all_taskbar_windows() {
+            TaskbarIntegrationController::set_window_cloaked(hwnd, false);
+            // SAFETY: Restores native taskbar visibility asynchronously after crash.
+            unsafe {
+                let _ = ShowWindowAsync(hwnd, SW_SHOW);
+            }
+        }
+    }
+    if marker.autohide_enabled_by_veliq {
+        let mut tmp = TaskbarIntegrationController::new();
+        tmp.we_enabled_autohide = true;
+        tmp.ensure_windows_taskbar_auto_hide(false);
+    }
+    let _ = std::fs::remove_file(recovery_marker_path());
+    info!("Recovered Windows taskbar state from crash marker");
+}
+
 #[derive(Debug, Default)]
 pub struct TaskbarIntegrationController {
     registered_appbars: HashMap<isize, AppBarSpec>,
     we_enabled_autohide: bool,
     appbar_failed_at: Option<Instant>,
+    last_shell_tray_hwnd: isize,
     pub native_taskbar_hidden: bool,
 }
 
@@ -78,9 +141,17 @@ impl TaskbarIntegrationController {
         let now_autohide = Self::is_windows_taskbar_auto_hide();
         if enable && now_autohide {
             self.we_enabled_autohide = true;
+            write_recovery_marker(&TaskbarRecoveryMarker {
+                hidden_by_veliq: self.native_taskbar_hidden,
+                autohide_enabled_by_veliq: true,
+            });
             info!("Enabled Windows taskbar auto-hide via ABM_SETSTATE");
         } else if !enable && !now_autohide {
             self.we_enabled_autohide = false;
+            write_recovery_marker(&TaskbarRecoveryMarker {
+                hidden_by_veliq: self.native_taskbar_hidden,
+                autohide_enabled_by_veliq: false,
+            });
             info!("Restored Windows taskbar always-visible via ABM_SETSTATE");
         }
     }
@@ -186,7 +257,7 @@ impl TaskbarIntegrationController {
                     }
                 } else {
                     Self::set_window_cloaked(hwnd, false);
-                    if !vis && self.native_taskbar_hidden {
+                    if !vis {
                         let _ = ShowWindowAsync(hwnd, SW_SHOW);
                         changed = true;
                     }
@@ -196,6 +267,10 @@ impl TaskbarIntegrationController {
 
         if self.native_taskbar_hidden != hide || changed {
             self.native_taskbar_hidden = hide;
+            write_recovery_marker(&TaskbarRecoveryMarker {
+                hidden_by_veliq: hide,
+                autohide_enabled_by_veliq: self.we_enabled_autohide,
+            });
             if changed {
                 info!(hidden = hide, "Enforced native Windows taskbar visibility across monitors");
             }
@@ -259,6 +334,25 @@ impl TaskbarIntegrationController {
         let hwnd = HWND(hwnd_val as *mut _);
         if hwnd.0.is_null() {
             return;
+        }
+
+        // Detect explorer.exe restart (Shell_TrayWnd HWND changed) and invalidate stale AppBar cache.
+        let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+        // SAFETY: Reads current Shell_TrayWnd HWND to detect Explorer restarts.
+        let current_tray = unsafe {
+            FindWindowW(PCWSTR(tray_class.as_ptr()), None)
+                .map(|h| h.0 as isize)
+                .unwrap_or(0)
+        };
+        if current_tray != 0 && self.last_shell_tray_hwnd != 0 && current_tray != self.last_shell_tray_hwnd {
+            warn!("Explorer restart detected; clearing stale AppBar cache and re-registering");
+            self.registered_appbars.clear();
+            if let Ok(mut cached) = CACHED_TRAY_HWNDS.lock() {
+                *cached = None;
+            }
+        }
+        if current_tray != 0 {
+            self.last_shell_tray_hwnd = current_tray;
         }
 
         let edge_code: i32 = match edge {

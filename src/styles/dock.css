@@ -420,8 +420,8 @@ body,
 .theme-dark-glass {
   background: linear-gradient(
     180deg,
-    rgba(28, 31, 40, 0.92) 0%,
-    rgba(16, 18, 24, 0.95) 100%
+    rgba(28, 31, 40, var(--veliq-bar-alpha, 0.92)) 0%,
+    rgba(16, 18, 24, var(--veliq-bar-alpha, 0.95)) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow: 0 5px 14px rgba(0, 0, 0, 0.34),
@@ -431,8 +431,8 @@ body,
 .theme-light-glass {
   background: linear-gradient(
     180deg,
-    rgba(248, 250, 253, 0.94) 0%,
-    rgba(234, 238, 246, 0.96) 100%
+    rgba(248, 250, 253, var(--veliq-bar-alpha, 0.94)) 0%,
+    rgba(234, 238, 246, var(--veliq-bar-alpha, 0.96)) 100%
   );
   border: 1px solid rgba(15, 23, 42, 0.12);
   box-shadow: 0 5px 14px rgba(15, 23, 42, 0.16),
@@ -4942,8 +4942,8 @@ body,
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(22, 25, 34, 0.91) 0%, rgba(12, 14, 20, 0.95) 100%);
+  border-radius: var(--veliq-bar-radius, 20px);
+  background: linear-gradient(180deg, rgba(22, 25, 34, var(--veliq-bar-alpha, 0.91)) 0%, rgba(12, 14, 20, var(--veliq-bar-alpha, 0.95)) 100%);
   border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
@@ -5044,10 +5044,10 @@ body,
    Sharp precision engineering console with monospace readouts & laser accents
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-monolith-hud {
-  border-radius: 4px;
+  border-radius: var(--veliq-bar-radius, 4px);
   padding: 2px 10px;
   gap: 6px;
-  background: linear-gradient(180deg, rgba(13, 15, 20, 0.96) 0%, rgba(8, 9, 13, 0.98) 100%);
+  background: linear-gradient(180deg, rgba(13, 15, 20, var(--veliq-bar-alpha, 0.96)) 0%, rgba(8, 9, 13, var(--veliq-bar-alpha, 0.98)) 100%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
@@ -5196,8 +5196,8 @@ body,
   right: 0;
   bottom: 0;
   height: 36px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(24, 27, 36, 0.92) 0%, rgba(13, 15, 22, 0.96) 100%);
+  border-radius: var(--veliq-bar-radius, 16px);
+  background: linear-gradient(180deg, rgba(24, 27, 36, var(--veliq-bar-alpha, 0.92)) 0%, rgba(13, 15, 22, var(--veliq-bar-alpha, 0.96)) 100%);
   border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   z-index: 0;
@@ -5337,10 +5337,10 @@ body,
    Monochrome architectural glass with hairline discipline & calm luminance
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-editorial-mono {
-  border-radius: 16px;
+  border-radius: var(--veliq-bar-radius, 16px);
   padding: 3px 12px;
   gap: 8px;
-  background: linear-gradient(180deg, rgba(16, 17, 21, 0.9) 0%, rgba(11, 12, 16, 0.94) 100%);
+  background: linear-gradient(180deg, rgba(16, 17, 21, var(--veliq-bar-alpha, 0.9)) 0%, rgba(11, 12, 16, var(--veliq-bar-alpha, 0.94)) 100%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }

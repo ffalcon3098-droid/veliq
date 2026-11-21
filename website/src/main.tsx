@@ -55,7 +55,6 @@ const agents = [
   ['CU', 'Cursor', 'blue'],
   ['AG', 'Antigravity', 'orange'],
   ['GM', 'Gemini CLI', 'green'],
-  ['FF', 'FreeForge', 'pink'],
 ];
 
 const integrationLogos = [
@@ -763,7 +762,7 @@ function Home() {
           <details>
             <summary>Which AI coding tools can I connect?</summary>
             <p>
-              VELIQ includes local hook setup for Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, and FreeForge. Each tool must be installed separately on your machine.
+              VELIQ includes local hook setup for Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI (plus generic CLI hooks via <code>dockctl emit</code>). Each tool must be installed separately on your machine.
             </p>
           </details>
           <details>
@@ -1387,7 +1386,7 @@ function Download() {
               </span>
               <span>
                 <b>VELIQ for Windows (NSIS Setup)</b>
-                <small>v0.2.0 · veliq_0.2.0_x64-setup.exe · 5.85 MB</small>
+                <small>v0.2.0 · veliq_0.2.0_x64-setup.exe · 5.88 MB</small>
               </span>
             </div>
             <a
@@ -1395,20 +1394,23 @@ function Download() {
               href="/downloads/veliq_0.2.0_x64-setup.exe"
               download="veliq_0.2.0_x64-setup.exe"
             >
-              Download .exe (5.85 MB) <ArrowDownToLine size={15} aria-hidden="true" />
+              Download .exe (5.88 MB) <ArrowDownToLine size={15} aria-hidden="true" />
             </a>
           </div>
           <div className="release-bottom">
             <span>
-              <Shield size={13} aria-hidden="true" /> SHA-256:{' '}
-              <code>569c37a47c5a0974dbfe66d29a2a97e98571c4d5619ea58c979418413b440bf6</code>
+              <Shield size={13} aria-hidden="true" /> SHA-256 (.exe):{' '}
+              <code>24246856f62e9dc2bea260b7a0849f3d46082cb9d3b23e4573de718da9a2122e</code>
+              <br />
+              SHA-256 (.msi):{' '}
+              <code>cf49071be39ebd8407b4d82e93acc94fdbba2fcdd2bcdec4d456db6568baaef1</code>
             </span>
             <a
               className="text-link"
               href="/downloads/veliq_0.2.0_x64_en-US.msi"
               download="veliq_0.2.0_x64_en-US.msi"
             >
-              Windows Installer (.msi · 8.34 MB)
+              Windows Installer (.msi · 8.40 MB)
             </a>
           </div>
         </div>
@@ -1423,7 +1425,7 @@ function Download() {
             <CheckCircle2 /> No subscription or login
           </span>
           <span>
-            <CheckCircle2 /> WebView2 &amp; Dock CLI bundled
+            <CheckCircle2 /> Uses Windows WebView2 · Dock CLI included
           </span>
         </div>
       </section>
@@ -1538,7 +1540,7 @@ const pageInfo: Record<string, { title: string; description: string }> = {
   },
   '/agent-center': {
     title: 'Agent Center — Monitor AI Coding Agents | VELIQ',
-    description: 'Follow local lifecycle events from Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, and FreeForge in one Windows workspace.',
+    description: 'Follow local lifecycle events from Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI in one Windows workspace.',
   },
   '/companion': {
     title: 'VELIQ Companion — Your Phone, In the Loop',

@@ -46,7 +46,7 @@ export function useDemoWorkspace() {
   }
 
   const running = started > 0 && !finished;
-  const stamp = new Date(started || 0).toISOString();
+  const stamp = new Date(started || Date.now() - 45_000).toISOString();
   const sessions: AgentSession[] = providers.map(([provider, task], index) => ({
     id: provider, provider, currentTask: task, projectId: 'atlas', projectName: 'Atlas',
     startedAt: stamp, lastEventAt: stamp, statusConfidence: 'confirmed',

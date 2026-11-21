@@ -332,7 +332,7 @@ impl Default for DockSettings {
             vibe_minimize_distractions: false,
             companion_enabled: false,
             companion_allow_remote_approvals: false,
-            companion_lan_access: true,
+            companion_lan_access: false,
             companion_port: default_companion_port(),
             companion_mdns_enabled: true,
             companion_offload: false,

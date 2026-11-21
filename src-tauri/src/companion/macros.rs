@@ -105,12 +105,33 @@ fn run_project_tool(workspace: &str, mode: &str) -> Result<(bool, String), Strin
         return Err("No Cargo.toml or package.json found in workspace".into());
     };
 
-    let out = Command::new(program)
+    let mut child = Command::new(program)
         .args(&args)
         .current_dir(root)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .spawn()
         .map_err(|e| format!("Failed to launch {program}: {e}"))?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} timed out after 120s"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("Failed waiting on {program}: {e}")),
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed reading {program} output: {e}"))?;
 
     let combined = format!(
         "{}\n{}",
@@ -235,10 +256,22 @@ pub fn execute_safe_macro(
                 .read()
                 .map(|s| s.tracked_log_file.clone())
                 .unwrap_or_default();
-            let path = if !log_file.trim().is_empty() {
+            let default_log = state.app_data_dir.join("dock.log").to_string_lossy().to_string();
+            let allowed_roots: Vec<PathBuf> = state
+                .agent_store
+                .snapshot()
+                .map(|s| s.projects)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| PathBuf::from(p.workspace_path))
+                .chain(std::iter::once(state.app_data_dir.clone()))
+                .collect();
+            let path = if !log_file.trim().is_empty()
+                && crate::commands::is_safe_log_path(&log_file, &allowed_roots)
+            {
                 log_file
             } else {
-                state.app_data_dir.join("dock.log").to_string_lossy().to_string()
+                default_log
             };
             let snap = tail_log_file(&path, 24);
             MacroExecResult {

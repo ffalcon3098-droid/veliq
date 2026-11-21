@@ -287,6 +287,7 @@ impl CompanionManager {
                 pair_rate: Arc::new(Mutex::new(VecDeque::new())),
                 auth_fail_rate: Arc::new(Mutex::new(VecDeque::new())),
                 active_ws_devices,
+                ws_tickets: Arc::new(Mutex::new(HashMap::new())),
                 dev_dist_dir: dev_dist,
             });
 
@@ -333,10 +334,16 @@ impl CompanionUiBridge for TauriCompanionUiBridge {
     }
 }
 
+#[cfg(debug_assertions)]
 fn find_dev_dist_dir() -> Option<PathBuf> {
     let manifest_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist");
     if manifest_dist.is_dir() {
         return Some(manifest_dist);
     }
+    None
+}
+
+#[cfg(not(debug_assertions))]
+fn find_dev_dist_dir() -> Option<PathBuf> {
     None
 }

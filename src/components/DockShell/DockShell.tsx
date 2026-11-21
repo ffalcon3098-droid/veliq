@@ -11,7 +11,6 @@ import {
   DockSettingsButton,
 } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
-import { DockBarMenu } from "../DockMenu/DockBarMenu";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
 const VIEWPORT_HORIZ_PADDING = 64;
@@ -105,9 +104,6 @@ export function DockShellView({ state, nativeChrome = false }: {
     activateAppGroup,
     openContextMenu,
     openDockMenu,
-    panelState,
-    openTaskbarSettings,
-    quit,
     reorderPinned,
     setSettingsOpen,
     setActivePopover,
@@ -363,26 +359,6 @@ export function DockShellView({ state, nativeChrome = false }: {
         void openDockMenu();
       }}
     >
-      {panelState.kind === "dock-menu" && (
-        <DockBarMenu
-          onSettings={() => {
-            void setSettingsOpen(true);
-          }}
-          onEditDock={() => {
-            void setSettingsOpen(true, "edit");
-          }}
-          onTaskbar={() => {
-            void openTaskbarSettings();
-            void openDockMenu();
-          }}
-          onStart={() => {
-            void openWindowsStart();
-          }}
-          onQuit={() => {
-            void quit();
-          }}
-        />
-      )}
       {statusMessage && (
         <div className="dock-toast" role="status">
           {statusMessage}

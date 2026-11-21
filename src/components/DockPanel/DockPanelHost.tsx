@@ -3,6 +3,7 @@ import { useDockState } from "../../hooks/useDockState";
 import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
 import { DockFolderPopover } from "../DockFolders/DockFolderPopover";
+import { DockBarMenu } from "../DockMenu/DockBarMenu";
 import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
 
@@ -72,6 +73,8 @@ export const DockPanelHost: React.FC = () => {
     focusAgentWorkspace,
     refreshIntegrations,
     setGitHubToken,
+    setSettingsOpen,
+    openWindowsStart,
     openTaskbarSettings,
     refresh,
     quit,
@@ -207,6 +210,27 @@ export const DockPanelHost: React.FC = () => {
           onRename={renameAppFolder}
           onDeleteFolder={deleteAppFolder}
           onClose={closePanel}
+        />
+      )}
+
+      {panelState.kind === "dock-menu" && (
+        <DockBarMenu
+          onSettings={() => {
+            void setSettingsOpen(true);
+          }}
+          onEditDock={() => {
+            void setSettingsOpen(true, "edit");
+          }}
+          onTaskbar={() => {
+            void openTaskbarSettings();
+            void closePanel();
+          }}
+          onStart={() => {
+            void openWindowsStart();
+          }}
+          onQuit={() => {
+            void quit();
+          }}
         />
       )}
     </div>

@@ -35,7 +35,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, RunEvent};
-use tracing::info;
+use tracing::{info, warn};
 use windows::tracking::WindowTracker;
 use windows::WindowRegistry;
 
@@ -94,6 +94,12 @@ fn init_logging() {
 pub fn run() {
     init_logging();
 
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        windows::taskbar::restore_taskbar_from_crash_if_needed();
+        prev_hook(info);
+    }));
+
     info!("Starting veliq.");
 
     let cursor_shutdown = Arc::new(AtomicBool::new(false));
@@ -124,10 +130,19 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("veliq"));
 
             let loaded_settings = load_settings(&app_data_dir);
-            let agent_store = Arc::new(
-                AgentStore::open(&app_data_dir)
-                    .expect("Failed to open veliq SQLite database"),
-            );
+            if loaded_settings.mode != "replacement" {
+                windows::taskbar::restore_taskbar_from_crash_if_needed();
+            }
+            let agent_store = Arc::new(match AgentStore::open(&app_data_dir) {
+                Ok(store) => store,
+                Err(first_err) => {
+                    warn!("Failed to open veliq SQLite database ({first_err}); rotating and recreating");
+                    let db_path = app_data_dir.join("veliq.db");
+                    let backup_path = app_data_dir.join("veliq.db.corrupt");
+                    let _ = std::fs::rename(&db_path, &backup_path);
+                    AgentStore::open(&app_data_dir)?
+                }
+            });
             let approval_hub = Arc::new(PendingApprovalHub::default());
             let companion_mgr = Arc::new(CompanionManager::new());
             let registry = WindowRegistry::new();

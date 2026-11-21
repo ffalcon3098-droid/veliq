@@ -960,8 +960,10 @@ fn checked_pin(kind: &str, raw: &str) -> Result<LayoutPin, String> {
 }
 
 const BLOCKED_SCRIPT_EXTENSIONS: &[&str] = &[
-    "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
-    "msi", "msp", "lnk", "scr", "cpl", "pif", "com", "reg", "inf", "msc", "jar",
+    "bat", "cmd", "ps1", "psm1", "psd1", "ps2", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
+    "msi", "msp", "msix", "appinstaller", "lnk", "url", "scr", "cpl", "pif", "com", "reg", "inf",
+    "msc", "jar", "py", "pyw", "rb", "chm", "iso", "vhdx", "library-ms", "searchconnector-ms",
+    "xlsm", "docm", "pptm", "ade", "adp",
 ];
 
 fn file_pin(raw: &str) -> Result<LayoutPin, String> {
