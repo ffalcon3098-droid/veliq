@@ -137,7 +137,12 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("veliq"));
 
             let first_install = !settings::settings_file_path(&app_data_dir).exists();
-            let loaded_settings = load_settings(&app_data_dir);
+            let mut loaded_settings = load_settings(&app_data_dir);
+            // Pitch Shield hidden HWNDs are session-scoped in RAM; never boot into a phantom active state.
+            if loaded_settings.client_pitch_mode {
+                loaded_settings.client_pitch_mode = false;
+                let _ = settings::save_settings(&app_data_dir, &loaded_settings);
+            }
             if first_install {
                 let _ = settings::save_settings(&app_data_dir, &loaded_settings);
             }
@@ -183,9 +188,17 @@ pub fn run() {
                 tracker: Mutex::new(None),
                 sync_queued: AtomicBool::new(false),
                 is_fullscreen_hidden: AtomicBool::new(false),
+                any_fullscreen_active: AtomicBool::new(false),
+                industrial_probe_busy: AtomicBool::new(false),
                 composition_enabled: AtomicBool::new(initial_composition),
                 appbar_registered: AtomicBool::new(false),
                 vibe_hidden_hwnds: Mutex::new(Vec::new()),
+                pitch_hidden_hwnds: Mutex::new(Vec::new()),
+                watched_game_hwnd: Mutex::new(None),
+                last_watchdog_capture: Mutex::new(None),
+                watchdog_frame_state: Mutex::new(None),
+                previous_kit_before_game: Mutex::new(None),
+                ping_probe_busy: AtomicBool::new(false),
             });
 
             app.manage(Arc::clone(&state));
@@ -246,7 +259,7 @@ pub fn run() {
 
                     while !cursor_stop.load(Ordering::Relaxed) {
                         ticks = ticks.wrapping_add(1);
-                        let (auto_hide, hide_on_fullscreen, is_replacement, edge_pinned) = cursor_state
+                        let (auto_hide, hide_on_fullscreen, is_replacement, edge_pinned, game_auto_sleep) = cursor_state
                             .settings
                             .read()
                             .map(|s| {
@@ -255,9 +268,10 @@ pub fn run() {
                                     s.hide_on_fullscreen,
                                     s.mode == "replacement",
                                     s.edge_panel_pinned,
+                                    s.game_auto_sleep,
                                 )
                             })
-                            .unwrap_or((false, true, false, true));
+                            .unwrap_or((false, true, false, true, true));
 
                         if dismiss_outside_popups_if_needed(
                             &cursor_app,
@@ -307,7 +321,7 @@ pub fn run() {
                             TaskbarIntegrationController::enforce_taskbar_hidden_fast();
                         }
 
-                        if hide_on_fullscreen {
+                        if hide_on_fullscreen || game_auto_sleep {
                             let mut fs_mask: u64 = 0;
                             for (idx, m) in monitors.iter().enumerate().take(64) {
                                 if crate::windows::monitors::is_fullscreen_window_on_monitor(
@@ -318,20 +332,115 @@ pub fn run() {
                                 }
                             }
                             let covered = fs_mask != 0;
-                            let previous = cursor_state
-                                .is_fullscreen_hidden
-                                .load(Ordering::Relaxed);
-                            if fs_mask != last_fullscreen_mask || covered != previous {
-                                last_fullscreen_mask = fs_mask;
+                            cursor_state
+                                .any_fullscreen_active
+                                .store(covered, Ordering::Relaxed);
+                            if hide_on_fullscreen {
+                                let previous = cursor_state
+                                    .is_fullscreen_hidden
+                                    .load(Ordering::Relaxed);
+                                if fs_mask != last_fullscreen_mask || covered != previous {
+                                    last_fullscreen_mask = fs_mask;
+                                    needs_sync = true;
+                                }
+                            } else if last_fullscreen_mask != 0 {
+                                last_fullscreen_mask = 0;
                                 needs_sync = true;
                             }
-                        } else if last_fullscreen_mask != 0 {
-                            last_fullscreen_mask = 0;
-                            needs_sync = true;
+                        } else {
+                            cursor_state
+                                .any_fullscreen_active
+                                .store(false, Ordering::Relaxed);
+                            if last_fullscreen_mask != 0 {
+                                last_fullscreen_mask = 0;
+                                needs_sync = true;
+                            }
                         }
 
                         if auto_hide || needs_sync {
                             cursor_state.sync_dock_window(&cursor_app);
+                        }
+
+                        // Passive Auto-Game Kit Switch (~every 6 ticks, uses existing WindowRegistry — 0 extra OS hooks)
+                        if ticks % 6 == 0 {
+                            let (auto_switch, watched_exes, cur_kit) = cursor_state
+                                .settings
+                                .read()
+                                .map(|s| {
+                                    (
+                                        s.auto_game_kit_switch,
+                                        s.watched_game_exes.clone(),
+                                        s.active_kit.clone(),
+                                    )
+                                })
+                                .unwrap_or((false, Vec::new(), "builder".to_string()));
+                            if auto_switch && !watched_exes.is_empty() {
+                                let game_running = cursor_state
+                                    .registry
+                                    .read()
+                                    .map(|reg| {
+                                        reg.windows.iter().any(|w| {
+                                            let fname = w
+                                                .exe_path
+                                                .rsplit(['\\', '/'])
+                                                .next()
+                                                .unwrap_or("")
+                                                .to_ascii_lowercase();
+                                            !fname.is_empty()
+                                                && watched_exes.iter().any(|g| g == &fname)
+                                        })
+                                    })
+                                    .unwrap_or(false);
+
+                                if game_running && cur_kit != "gaming" {
+                                    if let Ok(mut prev) = cursor_state.previous_kit_before_game.lock() {
+                                        if prev.is_none() {
+                                            *prev = Some(cur_kit.clone());
+                                        }
+                                    }
+                                    let mut next = cursor_state
+                                        .settings
+                                        .read()
+                                        .unwrap_or_else(|p| p.into_inner())
+                                        .clone();
+                                    next.active_kit = "gaming".to_string();
+                                    if !next.enabled_widgets.iter().any(|w| w == "mmo_events") {
+                                        next.enabled_widgets.insert(0, "mmo_events".to_string());
+                                    }
+                                    let sanitized = next.sanitized();
+                                    if settings::save_settings(&cursor_state.app_data_dir, &sanitized).is_ok() {
+                                        if let Ok(mut g) = cursor_state.settings.write() {
+                                            *g = sanitized.clone();
+                                        }
+                                        crate::events::emit_settings_updated(&cursor_app, &sanitized);
+                                        cursor_state.sync_dock_window(&cursor_app);
+                                    }
+                                } else if !game_running {
+                                    let restore_kit = cursor_state
+                                        .previous_kit_before_game
+                                        .lock()
+                                        .ok()
+                                        .and_then(|mut g| g.take());
+                                    if let Some(prev_kit) = restore_kit {
+                                        if cur_kit == "gaming" && prev_kit != "gaming" {
+                                            let mut next = cursor_state
+                                                .settings
+                                                .read()
+                                                .unwrap_or_else(|p| p.into_inner())
+                                                .clone();
+                                            next.active_kit = prev_kit;
+                                            let sanitized = next.sanitized();
+                                            if settings::save_settings(&cursor_state.app_data_dir, &sanitized).is_ok() {
+                                                if let Ok(mut g) = cursor_state.settings.write() {
+                                                    *g = sanitized.clone();
+                                                }
+                                                crate::events::emit_settings_updated(&cursor_app, &sanitized);
+                                                cursor_state.sync_dock_window(&cursor_app);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if has_transient {
@@ -362,6 +471,26 @@ pub fn run() {
                     let git_busy = Arc::new(AtomicBool::new(false));
 
                     while !widget_stop.load(Ordering::Relaxed) {
+                        // Zero-Overhead Game Auto-Sleep: while a fullscreen app/game is active
+                        // and `game_auto_sleep` is enabled, pause all heavy background polling
+                        // (ports, git, docker, logs, weather, github, agent discovery).
+                        let game_auto_sleep = widget_state
+                            .settings
+                            .read()
+                            .map(|s| s.game_auto_sleep)
+                            .unwrap_or(true);
+                        let is_fullscreen_active = widget_state
+                            .any_fullscreen_active
+                            .load(Ordering::Relaxed)
+                            || widget_state
+                                .is_fullscreen_hidden
+                                .load(Ordering::Relaxed);
+                        if game_auto_sleep && is_fullscreen_active {
+                            tick = tick.wrapping_add(1);
+                            thread::sleep(Duration::from_millis(3000));
+                            continue;
+                        }
+
                         let (sys_enabled, weather_enabled, gh_enabled, ports_enabled, git_enabled, docker_enabled, logs_enabled, city, gh_user, tracked_repo, tracked_log) = widget_state
                             .settings
                             .read()
@@ -749,6 +878,18 @@ pub fn run() {
             commands::get_snippets,
             commands::save_snippets_list,
             commands::pick_screen_color,
+            commands::probe_industrial_network,
+            commands::toggle_client_pitch_mode,
+            commands::set_watched_game_window,
+            commands::get_gaming_watchdog_status,
+            commands::capture_gaming_watchdog_snapshot,
+            commands::get_audio_mixer_snapshot,
+            commands::set_app_audio_volume,
+            commands::set_app_audio_mute,
+            commands::set_mic_mute,
+            commands::ping_game_server,
+            commands::list_recent_clips,
+            commands::copy_clip_image_to_clipboard,
             commands::docker_action,
             commands::get_dockctl_mcp_config,
             commands::get_companion_status,

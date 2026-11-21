@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { Check, Eye, Pause, Play, Plus, Sparkles, Square, X } from "lucide-react";
+import { Check, Eye, Pause, Play, Plus, Sparkles, Square, Swords, X } from "lucide-react";
+import { playEventAlertChime } from "../../audio/alertChime";
 import { useDockState } from "../../hooks/useDockState";
+import { computeUpcomingMmoEvents, formatMmoCountdown } from "../../kits/mmoSchedule";
 import { DockAppGroup, type AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
 import { DockStartButton } from "../DockStartButton/DockStartButton";
@@ -11,6 +13,7 @@ import {
   DockSettingsButton,
 } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
+import { filterWidgetsForKit } from "../../kits/workspaceKits";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
 const VIEWPORT_HORIZ_PADDING = 64;
@@ -135,6 +138,44 @@ export function DockShellView({ state, nativeChrome = false }: {
   const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
   const [fitScale, setFitScale] = useState(1);
   const [chromePhase, setChromePhase] = useState<"in" | "out">("in");
+  const [mmoTickMs, setMmoTickMs] = useState(() => Date.now());
+  const [dismissedMmoKey, setDismissedMmoKey] = useState<string | null>(null);
+  const chimedMmoKeyRef = useRef<string | null>(null);
+
+  const mmoRibbonEnabled = useMemo(() => {
+    const allowed = filterWidgetsForKit(settings.enabledWidgets, settings.activeKit);
+    return (
+      allowed.includes("mmo_events") &&
+      (settings.mmoEventSchedule ?? []).length > 0
+    );
+  }, [settings.enabledWidgets, settings.activeKit, settings.mmoEventSchedule]);
+
+  useEffect(() => {
+    if (!mmoRibbonEnabled) return;
+    setMmoTickMs(Date.now());
+    const id = window.setInterval(() => setMmoTickMs(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [mmoRibbonEnabled]);
+
+  const urgentMmoEvent = useMemo(() => {
+    if (!mmoRibbonEnabled) return null;
+    const next = computeUpcomingMmoEvents(
+      settings.mmoEventSchedule ?? [],
+      new Date(mmoTickMs)
+    )[0];
+    if (!next || !next.isSoon) return null;
+    const occKey = `${next.event.id}@${next.nextTime}`;
+    if (dismissedMmoKey === occKey) return null;
+    return { ...next, occKey };
+  }, [mmoRibbonEnabled, settings.mmoEventSchedule, mmoTickMs, dismissedMmoKey]);
+
+  useEffect(() => {
+    if (!urgentMmoEvent || !nativeChrome) return;
+    if (chimedMmoKeyRef.current !== urgentMmoEvent.occKey) {
+      chimedMmoKeyRef.current = urgentMmoEvent.occKey;
+      playEventAlertChime();
+    }
+  }, [urgentMmoEvent, nativeChrome]);
 
   useEffect(() => {
     if (!nativeChrome) return;
@@ -268,6 +309,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     settings.position,
     settings.layoutStyle,
     settings.theme,
+    settings.activeKit,
     settings.enabledWidgets.length,
     settings.appFolders?.length,
     settings.companionOffload,
@@ -394,10 +436,14 @@ export function DockShellView({ state, nativeChrome = false }: {
           agentSnapshot.analytics.needsApprovalCount +
           agentSnapshot.analytics.errorCount;
         const hasCenterZone = zones.center.length > 0;
-        const nonAgentWidgets = settings.enabledWidgets.filter(
+        const kitFilteredWidgets = filterWidgetsForKit(
+          settings.enabledWidgets,
+          settings.activeKit
+        );
+        const nonAgentWidgets = kitFilteredWidgets.filter(
           (id) => id !== "agents"
         );
-        const agentsEnabled = settings.enabledWidgets.includes("agents");
+        const agentsEnabled = kitFilteredWidgets.includes("agents");
 
         const renderMorphOrAgents = (): React.ReactNode => {
           if (activeApproval) {
@@ -618,8 +664,33 @@ export function DockShellView({ state, nativeChrome = false }: {
                 return null;
               }
               return (
-                <DockWidgetStrip
-                  enabledWidgets={settings.enabledWidgets}
+                <>
+                  {urgentMmoEvent && (
+                    <div className="dock-mmo-ribbon" role="status">
+                      <button
+                        type="button"
+                        className="dock-mmo-ribbon-main"
+                        onClick={() => setActivePopover("mmo_events")}
+                        title={`${urgentMmoEvent.event.name} @ ${urgentMmoEvent.nextTime}`}
+                      >
+                        <Swords size={12} className="widget-accent-amber" />
+                        <strong>{urgentMmoEvent.event.name}</strong>
+                        <span className="dock-mmo-ribbon-time">
+                          {formatMmoCountdown(urgentMmoEvent.remainingSec, true)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dock-mmo-ribbon-dismiss"
+                        onClick={() => setDismissedMmoKey(urgentMmoEvent.occKey)}
+                        aria-label="Dismiss alert"
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  )}
+                  <DockWidgetStrip
+                  enabledWidgets={kitFilteredWidgets}
                   renderMode="widgets-only"
                   agentAnalytics={agentSnapshot.analytics}
                   agentSessions={agentSnapshot.sessions}
@@ -635,6 +706,8 @@ export function DockShellView({ state, nativeChrome = false }: {
                   pomodoroRunning={pomodoroRunning}
                   vibeActive={vibeActive}
                   vibeSeconds={vibeSeconds}
+                  clientPitchMode={Boolean(settings.clientPitchMode)}
+                  mmoEventSchedule={settings.mmoEventSchedule}
                   openNotesCount={openNotesCount}
                   latestNoteText={latestNoteText}
                   onOpenAgentCenter={() => toggleAgentCenter()}
@@ -642,6 +715,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                   media={telemetry.media}
                   onMediaControl={mediaControl}
                 />
+                </>
               );
             case "layouts":
               return <DockLayoutFan />;

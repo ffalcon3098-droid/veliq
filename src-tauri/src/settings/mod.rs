@@ -167,6 +167,41 @@ fn sanitize_dock_zones(mut layout: DockZoneLayout) -> DockZoneLayout {
     layout
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IndustrialTargetDevice {
+    pub id: String,
+    pub label: String,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default = "default_industrial_protocol")]
+    pub protocol: String,
+}
+
+fn default_industrial_protocol() -> String {
+    "ping".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MmoEventPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub times: Vec<String>,
+    #[serde(default = "default_mmo_notify_minutes")]
+    pub notify_minutes_before: u32,
+}
+
+fn default_mmo_notify_minutes() -> u32 {
+    5
+}
+
+fn default_active_kit() -> String {
+    "builder".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockSettings {
@@ -244,6 +279,22 @@ pub struct DockSettings {
     pub reduced_motion: bool,
     #[serde(default)]
     pub element_appearance: ElementAppearanceConfig,
+    #[serde(default = "default_active_kit")]
+    pub active_kit: String,
+    #[serde(default)]
+    pub industrial_targets: Vec<IndustrialTargetDevice>,
+    #[serde(default)]
+    pub client_pitch_mode: bool,
+    #[serde(default)]
+    pub mmo_event_schedule: Vec<MmoEventPreset>,
+    #[serde(default = "default_true")]
+    pub game_auto_sleep: bool,
+    #[serde(default)]
+    pub auto_game_kit_switch: bool,
+    #[serde(default)]
+    pub watched_game_exes: Vec<String>,
+    #[serde(default)]
+    pub clips_folder: String,
 }
 
 fn default_companion_port() -> u16 {
@@ -345,6 +396,14 @@ impl Default for DockSettings {
             match_wallpaper_accent: false,
             reduced_motion: false,
             element_appearance: ElementAppearanceConfig::default(),
+            active_kit: default_active_kit(),
+            industrial_targets: Vec::new(),
+            client_pitch_mode: false,
+            mmo_event_schedule: Vec::new(),
+            game_auto_sleep: true,
+            auto_game_kit_switch: false,
+            watched_game_exes: Vec::new(),
+            clips_folder: String::new(),
         }
     }
 }
@@ -435,6 +494,90 @@ impl DockSettings {
         self.dock_layout = sanitize_dock_zones(self.dock_layout);
         self.accent_color = sanitize_hex_color(self.accent_color);
         self.element_appearance = self.element_appearance.sanitized();
+        if !matches!(
+            self.active_kit.as_str(),
+            "builder" | "industrial" | "gaming" | "hybrid"
+        ) {
+            self.active_kit = default_active_kit();
+        }
+        let mut seen_ind_ids = std::collections::HashSet::new();
+        self.industrial_targets = self
+            .industrial_targets
+            .into_iter()
+            .filter_map(|mut d| {
+                d.id = d.id.trim().chars().take(40).collect();
+                d.label = d.label.trim().chars().take(36).collect();
+                d.host = d.host.trim().chars().take(64).collect();
+                if d.id.is_empty() || d.host.is_empty() || !seen_ind_ids.insert(d.id.clone()) {
+                    return None;
+                }
+                if d.label.is_empty() {
+                    d.label = d.host.clone();
+                }
+                if !matches!(
+                    d.protocol.as_str(),
+                    "ping" | "modbus" | "s7" | "opcua" | "eip" | "mqtt" | "tcp"
+                ) {
+                    d.protocol = default_industrial_protocol();
+                }
+                d.port = d.port.filter(|&p| p > 0);
+                Some(d)
+            })
+            .take(24)
+            .collect();
+        let mut seen_mmo_ids = std::collections::HashSet::new();
+        self.mmo_event_schedule = self
+            .mmo_event_schedule
+            .into_iter()
+            .filter_map(|mut ev| {
+                ev.id = ev.id.trim().chars().take(40).collect();
+                ev.name = ev.name.trim().chars().take(28).collect();
+                if ev.id.is_empty() || ev.name.is_empty() || !seen_mmo_ids.insert(ev.id.clone()) {
+                    return None;
+                }
+                ev.times = ev
+                    .times
+                    .into_iter()
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| {
+                        let bytes = t.as_bytes();
+                        bytes.len() == 5
+                            && bytes[2] == b':'
+                            && t[0..2].parse::<u8>().map(|h| h < 24).unwrap_or(false)
+                            && t[3..5].parse::<u8>().map(|m| m < 60).unwrap_or(false)
+                    })
+                    .take(12)
+                    .collect();
+                ev.notify_minutes_before = ev.notify_minutes_before.min(60);
+                Some(ev)
+            })
+            .take(24)
+            .collect();
+        let mut seen_game_exes = std::collections::HashSet::new();
+        self.watched_game_exes = self
+            .watched_game_exes
+            .into_iter()
+            .filter_map(|raw| {
+                let name = raw
+                    .trim()
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if name.is_empty() || name.len() > 80 || !seen_game_exes.insert(name.clone()) {
+                    return None;
+                }
+                Some(name)
+            })
+            .take(24)
+            .collect();
+        let trimmed_clips = self.clips_folder.trim();
+        if trimmed_clips.starts_with(r"\\") || trimmed_clips.starts_with("//") {
+            self.clips_folder.clear();
+        } else {
+            self.clips_folder = trimmed_clips.chars().take(260).collect();
+        }
         self
     }
 }
@@ -719,5 +862,64 @@ mod tests {
         assert_eq!(partial.mode, "replacement");
         assert!(partial.start_with_windows);
         assert!(partial.reserve_workspace);
+        assert_eq!(partial.active_kit, "builder");
+    }
+
+    #[test]
+    fn sanitizes_workspace_kit_and_kit_configs() {
+        let bad = DockSettings {
+            active_kit: "unknown-kit".to_string(),
+            industrial_targets: vec![
+                IndustrialTargetDevice {
+                    id: "plc-1".into(),
+                    label: " OP40 PLC ".into(),
+                    host: " 192.168.1.10 ".into(),
+                    port: Some(102),
+                    protocol: "s7".into(),
+                },
+                IndustrialTargetDevice {
+                    id: "plc-1".into(),
+                    label: "Duplicate".into(),
+                    host: "192.168.1.11".into(),
+                    port: Some(502),
+                    protocol: "modbus".into(),
+                },
+                IndustrialTargetDevice {
+                    id: "bad-proto".into(),
+                    label: "".into(),
+                    host: "192.168.1.20".into(),
+                    port: Some(0),
+                    protocol: "invalid".into(),
+                },
+            ],
+            mmo_event_schedule: vec![MmoEventPreset {
+                id: "jr".into(),
+                name: "JR".into(),
+                times: vec!["07:40".into(), "25:99".into(), "22:40".into()],
+                notify_minutes_before: 120,
+            }],
+            ..DockSettings::default()
+        }
+        .sanitized();
+
+        assert_eq!(bad.active_kit, "builder");
+        assert_eq!(bad.industrial_targets.len(), 2);
+        assert_eq!(bad.industrial_targets[0].host, "192.168.1.10");
+        assert_eq!(bad.industrial_targets[0].protocol, "s7");
+        assert_eq!(bad.industrial_targets[1].label, "192.168.1.20");
+        assert_eq!(bad.industrial_targets[1].protocol, "ping");
+        assert_eq!(bad.industrial_targets[1].port, None);
+        assert_eq!(bad.mmo_event_schedule.len(), 1);
+        assert_eq!(bad.mmo_event_schedule[0].times, vec!["07:40", "22:40"]);
+        assert_eq!(bad.mmo_event_schedule[0].notify_minutes_before, 60);
+
+        for kit in ["builder", "industrial", "gaming", "hybrid"] {
+            let kept = DockSettings {
+                active_kit: kit.to_string(),
+                ..DockSettings::default()
+            }
+            .sanitized();
+            assert_eq!(kept.active_kit, kit);
+        }
     }
 }

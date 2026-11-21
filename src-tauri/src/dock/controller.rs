@@ -610,6 +610,17 @@ impl MainThreadDockRuntime {
             "popover" if input.panel_state.popover_id.as_deref() == Some("controls") => {
                 (340.0, max_panel_h.min(430.0))
             }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("mmo_events") => {
+                (416.0, max_panel_h.min(526.0))
+            }
+            "popover"
+                if matches!(
+                    input.panel_state.popover_id.as_deref(),
+                    Some("ind_net" | "ind_calc")
+                ) =>
+            {
+                (382.0, max_panel_h.min(472.0))
+            }
             _ => (356.0, max_panel_h.min(372.0)),
         };
         let phys_w = (logical_w * scale).round() as u32;

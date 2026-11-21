@@ -32,6 +32,7 @@ import {
   resolveEffectiveSurface,
 } from "../../utils/atelierTheme";
 import { WIDGET_REGISTRY } from "../../widgets/registry";
+import { WORKSPACE_KITS } from "../../kits/workspaceKits";
 import { MacroRing } from "./MacroRing";
 import { buildMacroSlotMap, computeRingSlotCount } from "./macroSlots";
 import type {
@@ -2389,6 +2390,41 @@ export const LayoutOrbit: React.FC = () => {
                               </strong>
                             </span>
                           </button>
+                        </div>
+                      </div>
+
+                      <div className="desk-profile-row">
+                        <label className="desk-field-label">
+                          Sahneye Bağlı Çalışma Kiti (Opsiyonel)
+                        </label>
+                        <div className="desk-seg-row" role="radiogroup" aria-label="Çalışma kiti geçersiz kılma">
+                          <button
+                            type="button"
+                            className={!selected.kitOverride ? "is-on" : ""}
+                            onClick={() =>
+                              void patchProfile(
+                                { kitOverride: "" },
+                                "Varsayılan kit kullanılacak"
+                              )
+                            }
+                          >
+                            Varsayılan
+                          </button>
+                          {WORKSPACE_KITS.map((kit) => (
+                            <button
+                              key={kit.id}
+                              type="button"
+                              className={selected.kitOverride === kit.id ? "is-on" : ""}
+                              onClick={() =>
+                                void patchProfile(
+                                  { kitOverride: kit.id },
+                                  `Sahne kiti: ${kit.trLabel}`
+                                )
+                              }
+                            >
+                              {kit.trLabel}
+                            </button>
+                          ))}
                         </div>
                       </div>
 

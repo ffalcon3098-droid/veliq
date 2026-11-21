@@ -154,6 +154,116 @@ export interface DockSettings {
   enabledWidgets: string[];
   pinnedApps: PinnedApp[];
   appFolders?: DockFolder[];
+  activeKit?: WorkspaceKitId;
+  industrialTargets?: IndustrialTargetDevice[];
+  clientPitchMode?: boolean;
+  mmoEventSchedule?: MmoEventPreset[];
+  gameAutoSleep?: boolean;
+  autoGameKitSwitch?: boolean;
+  watchedGameExes?: string[];
+  clipsFolder?: string;
+}
+
+export type WorkspaceKitId = "builder" | "industrial" | "gaming" | "hybrid";
+
+export interface IndustrialTargetDevice {
+  id: string;
+  label: string;
+  host: string;
+  port?: number | null;
+  protocol: "ping" | "modbus" | "s7" | "opcua" | "eip" | "mqtt" | "tcp" | string;
+}
+
+export interface NetworkAdapterInfo {
+  name: string;
+  description: string;
+  ipv4: string;
+  prefixLen: number;
+  isEthernet: boolean;
+}
+
+export interface IndustrialDeviceStatus {
+  id: string;
+  label: string;
+  host: string;
+  port?: number | null;
+  protocol: string;
+  online: boolean;
+  latencyMs?: number | null;
+  detail: string;
+}
+
+export interface IndustrialNetworkSnapshot {
+  adapters: NetworkAdapterInfo[];
+  devices: IndustrialDeviceStatus[];
+  onlineCount: number;
+  totalCount: number;
+  checkedAtMs: number;
+}
+
+export interface MmoEventPreset {
+  id: string;
+  name: string;
+  times: string[];
+  notifyMinutesBefore: number;
+}
+
+export interface WatchdogStatus {
+  watchedHwnd: number | null;
+  watchedTitle: string | null;
+  state: "idle" | "alive" | "hung" | "closed" | "minimized" | string;
+  gameAutoSleepActive: boolean;
+  isFullscreen: boolean;
+  checkedAtMs: number;
+}
+
+export interface WatchdogSnapshotResult {
+  status: WatchdogStatus;
+  imageDataUrl: string | null;
+  frameHash?: number | null;
+  frameChanged?: boolean | null;
+  staticStreak?: number;
+}
+
+export interface AppAudioSession {
+  pid: number;
+  appName: string;
+  volumePercent: number;
+  muted: boolean;
+  isActive: boolean;
+}
+
+export interface AudioMixerSnapshot {
+  sessions: AppAudioSession[];
+  micMuted: boolean;
+  micAvailable: boolean;
+  masterVolume: number;
+  masterMuted: boolean;
+}
+
+export interface GamePingResult {
+  host: string;
+  resolvedIp: string | null;
+  minMs: number | null;
+  avgMs: number | null;
+  maxMs: number | null;
+  jitterMs: number | null;
+  lossPercent: number;
+  samples: Array<number | null>;
+  detail: string;
+}
+
+export interface RecentClipItem {
+  path: string;
+  name: string;
+  modifiedMs: number;
+  sizeKb: number;
+  thumbnailDataUrl: string | null;
+}
+
+export interface RecentClipsSnapshot {
+  folder: string;
+  items: RecentClipItem[];
 }
 
 export interface DevPortEntry {
@@ -253,6 +363,7 @@ export interface PickedColor {
   hex: string;
   rgb: string;
   tailwind: string;
+  ral?: string;
   r: number;
   g: number;
   b: number;
@@ -368,6 +479,7 @@ export interface WorkLayout {
   edgePanelSide: string;
   theme?: DockTheme | string | null;
   enabledWidgets?: string[] | null;
+  kitOverride?: WorkspaceKitId | string | null;
   switchMode: "keep" | "minimize_others" | string;
   trackedGitRepo?: string | null;
   autoVibe: boolean;
@@ -393,6 +505,7 @@ export interface LayoutProfilePatch {
   position?: string;
   theme?: string;
   enabledWidgets?: string[];
+  kitOverride?: WorkspaceKitId | "";
   switchMode?: string;
   trackedGitRepo?: string;
   autoVibe?: boolean;
@@ -437,6 +550,9 @@ export type ActivePopover =
   | "calendar"
   | "notes"
   | "pomodoro"
+  | "ind_net"
+  | "ind_calc"
+  | "mmo_events"
   | null;
 
 export type AgentStatus =

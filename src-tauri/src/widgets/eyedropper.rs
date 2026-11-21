@@ -12,9 +12,84 @@ pub struct PickedColor {
     pub hex: String,
     pub rgb: String,
     pub tailwind: String,
+    pub ral: String,
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+const RAL_CLASSIC_TOKENS: &[(&str, (u8, u8, u8))] = &[
+    ("RAL 1001 Beige", (208, 176, 132)),
+    ("RAL 1003 Signal Yellow", (249, 168, 0)),
+    ("RAL 1013 Oyster White", (227, 217, 198)),
+    ("RAL 1015 Light Ivory", (230, 210, 181)),
+    ("RAL 1018 Zinc Yellow", (248, 243, 53)),
+    ("RAL 1021 Rape Yellow", (243, 218, 11)),
+    ("RAL 1023 Traffic Yellow", (247, 181, 0)),
+    ("RAL 2000 Yellow Orange", (218, 110, 0)),
+    ("RAL 2004 Pure Orange", (244, 70, 17)),
+    ("RAL 2009 Traffic Orange", (245, 64, 33)),
+    ("RAL 2011 Deep Orange", (236, 124, 38)),
+    ("RAL 3000 Flame Red", (175, 43, 30)),
+    ("RAL 3003 Ruby Red", (134, 26, 34)),
+    ("RAL 3004 Purple Red", (107, 28, 35)),
+    ("RAL 3005 Wine Red", (89, 25, 31)),
+    ("RAL 3020 Traffic Red", (204, 6, 5)),
+    ("RAL 4005 Blue Lilac", (118, 104, 154)),
+    ("RAL 4008 Signal Violet", (132, 76, 130)),
+    ("RAL 5002 Ultramarine Blue", (32, 33, 79)),
+    ("RAL 5003 Sapphire Blue", (29, 30, 51)),
+    ("RAL 5005 Signal Blue", (30, 45, 110)),
+    ("RAL 5007 Brilliant Blue", (62, 95, 138)),
+    ("RAL 5010 Gentian Blue", (14, 41, 75)),
+    ("RAL 5011 Steel Blue", (35, 43, 59)),
+    ("RAL 5012 Light Blue", (59, 131, 189)),
+    ("RAL 5015 Sky Blue", (34, 113, 179)),
+    ("RAL 5017 Traffic Blue", (6, 57, 113)),
+    ("RAL 5018 Turquoise Blue", (63, 136, 143)),
+    ("RAL 6002 Leaf Green", (45, 87, 44)),
+    ("RAL 6005 Moss Green", (15, 67, 54)),
+    ("RAL 6011 Reseda Green", (88, 114, 70)),
+    ("RAL 6018 Yellow Green", (87, 166, 57)),
+    ("RAL 6019 Pastel Green", (189, 236, 182)),
+    ("RAL 6024 Traffic Green", (48, 132, 70)),
+    ("RAL 6027 Light Green", (129, 192, 187)),
+    ("RAL 7001 Silver Grey", (140, 150, 157)),
+    ("RAL 7004 Signal Grey", (155, 155, 155)),
+    ("RAL 7011 Iron Grey", (67, 75, 77)),
+    ("RAL 7012 Basalt Grey", (78, 87, 84)),
+    ("RAL 7015 Slate Grey", (79, 83, 88)),
+    ("RAL 7016 Anthracite Grey", (41, 49, 51)),
+    ("RAL 7021 Black Grey", (35, 40, 43)),
+    ("RAL 7024 Graphite Grey", (71, 74, 81)),
+    ("RAL 7030 Stone Grey", (139, 140, 122)),
+    ("RAL 7032 Pebble Grey", (184, 183, 153)),
+    ("RAL 7035 Light Grey", (215, 215, 215)),
+    ("RAL 7037 Dusty Grey", (125, 127, 125)),
+    ("RAL 7038 Agate Grey", (181, 184, 177)),
+    ("RAL 7040 Window Grey", (157, 161, 170)),
+    ("RAL 7042 Traffic Grey A", (141, 148, 141)),
+    ("RAL 8003 Clay Brown", (126, 75, 38)),
+    ("RAL 8011 Nut Brown", (91, 58, 41)),
+    ("RAL 8014 Sepia Brown", (56, 44, 30)),
+    ("RAL 8017 Chocolate Brown", (69, 50, 46)),
+    ("RAL 9001 Cream", (253, 244, 227)),
+    ("RAL 9002 Grey White", (231, 235, 218)),
+    ("RAL 9003 Signal White", (244, 244, 244)),
+    ("RAL 9005 Jet Black", (10, 10, 10)),
+    ("RAL 9006 White Aluminium", (165, 165, 165)),
+    ("RAL 9007 Grey Aluminium", (143, 143, 143)),
+    ("RAL 9010 Pure White", (247, 247, 247)),
+    ("RAL 9016 Traffic White", (246, 246, 246)),
+];
+
+/// Redmean perceptual color distance (significantly closer to human vision than raw RGB Euclidean).
+fn perceptual_color_dist_sq(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> i64 {
+    let rmean = ((r1 as i64) + (r2 as i64)) / 2;
+    let dr = (r1 as i64) - (r2 as i64);
+    let dg = (g1 as i64) - (g2 as i64);
+    let db = (b1 as i64) - (b2 as i64);
+    (((512 + rmean) * dr * dr) >> 8) + 4 * dg * dg + (((767 - rmean) * db * db) >> 8)
 }
 
 const TAILWIND_TOKENS: &[(&str, (u8, u8, u8))] = &[
@@ -53,10 +128,17 @@ pub fn format_picked_color(r: u8, g: u8, b: u8) -> PickedColor {
         .map(|(name, _)| (*name).to_string())
         .unwrap_or_else(|| "custom".to_string());
 
+    let ral = RAL_CLASSIC_TOKENS
+        .iter()
+        .min_by_key(|(_, (tr, tg, tb))| perceptual_color_dist_sq(r, g, b, *tr, *tg, *tb))
+        .map(|(name, _)| (*name).to_string())
+        .unwrap_or_else(|| "RAL 7035 Light Grey".to_string());
+
     PickedColor {
         hex,
         rgb,
         tailwind,
+        ral,
         r,
         g,
         b,
@@ -135,5 +217,11 @@ mod tests {
 
         let amber = format_picked_color(250, 190, 38);
         assert_eq!(amber.tailwind, "amber-400");
+
+        let light_grey = format_picked_color(215, 215, 215);
+        assert!(light_grey.ral.starts_with("RAL 7035"));
+
+        let traffic_orange = format_picked_color(245, 64, 33);
+        assert!(traffic_orange.ral.starts_with("RAL 2009"));
     }
 }

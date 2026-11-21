@@ -25,8 +25,20 @@ use crate::settings::layouts::{
     set_layout_focus_window, update_layout_profile, LayoutProfilePatch, PinInput, WorkLayoutFile,
 };
 use crate::settings::{apply_windows_autostart, save_settings, DockSettings, PinnedApp};
+use crate::widgets::audio_mixer::{
+    get_audio_mixer_snapshot as read_audio_mixer_snapshot, set_app_session_mute,
+    set_app_session_volume, set_mic_mute as set_mic_mute_impl, AudioMixerSnapshot,
+};
+use crate::widgets::clips::{
+    copy_image_file_to_clipboard, list_recent_clips as list_recent_clips_impl, RecentClipsSnapshot,
+};
 use crate::widgets::docker::{control_docker_container, scan_docker_containers};
 use crate::widgets::eyedropper::{wait_and_pick_screen_color, PickedColor};
+use crate::widgets::gaming::{
+    capture_watched_window_snapshot, inspect_watched_window, ping_game_server as ping_game_impl,
+    GamePingResult, WatchdogSnapshotResult, WatchdogStatus,
+};
+use crate::widgets::industrial::{probe_industrial_network as probe_industrial_net_impl, IndustrialNetworkSnapshot};
 use crate::widgets::git::{git_wip_checkpoint, probe_git_workspace};
 use crate::widgets::notes::{load_notes, save_notes, QuickNote};
 use crate::widgets::ports::{kill_dev_process, scan_listening_dev_ports};
@@ -68,9 +80,17 @@ pub struct AppState {
     pub tracker: Mutex<Option<WindowTracker>>,
     pub sync_queued: AtomicBool,
     pub is_fullscreen_hidden: AtomicBool,
+    pub any_fullscreen_active: AtomicBool,
+    pub industrial_probe_busy: AtomicBool,
     pub composition_enabled: AtomicBool,
     pub appbar_registered: AtomicBool,
     pub vibe_hidden_hwnds: Mutex<Vec<isize>>,
+    pub pitch_hidden_hwnds: Mutex<Vec<isize>>,
+    pub watched_game_hwnd: Mutex<Option<(isize, String)>>,
+    pub last_watchdog_capture: Mutex<Option<std::time::Instant>>,
+    pub watchdog_frame_state: Mutex<Option<(u64, u32)>>,
+    pub previous_kit_before_game: Mutex<Option<String>>,
+    pub ping_probe_busy: AtomicBool,
 }
 
 impl AppState {
@@ -1507,6 +1527,104 @@ pub async fn save_snippets_list(
 }
 
 #[tauri::command]
+pub async fn probe_industrial_network(
+    state: State<'_, Arc<AppState>>,
+) -> Result<IndustrialNetworkSnapshot, String> {
+    if state
+        .industrial_probe_busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Network probe already in progress".into());
+    }
+    struct ProbeBusyGuard(Arc<AppState>);
+    impl Drop for ProbeBusyGuard {
+        fn drop(&mut self) {
+            self.0.industrial_probe_busy.store(false, Ordering::Release);
+        }
+    }
+    let _busy_guard = ProbeBusyGuard(Arc::clone(state.inner()));
+    let targets = state
+        .settings
+        .read()
+        .map(|s| s.industrial_targets.clone())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || probe_industrial_net_impl(&targets))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn toggle_client_pitch_mode(
+    enable: bool,
+    allowed_hwnds: Vec<isize>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<usize, String> {
+    let state_arc = Arc::clone(state.inner());
+    let changed = tauri::async_runtime::spawn_blocking(move || {
+        if enable {
+            let allowed: std::collections::HashSet<isize> = allowed_hwnds.into_iter().collect();
+            let to_hide: Vec<isize> = {
+                let reg = state_arc
+                    .registry
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                reg.windows
+                    .iter()
+                    .filter(|w| {
+                        w.pid != state_arc.exclude_pid
+                            && !w.is_minimized
+                            && !allowed.contains(&w.hwnd)
+                            && !crate::windows::placement::layout_skips_exe(&w.exe_path)
+                    })
+                    .map(|w| w.hwnd)
+                    .collect()
+            };
+            let mut hidden = Vec::new();
+            for h in to_hide {
+                if activation::minimize_window(h) {
+                    hidden.push(h);
+                }
+            }
+            let count = hidden.len();
+            if let Ok(mut guard) = state_arc.pitch_hidden_hwnds.lock() {
+                for h in hidden {
+                    if !guard.contains(&h) {
+                        guard.push(h);
+                    }
+                }
+            }
+            count
+        } else {
+            let hwnds: Vec<isize> = state_arc
+                .pitch_hidden_hwnds
+                .lock()
+                .map(|mut g| g.drain(..).collect())
+                .unwrap_or_default();
+            let mut restored = 0usize;
+            for h in hwnds {
+                if activation::restore_window_if_minimized(h) {
+                    restored += 1;
+                }
+            }
+            restored
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut next_settings = state
+        .settings
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    next_settings.client_pitch_mode = enable;
+    state.persist_and_broadcast_settings(&app, next_settings, false)?;
+    Ok(changed)
+}
+
+#[tauri::command]
 pub async fn pick_screen_color(app: AppHandle) -> Result<Option<PickedColor>, String> {
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2890,6 +3008,196 @@ pub fn finish_layout_orbit(app: AppHandle, state: State<'_, Arc<AppState>>) {
         },
     );
     state.sync_dock_window(&app);
+}
+
+#[tauri::command]
+pub fn set_watched_game_window(
+    hwnd: Option<isize>,
+    title: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WatchdogStatus, String> {
+    let next = hwnd.filter(|h| *h != 0).map(|h| {
+        let label = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Watched Window")
+            .to_string();
+        (h, label)
+    });
+    if let Ok(mut guard) = state.watched_game_hwnd.lock() {
+        *guard = next.clone();
+    }
+    if let Ok(mut frame_guard) = state.watchdog_frame_state.lock() {
+        *frame_guard = None;
+    }
+    let game_auto_sleep = state
+        .settings
+        .read()
+        .map(|s| s.game_auto_sleep)
+        .unwrap_or(true);
+    let is_fullscreen = state.any_fullscreen_active.load(Ordering::Relaxed)
+        || state.is_fullscreen_hidden.load(Ordering::Relaxed);
+    let (h, t) = match next {
+        Some((h, t)) => (Some(h), Some(t)),
+        None => (None, None),
+    };
+    Ok(inspect_watched_window(h, t, game_auto_sleep, is_fullscreen))
+}
+
+#[tauri::command]
+pub fn get_gaming_watchdog_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<WatchdogStatus, String> {
+    let watched = state
+        .watched_game_hwnd
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let game_auto_sleep = state
+        .settings
+        .read()
+        .map(|s| s.game_auto_sleep)
+        .unwrap_or(true);
+    let is_fullscreen = state.any_fullscreen_active.load(Ordering::Relaxed)
+        || state.is_fullscreen_hidden.load(Ordering::Relaxed);
+    let (h, t) = match watched {
+        Some((h, t)) => (Some(h), Some(t)),
+        None => (None, None),
+    };
+    Ok(inspect_watched_window(h, t, game_auto_sleep, is_fullscreen))
+}
+
+#[tauri::command]
+pub async fn capture_gaming_watchdog_snapshot(
+    state: State<'_, Arc<AppState>>,
+) -> Result<WatchdogSnapshotResult, String> {
+    {
+        let mut last = state
+            .last_watchdog_capture
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(prev) = *last {
+            if prev.elapsed() < std::time::Duration::from_secs(3) {
+                return Err("Snapshot rate-limited (wait 3s between captures)".into());
+            }
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let watched = state
+        .watched_game_hwnd
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let game_auto_sleep = state
+        .settings
+        .read()
+        .map(|s| s.game_auto_sleep)
+        .unwrap_or(true);
+    let is_fullscreen = state.any_fullscreen_active.load(Ordering::Relaxed)
+        || state.is_fullscreen_hidden.load(Ordering::Relaxed);
+    let prev_frame = state
+        .watchdog_frame_state
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (h, t) = match watched {
+            Some((h, t)) => (Some(h), Some(t)),
+            None => (None, None),
+        };
+        let (res, next_frame) =
+            capture_watched_window_snapshot(h, t, game_auto_sleep, is_fullscreen, prev_frame);
+        if let Ok(mut guard) = state_arc.watchdog_frame_state.lock() {
+            *guard = next_frame;
+        }
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_audio_mixer_snapshot() -> Result<AudioMixerSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(read_audio_mixer_snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_app_audio_volume(pid: u32, volume: u8) -> Result<AudioMixerSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = set_app_session_volume(pid, volume)?;
+        Ok(read_audio_mixer_snapshot())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_app_audio_mute(pid: u32, muted: bool) -> Result<AudioMixerSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = set_app_session_mute(pid, muted)?;
+        Ok(read_audio_mixer_snapshot())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_mic_mute(muted: bool) -> Result<AudioMixerSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = set_mic_mute_impl(muted)?;
+        Ok(read_audio_mixer_snapshot())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn ping_game_server(
+    host: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<GamePingResult, String> {
+    if state
+        .ping_probe_busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Ping check already running".into());
+    }
+    struct PingGuard(Arc<AppState>);
+    impl Drop for PingGuard {
+        fn drop(&mut self) {
+            self.0.ping_probe_busy.store(false, Ordering::Release);
+        }
+    }
+    let _guard = PingGuard(Arc::clone(state.inner()));
+    tauri::async_runtime::spawn_blocking(move || ping_game_impl(&host))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_recent_clips(
+    state: State<'_, Arc<AppState>>,
+) -> Result<RecentClipsSnapshot, String> {
+    let folder = state
+        .settings
+        .read()
+        .map(|s| s.clips_folder.clone())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || list_recent_clips_impl(&folder, 6))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn copy_clip_image_to_clipboard(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || copy_image_file_to_clipboard(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

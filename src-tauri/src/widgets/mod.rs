@@ -1,6 +1,10 @@
+pub mod audio_mixer;
+pub mod clips;
 pub mod docker;
 pub mod eyedropper;
+pub mod gaming;
 pub mod git;
+pub mod industrial;
 pub mod logs;
 pub mod media;
 pub mod notes;

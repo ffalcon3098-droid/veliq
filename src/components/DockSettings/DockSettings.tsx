@@ -49,10 +49,17 @@ import type {
   DockTheme,
   DockZoneLayout,
   ElementAppearanceConfig,
+  IndustrialTargetDevice,
+  MmoEventPreset,
   MonitorInfo,
   StudioSurface,
   TaskbarStateInfo,
+  WorkspaceKitId,
 } from "../../types/dock";
+import {
+  getWorkspaceKitMeta,
+  isWidgetAllowedInKit,
+} from "../../kits/workspaceKits";
 import {
   DEFAULT_ELEMENT_APPEARANCE,
   resolveEffectiveSurface,
@@ -60,6 +67,7 @@ import {
 import { WIDGET_REGISTRY } from "../../widgets/registry";
 import { AppearanceElementEditor } from "./AppearanceElementEditor";
 import { DockEditorTab } from "./DockEditorTab";
+import { KitSelectorBar } from "./KitSelectorBar";
 
 interface DockSettingsProps {
   settings: DockSettingsType;
@@ -1122,6 +1130,35 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                 parsed.elementAppearance as ElementAppearanceConfig,
             }
           : {}),
+        ...(parsed.activeKit === "builder" ||
+        parsed.activeKit === "industrial" ||
+        parsed.activeKit === "gaming" ||
+        parsed.activeKit === "hybrid"
+          ? { activeKit: parsed.activeKit as WorkspaceKitId }
+          : {}),
+        ...(Array.isArray(parsed.industrialTargets)
+          ? { industrialTargets: parsed.industrialTargets as IndustrialTargetDevice[] }
+          : {}),
+        ...(Array.isArray(parsed.mmoEventSchedule)
+          ? { mmoEventSchedule: parsed.mmoEventSchedule as MmoEventPreset[] }
+          : {}),
+        ...(typeof parsed.gameAutoSleep === "boolean"
+          ? { gameAutoSleep: parsed.gameAutoSleep }
+          : {}),
+        ...(typeof parsed.autoGameKitSwitch === "boolean"
+          ? { autoGameKitSwitch: parsed.autoGameKitSwitch }
+          : {}),
+        ...(Array.isArray(parsed.watchedGameExes)
+          ? {
+              watchedGameExes: parsed.watchedGameExes.filter(
+                (x): x is string => typeof x === "string"
+              ),
+            }
+          : {}),
+        ...(typeof parsed.clipsFolder === "string"
+          ? { clipsFolder: parsed.clipsFolder }
+          : {}),
+        clientPitchMode: false,
         pinnedApps: settings.pinnedApps,
         appFolders: settings.appFolders,
       };
@@ -1188,13 +1225,24 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     [apps]
   );
 
+  const KIT_SPECIAL_WIDGET_IDS = useMemo(
+    () => new Set(["ind_net", "ind_calc", "mmo_events"]),
+    []
+  );
   const devWidgets = useMemo(
     () => WIDGET_REGISTRY.filter((w) => DEV_WIDGET_IDS.has(w.id)),
     []
   );
+  const kitWidgets = useMemo(
+    () => WIDGET_REGISTRY.filter((w) => KIT_SPECIAL_WIDGET_IDS.has(w.id)),
+    [KIT_SPECIAL_WIDGET_IDS]
+  );
   const sysWidgets = useMemo(
-    () => WIDGET_REGISTRY.filter((w) => !DEV_WIDGET_IDS.has(w.id)),
-    []
+    () =>
+      WIDGET_REGISTRY.filter(
+        (w) => !DEV_WIDGET_IDS.has(w.id) && !KIT_SPECIAL_WIDGET_IDS.has(w.id)
+      ),
+    [KIT_SPECIAL_WIDGET_IDS]
   );
 
   const handleJumpSearch = (entry: SearchEntry) => {
@@ -1418,6 +1466,12 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               </span>
             )}
           </div>
+
+          <KitSelectorBar
+            settings={settings}
+            isTurkish={settings.language === "tr"}
+            onUpdate={onUpdate}
+          />
 
           <div className="vstudio-scroll">
             {searchQuery.trim() ? (
@@ -2203,16 +2257,57 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <div className="vstudio-widget-grid">
                         {devWidgets.map((w) => {
                           const enabled = settings.enabledWidgets.includes(w.id);
+                          const allowed = isWidgetAllowedInKit(w.id, settings.activeKit);
                           return (
                             <div
                               key={w.id}
                               className={`vstudio-widget-card ${
                                 enabled ? "is-selected" : ""
-                              }`}
+                              } ${!allowed ? "is-kit-dim" : ""}`}
                             >
                               <div className="vstudio-row-copy">
                                 <strong>{w.label}</strong>
                                 <small>{w.description}</small>
+                                {!allowed && (
+                                  <span className="vstudio-kit-filtered-note">
+                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit (switch to Builder or Hybrid)
+                                  </span>
+                                )}
+                              </div>
+                              <ToggleSwitch
+                                checked={enabled}
+                                onChange={() => toggleWidget(w.id)}
+                                ariaLabel={w.label}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">
+                        Industrial & Gaming Kit Modules
+                      </span>
+                      <div className="vstudio-widget-grid">
+                        {kitWidgets.map((w) => {
+                          const enabled = settings.enabledWidgets.includes(w.id);
+                          const allowed = isWidgetAllowedInKit(w.id, settings.activeKit);
+                          return (
+                            <div
+                              key={w.id}
+                              className={`vstudio-widget-card ${
+                                enabled ? "is-selected" : ""
+                              } ${!allowed ? "is-kit-dim" : ""}`}
+                            >
+                              <div className="vstudio-row-copy">
+                                <strong>{w.label}</strong>
+                                <small>{w.description}</small>
+                                {!allowed && (
+                                  <span className="vstudio-kit-filtered-note">
+                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit (switch kit or use Hybrid)
+                                  </span>
+                                )}
                               </div>
                               <ToggleSwitch
                                 checked={enabled}
@@ -2232,16 +2327,22 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <div className="vstudio-widget-grid">
                         {sysWidgets.map((w) => {
                           const enabled = settings.enabledWidgets.includes(w.id);
+                          const allowed = isWidgetAllowedInKit(w.id, settings.activeKit);
                           return (
                             <div
                               key={w.id}
                               className={`vstudio-widget-card ${
                                 enabled ? "is-selected" : ""
-                              }`}
+                              } ${!allowed ? "is-kit-dim" : ""}`}
                             >
                               <div className="vstudio-row-copy">
                                 <strong>{w.label}</strong>
                                 <small>{w.description}</small>
+                                {!allowed && (
+                                  <span className="vstudio-kit-filtered-note">
+                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit
+                                  </span>
+                                )}
                               </div>
                               <ToggleSwitch
                                 checked={enabled}

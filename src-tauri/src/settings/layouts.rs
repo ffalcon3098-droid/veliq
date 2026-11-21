@@ -37,6 +37,8 @@ pub struct WorkLayout {
     pub theme: Option<String>,
     #[serde(default)]
     pub enabled_widgets: Option<Vec<String>>,
+    #[serde(default)]
+    pub kit_override: Option<String>,
     #[serde(default = "default_switch_mode")]
     pub switch_mode: String,
     #[serde(default)]
@@ -67,6 +69,7 @@ pub struct LayoutProfilePatch {
     pub position: Option<String>,
     pub theme: Option<String>,
     pub enabled_widgets: Option<Vec<String>>,
+    pub kit_override: Option<String>,
     pub switch_mode: Option<String>,
     pub tracked_git_repo: Option<String>,
     pub auto_vibe: Option<bool>,
@@ -299,6 +302,7 @@ fn capture(
         edge_panel_side: settings.edge_panel_side.clone(),
         theme: Some(settings.theme.clone()),
         enabled_widgets: Some(settings.enabled_widgets.clone()),
+        kit_override: Some(settings.active_kit.clone()),
         switch_mode: default_switch_mode(),
         tracked_git_repo: (!repo.is_empty()).then(|| repo.to_string()),
         auto_vibe: false,
@@ -418,6 +422,9 @@ pub fn overwrite_layout(
     updated.auto_vibe = prev.auto_vibe;
     if prev.theme.is_some() {
         updated.theme = prev.theme;
+    }
+    if prev.kit_override.is_some() {
+        updated.kit_override = prev.kit_override;
     }
     file.layouts[index] = updated;
     file.active_id = id.to_string();
@@ -560,6 +567,16 @@ pub fn update_layout_profile(
         let mut probe = settings.clone();
         probe.enabled_widgets = widgets;
         layout.enabled_widgets = Some(probe.sanitized().enabled_widgets);
+    }
+    if let Some(kit) = patch.kit_override {
+        let trimmed = kit.trim();
+        if trimmed.is_empty() {
+            layout.kit_override = None;
+        } else if matches!(trimmed, "builder" | "industrial" | "gaming" | "hybrid") {
+            layout.kit_override = Some(trimmed.to_string());
+        } else {
+            return Err("Geçersiz çalışma kiti".to_string());
+        }
     }
     if let Some(mode) = patch.switch_mode {
         if matches!(mode.as_str(), "keep" | "minimize_others") {
@@ -1086,6 +1103,12 @@ pub fn layout_settings(file: &WorkLayoutFile, id: &str, base: DockSettings) -> R
     if let Some(ref widgets) = layout.enabled_widgets {
         next.enabled_widgets = widgets.clone();
     }
+    if let Some(ref kit) = layout.kit_override {
+        let trimmed = kit.trim();
+        if matches!(trimmed, "builder" | "industrial" | "gaming" | "hybrid") {
+            next.active_kit = trimmed.to_string();
+        }
+    }
     if let Some(ref repo) = layout.tracked_git_repo {
         let trimmed = repo.trim();
         if trimmed.is_empty() {
@@ -1181,6 +1204,7 @@ mod tests {
                 position: Some("left".into()),
                 theme: Some("monolith-hud".into()),
                 enabled_widgets: Some(vec!["agents".into(), "git".into(), "ports".into()]),
+                kit_override: Some("industrial".into()),
                 switch_mode: Some("minimize_others".into()),
                 tracked_git_repo: Some(r"C:\dev\veliq".into()),
                 auto_vibe: Some(true),
@@ -1197,7 +1221,24 @@ mod tests {
             Some(["agents".to_string(), "git".to_string(), "ports".to_string()].as_slice())
         );
         assert_eq!(edited.switch_mode, "minimize_others");
+        assert_eq!(edited.kit_override.as_deref(), Some("industrial"));
         assert!(edited.auto_vibe);
+        let applied_settings = layout_settings(&updated, &id, settings.clone()).unwrap();
+        assert_eq!(applied_settings.active_kit, "industrial");
+
+        // overwrite_layout must preserve per-layout kit_override even when active global kit differs
+        let overwritten = overwrite_layout(
+            &dir,
+            &settings,
+            &id,
+            "Code",
+            r"C:\Apps\code.exe",
+            "a.ts",
+            vec![sample_window("a.ts"), sample_window("b.ts")],
+        )
+        .unwrap();
+        let after_ow = overwritten.layouts.iter().find(|l| l.id == id).unwrap();
+        assert_eq!(after_ow.kit_override.as_deref(), Some("industrial"));
 
         // Removing window 0 clears focus since a.ts was focused and shifts preview 1.png -> 0.png
         write_window_preview(&dir, &id, 1, b"png-1");

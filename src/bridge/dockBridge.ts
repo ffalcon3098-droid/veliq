@@ -3,12 +3,15 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActivationResult,
   AgentCenterSnapshot,
+  AudioMixerSnapshot,
   AuditLogEntry,
   CompanionDeviceInfo,
   CompanionHostStatus,
   DeviceRole,
   DockSettings,
   DockSnapshot,
+  GamePingResult,
+  IndustrialNetworkSnapshot,
   LayoutApplyReport,
   LayoutProfilePatch,
   LayoutWindowPreview,
@@ -24,8 +27,11 @@ import type {
   PromptSnippet,
   ProviderHookStatus,
   QuickNote,
+  RecentClipsSnapshot,
   TaskbarStateInfo,
   WallpaperAccentInfo,
+  WatchdogSnapshotResult,
+  WatchdogStatus,
   WidgetTelemetrySnapshot,
   WorkLayoutFile,
   WorkLayoutNotice,
@@ -304,6 +310,63 @@ export const dockBridge = {
 
   pickScreenColor(): Promise<PickedColor | null> {
     return invoke<PickedColor | null>("pick_screen_color");
+  },
+
+  probeIndustrialNetwork(): Promise<IndustrialNetworkSnapshot> {
+    return invoke<IndustrialNetworkSnapshot>("probe_industrial_network");
+  },
+
+  toggleClientPitchMode(
+    enable: boolean,
+    allowedHwnds: number[]
+  ): Promise<number> {
+    return invoke<number>("toggle_client_pitch_mode", { enable, allowedHwnds });
+  },
+
+  setWatchedGameWindow(
+    hwnd: number | null,
+    title?: string | null
+  ): Promise<WatchdogStatus> {
+    return invoke<WatchdogStatus>("set_watched_game_window", {
+      hwnd,
+      title: title ?? null,
+    });
+  },
+
+  getGamingWatchdogStatus(): Promise<WatchdogStatus> {
+    return invoke<WatchdogStatus>("get_gaming_watchdog_status");
+  },
+
+  captureGamingWatchdogSnapshot(): Promise<WatchdogSnapshotResult> {
+    return invoke<WatchdogSnapshotResult>("capture_gaming_watchdog_snapshot");
+  },
+
+  getAudioMixerSnapshot(): Promise<AudioMixerSnapshot> {
+    return invoke<AudioMixerSnapshot>("get_audio_mixer_snapshot");
+  },
+
+  setAppAudioVolume(pid: number, volume: number): Promise<AudioMixerSnapshot> {
+    return invoke<AudioMixerSnapshot>("set_app_audio_volume", { pid, volume });
+  },
+
+  setAppAudioMute(pid: number, muted: boolean): Promise<AudioMixerSnapshot> {
+    return invoke<AudioMixerSnapshot>("set_app_audio_mute", { pid, muted });
+  },
+
+  setMicMute(muted: boolean): Promise<AudioMixerSnapshot> {
+    return invoke<AudioMixerSnapshot>("set_mic_mute", { muted });
+  },
+
+  pingGameServer(host: string): Promise<GamePingResult> {
+    return invoke<GamePingResult>("ping_game_server", { host });
+  },
+
+  listRecentClips(): Promise<RecentClipsSnapshot> {
+    return invoke<RecentClipsSnapshot>("list_recent_clips");
+  },
+
+  copyClipImageToClipboard(path: string): Promise<void> {
+    return invoke<void>("copy_clip_image_to_clipboard", { path });
   },
 
   dockerAction(

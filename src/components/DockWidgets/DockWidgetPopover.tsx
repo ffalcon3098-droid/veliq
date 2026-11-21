@@ -24,6 +24,8 @@ import type { VibeDebrief } from "../../hooks/useDockState";
 import type {
   ActivePopover,
   AgentCenterSnapshot,
+  AppGroup,
+  DockSettings,
   DockerSnapshot,
   GitHubSnapshot,
   GitWorkspaceStatus,
@@ -41,7 +43,10 @@ import {
   WIDGET_REGISTRY,
   partitionEnabledWidgets,
 } from "../../widgets/registry";
+import { filterWidgetsForKit } from "../../kits/workspaceKits";
 import { AgentCenterPopover } from "./AgentCenterPopover";
+import { GamingPopover } from "./GamingPopover";
+import { IndustrialPopover } from "./IndustrialPopover";
 import { IosControlCenter } from "./IosControlCenter";
 import { NotesBoard } from "../Notes/NotesBoard";
 import { TrayCenter } from "../TrayCenter/TrayCenter";
@@ -49,6 +54,9 @@ import { TrayCenter } from "../TrayCenter/TrayCenter";
 interface DockWidgetPopoverProps {
   activePopover: Exclude<ActivePopover, null>;
   enabledWidgets?: string[];
+  settings?: DockSettings;
+  apps?: AppGroup[];
+  onUpdateSettings?: (next: DockSettings) => Promise<void> | void;
   onSelectPopover?: (popover: ActivePopover) => void;
   agentSnapshot: AgentCenterSnapshot;
   hookStatuses: ProviderHookStatus[];
@@ -137,6 +145,9 @@ function formatTimer(totalSec: number): string {
 export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   activePopover,
   enabledWidgets = [],
+  settings,
+  apps = [],
+  onUpdateSettings,
   onSelectPopover,
   agentSnapshot,
   hookStatuses,
@@ -239,6 +250,9 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     calendar: "Bildirimler",
     notes: "Quick To-Do & Notes",
     pomodoro: "Focus Timer",
+    ind_net: "NIC & PLC Radar",
+    ind_calc: "Eng Calc & Pitch Shield",
+    mmo_events: "MMO Events & Watchdog",
   };
 
   return (
@@ -276,23 +290,34 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       {activePopover === "hub" && (
         <div className="popover-body">
           <div className="agent-list">
-            {(
-              partitionEnabledWidgets(enabledWidgets, 7).overflowDefs.length > 0
-                ? partitionEnabledWidgets(enabledWidgets, 7).overflowDefs
-                : WIDGET_REGISTRY.filter((w) => w.hasPopover)
-            ).map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                className="agent-hook-card"
-                onClick={() =>
-                  onSelectPopover?.(w.id as Exclude<ActivePopover, null>)
-                }
-              >
-                <span className="agent-provider-name">{w.label}</span>
-                <span className="settings-hint">{w.description}</span>
-              </button>
-            ))}
+            {(() => {
+              const allowedEnabled = filterWidgetsForKit(
+                enabledWidgets,
+                settings?.activeKit
+              );
+              const overflow = partitionEnabledWidgets(allowedEnabled, 7).overflowDefs;
+              const items =
+                overflow.length > 0
+                  ? overflow
+                  : WIDGET_REGISTRY.filter(
+                      (w) =>
+                        w.hasPopover &&
+                        filterWidgetsForKit([w.id], settings?.activeKit).length > 0
+                    );
+              return items.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className="agent-hook-card"
+                  onClick={() =>
+                    onSelectPopover?.(w.id as Exclude<ActivePopover, null>)
+                  }
+                >
+                  <span className="agent-provider-name">{w.label}</span>
+                  <span className="settings-hint">{w.description}</span>
+                </button>
+              ));
+            })()}
           </div>
         </div>
       )}
@@ -719,6 +744,34 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       )}
 
+      {(activePopover === "ind_net" || activePopover === "ind_calc") &&
+        settings &&
+        onUpdateSettings && (
+          <IndustrialPopover
+            initialTab={
+              activePopover === "ind_net"
+                ? "radar"
+                : settings.clientPitchMode
+                ? "pitch"
+                : "calc"
+            }
+            settings={settings}
+            apps={apps}
+            onUpdateSettings={onUpdateSettings}
+          />
+        )}
+
+      {activePopover === "mmo_events" && settings && onUpdateSettings && (
+        <GamingPopover
+          settings={settings}
+          apps={apps}
+          snippets={snippets}
+          onUpdateSettings={onUpdateSettings}
+          onAddSnippet={onAddSnippet}
+          onDeleteSnippet={onDeleteSnippet}
+        />
+      )}
+
       {activePopover === "eyedropper" && (
         <div className="popover-body">
           <button
@@ -744,16 +797,34 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
                 <span className="settings-hint">
                   Tailwind ~ {pickedColor.tailwind}
                 </span>
+                {pickedColor.ral && (
+                  <span className="settings-hint ind-ral-line">
+                    {pickedColor.ral}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                className="settings-btn"
-                onClick={() =>
-                  navigator.clipboard?.writeText(pickedColor.hex)
-                }
-              >
-                <Copy size={11} /> HEX
-              </button>
+              <div className="eyedropper-copy-stack">
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() =>
+                    navigator.clipboard?.writeText(pickedColor.hex)
+                  }
+                >
+                  <Copy size={11} /> HEX
+                </button>
+                {pickedColor.ral && (
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() =>
+                      navigator.clipboard?.writeText(pickedColor.ral!)
+                    }
+                  >
+                    <Copy size={11} /> RAL
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

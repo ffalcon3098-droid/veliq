@@ -108,6 +108,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   matchWallpaperAccent: false,
   reducedMotion: false,
   elementAppearance: DEFAULT_ELEMENT_APPEARANCE,
+  activeKit: "builder",
 };
 
 const DEFAULT_PANEL: PanelState = {

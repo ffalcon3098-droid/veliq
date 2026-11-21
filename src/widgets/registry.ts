@@ -128,6 +128,30 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     hasPopover: true,
     priority: 70,
   },
+  {
+    id: "ind_net",
+    label: "NIC & PLC Radar",
+    description: "Active Ethernet/NIC IPv4 & opt-in ICMP/PLC endpoint reachability",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 72,
+  },
+  {
+    id: "ind_calc",
+    label: "Eng Calc & Pitch Shield",
+    description: "Takt/UPH, units, tap drills, pneumatic force & allowlist Pitch Mode",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 74,
+  },
+  {
+    id: "mmo_events",
+    label: "MMO Events & Watchdog",
+    description: "Event/boss countdowns, Zero-Overhead Auto-Sleep & AFK Watchdog",
+    defaultEnabled: false,
+    hasPopover: true,
+    priority: 76,
+  },
 ];
 
 export interface PartitionedWidgets {

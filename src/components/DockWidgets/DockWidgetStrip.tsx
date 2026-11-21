@@ -1,21 +1,25 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bluetooth,
   Bot,
+  Calculator,
   Cloud,
   CloudRain,
   Container,
   FileWarning,
   GitBranch,
   Layers,
+  Network,
   Pause,
   Pipette,
   Play,
   Radio,
+  ShieldCheck,
   SkipBack,
   SkipForward,
   Sparkles,
   Sun,
+  Swords,
   TerminalSquare,
   Timer,
   Volume2,
@@ -32,10 +36,15 @@ import type {
   GitHubSnapshot,
   GitWorkspaceStatus,
   LogTailSnapshot,
+  MmoEventPreset,
   PortsSnapshot,
   SystemMetrics,
   WeatherSnapshot,
 } from "../../types/dock";
+import {
+  computeUpcomingMmoEvents,
+  formatMmoCountdown,
+} from "../../kits/mmoSchedule";
 import { partitionEnabledWidgets } from "../../widgets/registry";
 
 interface DockWidgetStripProps {
@@ -55,6 +64,8 @@ interface DockWidgetStripProps {
   pomodoroRunning: boolean;
   vibeActive: boolean;
   vibeSeconds: number;
+  clientPitchMode?: boolean;
+  mmoEventSchedule?: MmoEventPreset[];
   openNotesCount: number;
   latestNoteText?: string | null;
   onOpenAgentCenter: () => void;
@@ -137,6 +148,8 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
   pomodoroRunning,
   vibeActive,
   vibeSeconds,
+  clientPitchMode = false,
+  mmoEventSchedule = [],
   openNotesCount,
   latestNoteText,
   onOpenAgentCenter,
@@ -153,9 +166,23 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         ? enabledWidgets.filter((id) => id !== "agents")
         : enabledWidgets;
 
+  const hasMmoWidget =
+    effectiveIds.includes("mmo_events") && mmoEventSchedule.length > 0;
+  const [mmoNowMs, setMmoNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!hasMmoWidget) return;
+    setMmoNowMs(Date.now());
+    const id = window.setInterval(() => setMmoNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [hasMmoWidget]);
+
   if (effectiveIds.length === 0) return null;
 
   const { inlineIds, overflowDefs } = partitionEnabledWidgets(effectiveIds, 7);
+  const nextMmo = hasMmoWidget
+    ? computeUpcomingMmoEvents(mmoEventSchedule, new Date(mmoNowMs))[0] ?? null
+    : null;
 
   const totalAgents = Math.max(
     agentSessions.length,
@@ -308,6 +335,77 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             {git?.isGitRepo
               ? `${git.branch}${git.dirtyCount > 0 ? ` ~${git.dirtyCount}` : ""}`
               : "Git"}
+          </span>
+        </button>
+        );
+      case "ind_net":
+        return (
+        <button
+          type="button"
+          className={`widget-pill ${
+            activePopover === "ind_net" ? "is-active" : ""
+          }`}
+          onClick={() =>
+            onTogglePopover(activePopover === "ind_net" ? null : "ind_net")
+          }
+          title="NIC & PLC Radar"
+        >
+          <Network size={13} className="widget-accent-cyan" />
+          <span className="widget-mono-val">PLC</span>
+        </button>
+        );
+      case "ind_calc":
+        return (
+        <button
+          type="button"
+          className={`widget-pill ${
+            activePopover === "ind_calc" ? "is-active" : ""
+          } ${clientPitchMode ? "is-pitch-active" : ""}`}
+          onClick={() =>
+            onTogglePopover(activePopover === "ind_calc" ? null : "ind_calc")
+          }
+          title={
+            clientPitchMode
+              ? "Pitch Shield Active — Click to manage or restore"
+              : "Eng Calc & Pitch Shield"
+          }
+        >
+          {clientPitchMode ? (
+            <ShieldCheck size={13} className="widget-accent-green" />
+          ) : (
+            <Calculator size={13} className="widget-accent-amber" />
+          )}
+          <span className="widget-mono-val">
+            {clientPitchMode ? "Pitch" : "Eng"}
+          </span>
+        </button>
+        );
+      case "mmo_events":
+        return (
+        <button
+          type="button"
+          className={`widget-pill ${
+            activePopover === "mmo_events" ? "is-active" : ""
+          } ${nextMmo?.isSoon ? "is-mmo-soon" : ""}`}
+          onClick={() =>
+            onTogglePopover(activePopover === "mmo_events" ? null : "mmo_events")
+          }
+          title={
+            nextMmo
+              ? `${nextMmo.event.name} @ ${nextMmo.nextTime} (${formatMmoCountdown(nextMmo.remainingSec)})`
+              : "MMO Events & AFK Watchdog"
+          }
+        >
+          <Swords
+            size={13}
+            className={
+              nextMmo?.isSoon ? "widget-accent-amber" : "widget-accent-purple"
+            }
+          />
+          <span className="widget-mono-val">
+            {nextMmo
+              ? `${nextMmo.event.name} ${formatMmoCountdown(nextMmo.remainingSec, true)}`
+              : "Events"}
           </span>
         </button>
         );

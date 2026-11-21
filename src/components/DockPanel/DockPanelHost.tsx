@@ -156,6 +156,9 @@ export const DockPanelHost: React.FC = () => {
         <DockWidgetPopover
           activePopover={activePopover}
           enabledWidgets={settings.enabledWidgets}
+          settings={settings}
+          apps={snapshot.apps}
+          onUpdateSettings={updateSettings}
           onSelectPopover={setActivePopover}
           agentSnapshot={agentSnapshot}
           hookStatuses={hookStatuses}

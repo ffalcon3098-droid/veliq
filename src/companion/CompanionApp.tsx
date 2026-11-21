@@ -10,24 +10,31 @@ import {
   GitBranch,
   Grid,
   Mic,
+  MicOff,
   Plus,
   RefreshCw,
   ShieldAlert,
+  Sliders,
   Smartphone,
   Square,
   Tablet,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   X,
 } from "lucide-react";
 import type {
   AgentCenterSnapshot,
+  AudioMixerSnapshot,
   AuditLogEntry,
   CompanionDeviceInfo,
   DeviceRole,
   MacroExecResult,
   MacroTileConfig,
+  WatchdogSnapshotResult,
   WidgetTelemetrySnapshot,
+  WorkspaceKitId,
 } from "../types/dock";
 import { QaCanvas } from "./qaCanvas";
 
@@ -36,6 +43,7 @@ type CompanionMode = "now" | "do" | "note";
 export interface CompanionSnapshotPayload {
   hostName: string;
   version: string;
+  activeKit?: WorkspaceKitId | string;
   device: CompanionDeviceInfo;
   agents: AgentCenterSnapshot;
   telemetry: WidgetTelemetrySnapshot;
@@ -118,6 +126,106 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
 
   // Interaction states
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>("");
+  const [watchdogSnap, setWatchdogSnap] = useState<WatchdogSnapshotResult | null>(null);
+  const [watchdogBusy, setWatchdogBusy] = useState(false);
+  const [audioMixer, setAudioMixer] = useState<AudioMixerSnapshot | null>(null);
+  const [audioBusy, setAudioBusy] = useState(false);
+
+  const handleFetchWatchdogSnapshot = async () => {
+    if (demoSnapshot || !token) return;
+    setWatchdogBusy(true);
+    try {
+      const res = await fetch("/api/companion/window-snapshot", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setBanner(body.error ?? `Watchdog snapshot unavailable (${res.status})`);
+        return;
+      }
+      const data = (await res.json()) as WatchdogSnapshotResult;
+      setWatchdogSnap(data);
+      if (
+        data.status.state === "hung" ||
+        data.status.state === "closed" ||
+        (data.staticStreak ?? 0) >= 3
+      ) {
+        try {
+          navigator.vibrate?.([200, 100, 200]);
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      setBanner("Could not reach host for window snapshot.");
+    } finally {
+      setWatchdogBusy(false);
+    }
+  };
+
+  const handleFetchAudioMixer = async () => {
+    if (demoSnapshot || !token) return;
+    setAudioBusy(true);
+    try {
+      const res = await fetch("/api/companion/audio", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setAudioMixer((await res.json()) as AudioMixerSnapshot);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAudioBusy(false);
+    }
+  };
+
+  const handleCompanionAppAudio = async (
+    pid: number,
+    patch: { volume?: number; muted?: boolean }
+  ) => {
+    if (demoSnapshot || !token) return;
+    try {
+      const res = await fetch("/api/companion/audio/app", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ pid, ...patch }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setBanner(b.error ?? `Audio control blocked (${res.status})`);
+        return;
+      }
+      setAudioMixer((await res.json()) as AudioMixerSnapshot);
+    } catch {
+      setBanner("Audio update failed.");
+    }
+  };
+
+  const handleCompanionMicToggle = async () => {
+    if (demoSnapshot || !token || !audioMixer) return;
+    try {
+      const res = await fetch("/api/companion/audio/mic", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ muted: !audioMixer.micMuted }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setBanner(b.error ?? `Mic mute blocked (${res.status})`);
+        return;
+      }
+      setAudioMixer((await res.json()) as AudioMixerSnapshot);
+    } catch {
+      setBanner("Mic mute update failed.");
+    }
+  };
   const [taskInput, setTaskInput] = useState("");
   const [voiceListening, setVoiceListening] = useState(false);
   const [confirmMacro, setConfirmMacro] = useState<MacroTileConfig | null>(null);
@@ -591,6 +699,7 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
           <strong>veliq. Companion · {snapshot?.hostName ?? "Host"}</strong>
           <span className="cmp-muted">
             {snapshot?.device.name ?? "Device"} ({snapshot?.device.role ?? "..."})
+            {snapshot?.activeKit ? ` · ${snapshot.activeKit.toUpperCase()} KIT` : ""}
           </span>
         </div>
         <div className="cmp-row-gap">
@@ -635,6 +744,110 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
 
       {mode === "now" && (
         <div className="cmp-grid-desk">
+          {(snapshot?.activeKit === "gaming" || snapshot?.activeKit === "hybrid") && (
+            <section className="cmp-card">
+              <div className="cmp-card-head">
+                <span className="cmp-card-title">
+                  AFK Window Watchdog ({watchdogSnap?.status.state.toUpperCase() ?? "OPT-IN"})
+                </span>
+                <button
+                  type="button"
+                  className="cmp-btn"
+                  disabled={watchdogBusy || Boolean(demoSnapshot)}
+                  onClick={() => void handleFetchWatchdogSnapshot()}
+                >
+                  <RefreshCw size={12} /> Snapshot
+                </button>
+              </div>
+              <span className="cmp-muted">
+                {watchdogSnap?.status.watchedTitle
+                  ? `${watchdogSnap.status.watchedTitle} · ${
+                      watchdogSnap.status.gameAutoSleepActive
+                        ? "Auto-Sleep Active"
+                        : "Desktop Active"
+                    }${
+                      (watchdogSnap.staticStreak ?? 0) >= 3
+                        ? ` · ⚠ Static (${watchdogSnap.staticStreak}x)`
+                        : ""
+                    }`
+                  : "Opt in to a watched window on desktop to view rate-limited snapshots."}
+              </span>
+              {watchdogSnap?.imageDataUrl && (
+                <img
+                  src={watchdogSnap.imageDataUrl}
+                  alt="Watched game window snapshot"
+                  style={{
+                    width: "100%",
+                    maxHeight: 190,
+                    objectFit: "contain",
+                    borderRadius: 10,
+                    background: "#090b10",
+                  }}
+                />
+              )}
+            </section>
+          )}
+          {(snapshot?.activeKit === "gaming" || snapshot?.activeKit === "hybrid") && (
+            <section className="cmp-card">
+              <div className="cmp-card-head">
+                <span className="cmp-card-title">
+                  <Sliders size={14} /> Stream Deck Audio Mixer
+                </span>
+                <div className="cmp-row-gap">
+                  <button
+                    type="button"
+                    className={`cmp-btn ${audioMixer?.micMuted ? "cmp-btn-danger" : ""}`}
+                    disabled={Boolean(demoSnapshot) || !audioMixer?.micAvailable}
+                    onClick={() => void handleCompanionMicToggle()}
+                  >
+                    {audioMixer?.micMuted ? <MicOff size={12} /> : <Mic size={12} />}
+                    {audioMixer?.micMuted ? "Mic Off" : "Mic On"}
+                  </button>
+                  <button
+                    type="button"
+                    className="cmp-btn"
+                    disabled={audioBusy || Boolean(demoSnapshot)}
+                    onClick={() => void handleFetchAudioMixer()}
+                  >
+                    <RefreshCw size={12} /> Sync
+                  </button>
+                </div>
+              </div>
+              {!audioMixer ? (
+                <span className="cmp-muted">
+                  Tap Sync to control Discord, Spotify &amp; game volume from your phone without Alt-Tab.
+                </span>
+              ) : audioMixer.sessions.length === 0 ? (
+                <span className="cmp-muted">No active desktop audio apps right now.</span>
+              ) : (
+                audioMixer.sessions.map((s) => (
+                  <div key={s.pid} className="cmp-session-item">
+                    <div className="cmp-card-head">
+                      <strong>{s.appName}</strong>
+                      <button
+                        type="button"
+                        className="cmp-btn"
+                        onClick={() => void handleCompanionAppAudio(s.pid, { muted: !s.muted })}
+                      >
+                        {s.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                        {s.muted ? "Muted" : `${s.volumePercent}%`}
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={s.volumePercent}
+                      style={{ width: "100%" }}
+                      onChange={(e) =>
+                        void handleCompanionAppAudio(s.pid, { volume: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                ))
+              )}
+            </section>
+          )}
           <section className="cmp-card">
             <div className="cmp-card-head">
               <span className="cmp-card-title">

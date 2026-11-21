@@ -97,6 +97,7 @@ impl Drop for WsActiveGuard {
 pub struct CompanionSnapshotPayload {
     pub host_name: String,
     pub version: String,
+    pub active_kit: String,
     pub device: CompanionDeviceInfo,
     pub agents: AgentCenterSnapshot,
     pub telemetry: WidgetTelemetrySnapshot,
@@ -177,6 +178,20 @@ fn default_true_flag() -> bool {
     true
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAppAudioBody {
+    pub pid: u32,
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionMicBody {
+    pub muted: bool,
+}
+
 pub fn build_router(state: CompanionServerState) -> Router {
     Router::new()
         .route("/", get(serve_companion_index))
@@ -185,6 +200,10 @@ pub fn build_router(state: CompanionServerState) -> Router {
         .route("/api/pair/request", post(handle_pair_request))
         .route("/api/pair/status/:req_id", get(handle_pair_status))
         .route("/api/snapshot", get(handle_get_snapshot))
+        .route("/api/companion/window-snapshot", get(handle_get_window_snapshot))
+        .route("/api/companion/audio", get(handle_get_audio_mixer))
+        .route("/api/companion/audio/app", post(handle_set_app_audio))
+        .route("/api/companion/audio/mic", post(handle_set_mic_mute))
         .route("/api/tasks", post(handle_create_task))
         .route("/api/tasks/:id/toggle", post(handle_toggle_task))
         .route("/api/approvals/:id/decide", post(handle_decide_approval))
@@ -421,10 +440,17 @@ fn build_companion_snapshot(
     let macros = state.app_state.agent_store.list_macros()?;
     let recent_audit = state.app_state.agent_store.list_audit_logs(25)?;
     let host_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows Host".into());
+    let active_kit = state
+        .app_state
+        .settings
+        .read()
+        .map(|s| s.active_kit.clone())
+        .unwrap_or_else(|_| "builder".to_string());
 
     Ok(CompanionSnapshotPayload {
         host_name,
-        version: "0.2.0".into(),
+        version: "0.3.0".into(),
+        active_kit,
         device,
         agents,
         telemetry,
@@ -444,6 +470,202 @@ async fn handle_get_snapshot(
     match build_companion_snapshot(&state, device) {
         Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn handle_get_window_snapshot(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    let watched = state
+        .app_state
+        .watched_game_hwnd
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let Some((hwnd, title)) = watched else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "No watched window opted in on desktop" })),
+        )
+            .into_response();
+    };
+    {
+        let mut last = state
+            .app_state
+            .last_watchdog_capture
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(prev) = *last {
+            if prev.elapsed() < std::time::Duration::from_secs(3) {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "error": "Window snapshot rate-limited (wait 3s)" })),
+                )
+                    .into_response();
+            }
+        }
+        *last = Some(Instant::now());
+    }
+    let game_auto_sleep = state
+        .app_state
+        .settings
+        .read()
+        .map(|s| s.game_auto_sleep)
+        .unwrap_or(true);
+    let is_fullscreen = state
+        .app_state
+        .any_fullscreen_active
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || state
+            .app_state
+            .is_fullscreen_hidden
+            .load(std::sync::atomic::Ordering::Relaxed);
+    let store = Arc::clone(&state.app_state.agent_store);
+    let app_state_arc = Arc::clone(&state.app_state);
+    let device_id = device.id.clone();
+    let prev_frame = state
+        .app_state
+        .watchdog_frame_state
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+    match tokio::task::spawn_blocking(move || {
+        let (res, next_frame) = crate::widgets::gaming::capture_watched_window_snapshot(
+            Some(hwnd),
+            Some(title),
+            game_auto_sleep,
+            is_fullscreen,
+            prev_frame,
+        );
+        if let Ok(mut guard) = app_state_arc.watchdog_frame_state.lock() {
+            *guard = next_frame;
+        }
+        store.record_audit(
+            "companion",
+            Some(&device_id),
+            "window:snapshot",
+            None,
+            &res.status.state,
+        );
+        res
+    })
+    .await
+    {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_get_audio_mixer(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    if let Err(resp) = auth_device(&headers, &state) {
+        return resp;
+    }
+    match tokio::task::spawn_blocking(crate::widgets::audio_mixer::get_audio_mixer_snapshot).await {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_set_app_audio(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<CompanionAppAudioBody>,
+) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !matches!(device.role, DeviceRole::MacroRunner | DeviceRole::Approver) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Audio control requires Macro Runner or Approver role" })),
+        )
+            .into_response();
+    }
+    let store = Arc::clone(&state.app_state.agent_store);
+    let device_id = device.id.clone();
+    match tokio::task::spawn_blocking(move || -> Result<_, String> {
+        if let Some(vol) = body.volume {
+            crate::widgets::audio_mixer::set_app_session_volume(body.pid, vol)?;
+        }
+        if let Some(muted) = body.muted {
+            crate::widgets::audio_mixer::set_app_session_mute(body.pid, muted)?;
+        }
+        store.record_audit("companion", Some(&device_id), "audio:app", None, "updated");
+        Ok(crate::widgets::audio_mixer::get_audio_mixer_snapshot())
+    })
+    .await
+    {
+        Ok(Ok(snap)) => (StatusCode::OK, Json(snap)).into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_set_mic_mute(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<CompanionMicBody>,
+) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !matches!(device.role, DeviceRole::MacroRunner | DeviceRole::Approver) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Mic mute requires Macro Runner or Approver role" })),
+        )
+            .into_response();
+    }
+    let store = Arc::clone(&state.app_state.agent_store);
+    let device_id = device.id.clone();
+    match tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let _ = crate::widgets::audio_mixer::set_mic_mute(body.muted)?;
+        store.record_audit(
+            "companion",
+            Some(&device_id),
+            "audio:mic",
+            None,
+            if body.muted { "muted" } else { "unmuted" },
+        );
+        Ok(crate::widgets::audio_mixer::get_audio_mixer_snapshot())
+    })
+    .await
+    {
+        Ok(Ok(snap)) => (StatusCode::OK, Json(snap)).into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -1138,9 +1360,17 @@ mod tests {
             tracker: Mutex::new(None),
             sync_queued: AtomicBool::new(false),
             is_fullscreen_hidden: AtomicBool::new(false),
+            any_fullscreen_active: AtomicBool::new(false),
+            industrial_probe_busy: AtomicBool::new(false),
             composition_enabled: AtomicBool::new(false),
             appbar_registered: AtomicBool::new(false),
             vibe_hidden_hwnds: Mutex::new(Vec::new()),
+            pitch_hidden_hwnds: Mutex::new(Vec::new()),
+            watched_game_hwnd: Mutex::new(None),
+            last_watchdog_capture: Mutex::new(None),
+            watchdog_frame_state: Mutex::new(None),
+            previous_kit_before_game: Mutex::new(None),
+            ping_probe_busy: AtomicBool::new(false),
         });
         let (ws_tx, _) = broadcast::channel(16);
         (
@@ -1379,5 +1609,74 @@ mod tests {
         // 5. Valid approval succeeds once (200), immediate replay gets 409 Conflict
         assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body.clone())).await, 200);
         assert_eq!(http_req(addr, "POST", &url, Some(apr_tok), None, Some(body)).await, 409);
+    }
+
+    #[tokio::test]
+    async fn router_enforces_window_snapshot_auth_opt_in_rate_limit_and_audit() {
+        let (srv_state, _ws) = test_server_state(false);
+        let store = &srv_state.app_state.agent_store;
+        let tok = "vq_watchdog_tok_123456";
+        let dev = store
+            .add_device("dev-watch", "Phone", "phone", DeviceRole::ReadOnly, tok)
+            .unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = build_router(srv_state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // 1. Unauthenticated -> 401
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/window-snapshot", None, None, None).await,
+            401
+        );
+
+        // 2. Authenticated without desktop opt-in -> 409 Conflict
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/window-snapshot", Some(tok), None, None).await,
+            409
+        );
+
+        // 3. Opt in to a watched window -> 200 OK, immediate retry -> 429 Too Many Requests
+        *srv_state.app_state.watched_game_hwnd.lock().unwrap() =
+            Some((12345, "Test Game".to_string()));
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/window-snapshot", Some(tok), None, None).await,
+            200
+        );
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/window-snapshot", Some(tok), None, None).await,
+            429
+        );
+
+        // 4. Audit trail recorded the snapshot request
+        let audits = store.list_audit_logs(10).unwrap();
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "window:snapshot" && a.device_id.as_deref() == Some(dev.id.as_str())));
+
+        // 5. Companion audio mixer requires auth, and mutations block ReadOnly (403)
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/audio", None, None, None).await,
+            401
+        );
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/audio", Some(tok), None, None).await,
+            200
+        );
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/companion/audio/mic",
+                Some(tok),
+                None,
+                Some(json!({ "muted": true })),
+            )
+            .await,
+            403
+        );
     }
 }
