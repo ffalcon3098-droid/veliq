@@ -1,29 +1,60 @@
 use serde::{Deserialize, Serialize};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
+use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::Devices::Bluetooth::{
     BluetoothFindFirstRadio, BluetoothFindRadioClose, BluetoothIsConnectable,
     BLUETOOTH_FIND_RADIO_PARAMS,
 };
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_HWNDNEXT,
-    WM_APPCOMMAND,
+use windows::Win32::Devices::Display::{
+    DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
+};
+use windows::Win32::Foundation::{BOOL, CloseHandle, FILETIME, HANDLE, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Power::{
     GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetSystemTimes};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY,
-    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_HWNDNEXT,
+    WM_APPCOMMAND,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+static LATEST_WMI_BRIGHTNESS: AtomicI32 = AtomicI32::new(-1);
+static WMI_WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct MtaComGuard(bool);
+
+impl MtaComGuard {
+    fn init() -> Self {
+        // SAFETY: Initializes COM for calling thread; balances CoUninitialize only when S_OK/S_FALSE.
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Self(hr.is_ok())
+    }
+}
+
+impl Drop for MtaComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: Matches successful CoInitializeEx on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +69,37 @@ pub struct SystemMetrics {
     pub wifi_connected: bool,
     pub wifi_ssid: Option<String>,
     pub bluetooth_enabled: bool,
+    #[serde(default = "default_volume")]
+    pub volume_percent: u8,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default = "default_brightness")]
+    pub brightness_percent: u8,
+    #[serde(default)]
+    pub brightness_supported: bool,
+}
+
+fn default_volume() -> u8 {
+    75
+}
+
+fn default_brightness() -> u8 {
+    80
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickControlsState {
+    pub volume_percent: u8,
+    pub is_muted: bool,
+    pub brightness_percent: u8,
+    pub brightness_supported: bool,
+    pub wifi_connected: bool,
+    pub wifi_ssid: Option<String>,
+    pub bluetooth_enabled: bool,
+    pub is_laptop: bool,
+    pub battery_percent: Option<u8>,
+    pub is_charging: bool,
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +112,8 @@ pub struct SystemTelemetrySampler {
     cached_wifi_connected: bool,
     cached_wifi_ssid: Option<String>,
     cached_bt_enabled: bool,
+    cached_brightness: u8,
+    cached_brightness_supported: bool,
 }
 
 impl SystemTelemetrySampler {
@@ -62,6 +126,7 @@ impl SystemTelemetrySampler {
         let (ram_used_gb, ram_total_gb, ram_percent) = sample_memory();
         let (battery_percent, is_charging) = sample_battery();
         let is_laptop = detect_is_laptop(battery_percent);
+        let (volume_percent, is_muted) = read_master_volume();
 
         let should_probe_net = self
             .last_net_probe
@@ -72,6 +137,9 @@ impl SystemTelemetrySampler {
             self.cached_wifi_connected = wifi_ok;
             self.cached_wifi_ssid = ssid;
             self.cached_bt_enabled = probe_bluetooth_status();
+            let (br_pct, br_ok) = probe_display_brightness();
+            self.cached_brightness = br_pct;
+            self.cached_brightness_supported = br_ok;
             self.last_net_probe = Some(Instant::now());
         }
 
@@ -86,6 +154,10 @@ impl SystemTelemetrySampler {
             wifi_connected: self.cached_wifi_connected,
             wifi_ssid: self.cached_wifi_ssid.clone(),
             bluetooth_enabled: self.cached_bt_enabled,
+            volume_percent,
+            is_muted,
+            brightness_percent: self.cached_brightness,
+            brightness_supported: self.cached_brightness_supported,
         }
     }
 
@@ -313,6 +385,298 @@ pub fn send_media_key(action: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn get_audio_endpoint() -> Option<IAudioEndpointVolume> {
+    // SAFETY: Activates default render endpoint volume COM interface cleanly.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .ok()?;
+        device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+    }
+}
+
+pub fn read_master_volume() -> (u8, bool) {
+    let _com = MtaComGuard::init();
+    let Some(ep) = get_audio_endpoint() else {
+        return (75, false);
+    };
+    // SAFETY: Valid COM pointer from get_audio_endpoint.
+    unsafe {
+        let scalar = ep.GetMasterVolumeLevelScalar().unwrap_or(0.75);
+        let muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+        let pct = (scalar * 100.0).round().clamp(0.0, 100.0) as u8;
+        (pct, muted)
+    }
+}
+
+pub fn set_master_volume(percent: u8) -> Result<u8, String> {
+    let _com = MtaComGuard::init();
+    let clamped = percent.min(100);
+    let ep = get_audio_endpoint().ok_or_else(|| "No default audio output device.".to_string())?;
+    // SAFETY: Sets scalar volume level and updates mute state cleanly.
+    unsafe {
+        ep.SetMasterVolumeLevelScalar((clamped as f32) / 100.0, std::ptr::null())
+            .map_err(|e| format!("Failed to set volume: {e}"))?;
+        let _ = ep.SetMute(BOOL::from(clamped == 0), std::ptr::null());
+    }
+    Ok(clamped)
+}
+
+pub fn set_master_muted(muted: bool) -> Result<bool, String> {
+    let _com = MtaComGuard::init();
+    let ep = get_audio_endpoint().ok_or_else(|| "No default audio output device.".to_string())?;
+    // SAFETY: Toggles mute on default audio render endpoint.
+    unsafe {
+        ep.SetMute(BOOL::from(muted), std::ptr::null())
+            .map_err(|e| format!("Failed to toggle mute: {e}"))?;
+    }
+    Ok(muted)
+}
+
+fn collect_hmonitors() -> Vec<HMONITOR> {
+    let mut list: Vec<HMONITOR> = Vec::new();
+    unsafe extern "system" fn enum_proc(
+        hm: HMONITOR,
+        _hdc: HDC,
+        _rc: *mut RECT,
+        lp: LPARAM,
+    ) -> BOOL {
+        let out = &mut *(lp.0 as *mut Vec<HMONITOR>);
+        out.push(hm);
+        BOOL(1)
+    }
+    // SAFETY: `list` outlives synchronous EnumDisplayMonitors call.
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC(std::ptr::null_mut()),
+            None,
+            Some(enum_proc),
+            LPARAM(&mut list as *mut Vec<HMONITOR> as isize),
+        );
+    }
+    list
+}
+
+fn probe_ddc_brightness() -> Option<u8> {
+    for hm in collect_hmonitors() {
+        let mut count: u32 = 0;
+        // SAFETY: Queries physical monitor handles for HMONITOR and destroys them unconditionally.
+        unsafe {
+            if GetNumberOfPhysicalMonitorsFromHMONITOR(hm, &mut count).is_err() || count == 0 {
+                continue;
+            }
+            let mut phys = vec![PHYSICAL_MONITOR::default(); count as usize];
+            if GetPhysicalMonitorsFromHMONITOR(hm, &mut phys).is_err() {
+                continue;
+            }
+            let mut found: Option<u8> = None;
+            for pm in &phys {
+                let mut min_b: u32 = 0;
+                let mut cur_b: u32 = 0;
+                let mut max_b: u32 = 0;
+                if GetMonitorBrightness(pm.hPhysicalMonitor, &mut min_b, &mut cur_b, &mut max_b)
+                    != 0
+                    && max_b > min_b
+                {
+                    let pct = (((cur_b.saturating_sub(min_b)) as f64)
+                        / ((max_b - min_b) as f64)
+                        * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
+                    found = Some(pct);
+                    break;
+                }
+            }
+            let _ = DestroyPhysicalMonitors(&phys);
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
+}
+
+fn set_ddc_brightness(percent: u8) -> bool {
+    let mut applied = false;
+    for hm in collect_hmonitors() {
+        let mut count: u32 = 0;
+        // SAFETY: Sets DDC/CI brightness on supported monitors and cleans up handles.
+        unsafe {
+            if GetNumberOfPhysicalMonitorsFromHMONITOR(hm, &mut count).is_err() || count == 0 {
+                continue;
+            }
+            let mut phys = vec![PHYSICAL_MONITOR::default(); count as usize];
+            if GetPhysicalMonitorsFromHMONITOR(hm, &mut phys).is_err() {
+                continue;
+            }
+            for pm in &phys {
+                let mut min_b: u32 = 0;
+                let mut cur_b: u32 = 0;
+                let mut max_b: u32 = 0;
+                if GetMonitorBrightness(pm.hPhysicalMonitor, &mut min_b, &mut cur_b, &mut max_b)
+                    != 0
+                    && max_b > min_b
+                {
+                    let target = min_b
+                        + (((percent as f64) / 100.0) * ((max_b - min_b) as f64)).round() as u32;
+                    if SetMonitorBrightness(pm.hPhysicalMonitor, target.clamp(min_b, max_b)) != 0 {
+                        applied = true;
+                    }
+                }
+            }
+            let _ = DestroyPhysicalMonitors(&phys);
+        }
+    }
+    applied
+}
+
+fn probe_wmi_brightness() -> Option<u8> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty CurrentBrightness)",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    txt.parse::<u8>().ok().map(|v| v.min(100))
+}
+
+pub fn probe_display_brightness() -> (u8, bool) {
+    if let Some(v) = probe_ddc_brightness() {
+        return (v, true);
+    }
+    if let Some(v) = probe_wmi_brightness() {
+        return (v, true);
+    }
+    (80, false)
+}
+
+pub fn set_display_brightness(percent: u8) -> Result<u8, String> {
+    let clamped = percent.min(100);
+    if set_ddc_brightness(clamped) {
+        return Ok(clamped);
+    }
+    let (_, is_chg) = sample_battery();
+    let _ = is_chg;
+    // Queue coalesced WMI update for laptop internal panels (latest drag value wins).
+    LATEST_WMI_BRIGHTNESS.store(clamped as i32, Ordering::SeqCst);
+    if WMI_WORKER_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        std::thread::Builder::new()
+            .name("wmi-brightness".to_string())
+            .spawn(|| {
+                loop {
+                    let next = LATEST_WMI_BRIGHTNESS.swap(-1, Ordering::SeqCst);
+                    if next < 0 {
+                        WMI_WORKER_ACTIVE.store(false, Ordering::SeqCst);
+                        // Re-check once after clearing active flag to avoid losing a concurrent store.
+                        if LATEST_WMI_BRIGHTNESS.load(Ordering::SeqCst) >= 0
+                            && WMI_WORKER_ACTIVE
+                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                                .is_ok()
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    let cmd = format!(
+                        "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1; if ($m) {{ $null = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={next}}} }}"
+                    );
+                    let _ = Command::new("powershell")
+                        .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                }
+            })
+            .ok();
+    }
+    Ok(clamped)
+}
+
+pub fn toggle_system_radio(kind: &str, enabled: bool) -> Result<bool, String> {
+    let _com = MtaComGuard::init();
+    let target_kind = match kind {
+        "wifi" => RadioKind::WiFi,
+        "bluetooth" => RadioKind::Bluetooth,
+        _ => return Err(format!("Unsupported radio kind: {kind}")),
+    };
+
+    if let Ok(access_op) = Radio::RequestAccessAsync() {
+        if let Ok(access) = access_op.get() {
+            if access == RadioAccessStatus::DeniedByUser || access == RadioAccessStatus::DeniedBySystem {
+                return Err("Windows denied radio control access. Open Windows Quick Settings instead.".into());
+            }
+        }
+    }
+
+    let radios = Radio::GetRadiosAsync()
+        .map_err(|e| format!("Cannot enumerate Windows radios: {e}"))?
+        .get()
+        .map_err(|e| format!("Cannot read Windows radios: {e}"))?;
+
+    let count = radios.Size().unwrap_or(0);
+    let desired = if enabled {
+        RadioState::On
+    } else {
+        RadioState::Off
+    };
+    let mut toggled = false;
+    for i in 0..count {
+        let Ok(radio) = radios.GetAt(i) else {
+            continue;
+        };
+        if radio.Kind().ok() == Some(target_kind) {
+            let status = radio
+                .SetStateAsync(desired)
+                .map_err(|e| format!("Failed to change radio state: {e}"))?
+                .get()
+                .map_err(|e| format!("Failed waiting for radio change: {e}"))?;
+            if status == RadioAccessStatus::Allowed {
+                toggled = true;
+            } else {
+                return Err(format!("Windows rejected radio toggle ({status:?})."));
+            }
+        }
+    }
+
+    if !toggled {
+        return Err(format!("No controllable {kind} adapter was found."));
+    }
+    Ok(enabled)
+}
+
+pub fn snapshot_quick_controls() -> QuickControlsState {
+    let (volume_percent, is_muted) = read_master_volume();
+    let (brightness_percent, brightness_supported) = probe_display_brightness();
+    let (wifi_connected, wifi_ssid) = probe_wifi_status();
+    let bluetooth_enabled = probe_bluetooth_status();
+    let (battery_percent, is_charging) = sample_battery();
+    let is_laptop = detect_is_laptop(battery_percent);
+    QuickControlsState {
+        volume_percent,
+        is_muted,
+        brightness_percent,
+        brightness_supported,
+        wifi_connected,
+        wifi_ssid,
+        bluetooth_enabled,
+        is_laptop,
+        battery_percent,
+        is_charging,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +690,10 @@ mod tests {
         assert!(metrics.ram_total_gb > 0.5, "Expected valid total RAM");
         assert!(metrics.ram_percent >= 0.0 && metrics.ram_percent <= 100.0);
         assert!(metrics.cpu_percent >= 0.0 && metrics.cpu_percent <= 100.0);
+        assert!(metrics.volume_percent <= 100);
+        assert!(metrics.brightness_percent <= 100);
+        let qc = snapshot_quick_controls();
+        assert!(qc.volume_percent <= 100);
+        assert!(qc.brightness_percent <= 100);
     }
 }

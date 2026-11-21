@@ -14,6 +14,7 @@ interface DockAppIconProps {
   dropIntent?: AppDropIntent | null;
   livePort?: number | null;
   liveAgent?: AgentSession | null;
+  vibeDimmed?: boolean;
   registerRef?: (el: HTMLElement | null) => void;
   onHover: (appKey: string | null) => void;
   onActivate: (group: AppGroup) => void;
@@ -49,6 +50,7 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
   dropIntent = null,
   livePort = null,
   liveAgent = null,
+  vibeDimmed = false,
   registerRef,
   onHover,
   onActivate,
@@ -95,7 +97,7 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
         type="button"
         className={`dock-item ${group.isActive ? "is-active" : ""} ${
           isRunning ? "is-running" : "is-pinned-idle"
-        } ${agentStatus ? "has-agent-dot" : ""}`}
+        } ${agentStatus ? "has-agent-dot" : ""} ${vibeDimmed ? "is-vibe-dimmed" : ""}`}
         style={{
           width: `${slotSize}px`,
           height: `${slotSize}px`,

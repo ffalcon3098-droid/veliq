@@ -20,25 +20,30 @@ export const DockBarMenu: React.FC<DockBarMenuProps> = ({
   const { t } = useI18n();
   return (
     <div className="dock-context-menu dock-bar-menu" role="menu" aria-label="Dock">
-      <button type="button" className="context-action" onClick={onSettings}>
+      <div className="dock-bar-menu-head">
+        <span>veliq.</span>
+        <small>Dock</small>
+      </div>
+      <button type="button" role="menuitem" className="context-action" onClick={onSettings}>
         <Settings size={14} />
         <span>{t("dockMenu.dockSettings")}</span>
       </button>
       {onEditDock && (
-        <button type="button" className="context-action" onClick={onEditDock}>
+        <button type="button" role="menuitem" className="context-action" onClick={onEditDock}>
           <Pencil size={14} />
           <span>{t("dockMenu.editDock")}</span>
         </button>
       )}
-      <button type="button" className="context-action" onClick={onTaskbar}>
+      <button type="button" role="menuitem" className="context-action" onClick={onTaskbar}>
         <SlidersHorizontal size={14} />
         <span>{t("dockMenu.taskbarSettings")}</span>
       </button>
-      <button type="button" className="context-action" onClick={onStart}>
+      <button type="button" role="menuitem" className="context-action" onClick={onStart}>
         <LayoutGrid size={14} />
         <span>{t("dockMenu.start")}</span>
       </button>
-      <button type="button" className="context-action is-danger" onClick={onQuit}>
+      <div className="context-sep" role="separator" />
+      <button type="button" role="menuitem" className="context-action is-danger" onClick={onQuit}>
         <Power size={14} />
         <span>{t("dockMenu.quit")}</span>
       </button>

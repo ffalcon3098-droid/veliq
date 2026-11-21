@@ -15,6 +15,7 @@ interface DockAppGroupProps {
   appGrouping?: "combined" | "split";
   iconSize: number;
   isVertical?: boolean;
+  vibeActive?: boolean;
   liveMetaByApp?: Record<string, AppLiveMeta>;
   onActivate: (group: AppGroup) => void;
   onContextMenu: (group: AppGroup) => void;
@@ -43,6 +44,7 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   appGrouping = "combined",
   iconSize,
   isVertical = false,
+  vibeActive = false,
   liveMetaByApp,
   onActivate,
   onContextMenu,
@@ -280,6 +282,14 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
         }
         const { group } = slot;
         const meta = liveMetaByApp?.[group.appKey];
+        const lowerApp = `${group.appKey} ${group.appName}`.toLowerCase();
+        const isVibeDimmed =
+          vibeActive &&
+          !meta?.agent &&
+          !meta?.port &&
+          ["discord", "whatsapp", "telegram", "slack", "teams", "spotify"].some((k) =>
+            lowerApp.includes(k)
+          );
         const intentForThis =
           dropState?.kind === "app" && dropState.targetKey === group.appKey
             ? dropState.intent
@@ -296,6 +306,7 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
               dropIntent={intentForThis}
               livePort={meta?.port}
               liveAgent={meta?.agent}
+              vibeDimmed={isVibeDimmed}
               registerRef={registerSlotRef(slot.key)}
               onHover={setHoveredKey}
               onActivate={(g) => {

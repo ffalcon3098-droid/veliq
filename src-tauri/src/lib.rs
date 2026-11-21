@@ -92,6 +92,11 @@ fn init_logging() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args().any(|a| a == "--restore-taskbar") {
+        windows::taskbar::restore_taskbar_from_crash_if_needed();
+        return;
+    }
+
     init_logging();
 
     let prev_hook = std::panic::take_hook();
@@ -131,7 +136,15 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("veliq"));
 
+            let first_install = !settings::settings_file_path(&app_data_dir).exists();
             let loaded_settings = load_settings(&app_data_dir);
+            if first_install {
+                let _ = settings::save_settings(&app_data_dir, &loaded_settings);
+            }
+            let _ = settings::sync_windows_autostart_with_options(
+                loaded_settings.start_with_windows,
+                first_install,
+            );
             if loaded_settings.mode != "replacement" {
                 windows::taskbar::restore_taskbar_from_crash_if_needed();
             }
@@ -172,6 +185,7 @@ pub fn run() {
                 is_fullscreen_hidden: AtomicBool::new(false),
                 composition_enabled: AtomicBool::new(initial_composition),
                 appbar_registered: AtomicBool::new(false),
+                vibe_hidden_hwnds: Mutex::new(Vec::new()),
             });
 
             app.manage(Arc::clone(&state));
@@ -208,39 +222,121 @@ pub fn run() {
                 let _ = state.agent_store.sync_discovered_sessions(&discovered);
             }
 
-            // Lightweight cursor proximity & native taskbar suppression watcher
+            // Lightweight cursor proximity, Explorer restart & display/taskbar resilience watcher
             let cursor_app = app.handle().clone();
             let cursor_state = Arc::clone(&state);
             let cursor_stop = Arc::clone(&cursor_shutdown);
             let _ = thread::Builder::new()
                 .name("dock-autohide-watcher".to_string())
                 .spawn(move || {
+                    use crate::windows::taskbar::TaskbarIntegrationController;
+
+                    let mut last_tray_hwnd = TaskbarIntegrationController::current_shell_tray_hwnd();
+                    let mut last_monitor_sig: Vec<(i32, i32, i32, i32, u32)> =
+                        crate::windows::monitors::get_monitors()
+                            .into_iter()
+                            .map(|m| (m.x, m.y, m.width, m.height, m.dpi))
+                            .collect();
+                    let mut ticks: u32 = 0;
+                    let mut last_fullscreen_mask: u64 = 0;
+
+                    let mut prev_lmb = false;
+                    let mut prev_rmb = false;
+                    let mut prev_fg_hwnd: isize = 0;
+
                     while !cursor_stop.load(Ordering::Relaxed) {
-                        let (auto_hide, hide_on_fullscreen, is_replacement) = cursor_state
+                        ticks = ticks.wrapping_add(1);
+                        let (auto_hide, hide_on_fullscreen, is_replacement, edge_pinned) = cursor_state
                             .settings
                             .read()
-                            .map(|s| (s.auto_hide, s.hide_on_fullscreen, s.mode == "replacement"))
-                            .unwrap_or((false, true, false));
-                        if is_replacement {
-                            crate::windows::taskbar::TaskbarIntegrationController::enforce_taskbar_hidden_fast();
+                            .map(|s| {
+                                (
+                                    s.auto_hide,
+                                    s.hide_on_fullscreen,
+                                    s.mode == "replacement",
+                                    s.edge_panel_pinned,
+                                )
+                            })
+                            .unwrap_or((false, true, false, true));
+
+                        if dismiss_outside_popups_if_needed(
+                            &cursor_app,
+                            &cursor_state,
+                            edge_pinned,
+                            &mut prev_lmb,
+                            &mut prev_rmb,
+                            &mut prev_fg_hwnd,
+                        ) {
+                            cursor_state.sync_dock_window(&cursor_app);
                         }
+
+                        let has_transient = cursor_state
+                            .dock_state
+                            .lock()
+                            .map(|ds| {
+                                (ds.panel_state.kind != "none" && ds.panel_state.kind != "settings")
+                                    || (ds.layout_orbit_open && !ds.layout_picker_open)
+                                    || (ds.agent_center_open && !edge_pinned)
+                            })
+                            .unwrap_or(false);
+
+                        let monitors = crate::windows::monitors::get_monitors();
+                        let monitor_sig: Vec<(i32, i32, i32, i32, u32)> = monitors
+                            .iter()
+                            .map(|m| (m.x, m.y, m.width, m.height, m.dpi))
+                            .collect();
+                        let mut needs_sync = false;
+                        if monitor_sig != last_monitor_sig {
+                            last_monitor_sig = monitor_sig;
+                            needs_sync = true;
+                        }
+
+                        if is_replacement {
+                            let cur_tray = TaskbarIntegrationController::current_shell_tray_hwnd();
+                            if cur_tray != 0 && cur_tray != last_tray_hwnd {
+                                last_tray_hwnd = cur_tray;
+                                TaskbarIntegrationController::invalidate_cached_taskbar_hwnds();
+                                needs_sync = true;
+                            }
+                            if cur_tray != 0
+                                && ticks % 4 == 0
+                                && !TaskbarIntegrationController::is_windows_taskbar_auto_hide()
+                            {
+                                needs_sync = true;
+                            }
+                            TaskbarIntegrationController::enforce_taskbar_hidden_fast();
+                        }
+
                         if hide_on_fullscreen {
-                            let monitors = crate::windows::monitors::get_monitors();
-                            let covered = monitors.iter().any(|m| {
-                                crate::windows::monitors::is_fullscreen_window_on_monitor(
+                            let mut fs_mask: u64 = 0;
+                            for (idx, m) in monitors.iter().enumerate().take(64) {
+                                if crate::windows::monitors::is_fullscreen_window_on_monitor(
                                     m,
                                     cursor_state.exclude_pid,
-                                )
-                            });
+                                ) {
+                                    fs_mask |= 1u64 << idx;
+                                }
+                            }
+                            let covered = fs_mask != 0;
                             let previous = cursor_state
                                 .is_fullscreen_hidden
                                 .load(Ordering::Relaxed);
-                            if covered != previous {
-                                cursor_state.sync_dock_window(&cursor_app);
+                            if fs_mask != last_fullscreen_mask || covered != previous {
+                                last_fullscreen_mask = fs_mask;
+                                needs_sync = true;
                             }
+                        } else if last_fullscreen_mask != 0 {
+                            last_fullscreen_mask = 0;
+                            needs_sync = true;
                         }
-                        if auto_hide {
+
+                        if auto_hide || needs_sync {
                             cursor_state.sync_dock_window(&cursor_app);
+                        }
+
+                        if has_transient {
+                            thread::sleep(Duration::from_millis(65));
+                        } else if auto_hide {
                             thread::sleep(Duration::from_millis(if is_replacement { 160 } else { 240 }));
                         } else if is_replacement {
                             thread::sleep(Duration::from_millis(400));
@@ -538,7 +634,13 @@ pub fn run() {
                                 match msg.wParam {
                                     WPARAM(1) => {
                                         if let Ok(mut ds) = hk_state.dock_state.lock() {
-                                            ds.agent_center_open = !ds.agent_center_open;
+                                            let next = !ds.agent_center_open;
+                                            ds.agent_center_open = next;
+                                            ds.agent_center_opened_at = if next {
+                                                Some(std::time::Instant::now())
+                                            } else {
+                                                None
+                                            };
                                         }
                                         hk_state.sync_dock_window(&hk_app);
                                     }
@@ -616,6 +718,11 @@ pub fn run() {
             commands::open_panel,
             commands::get_widget_telemetry,
             commands::media_control,
+            commands::get_quick_controls_state,
+            commands::set_system_volume,
+            commands::set_system_muted,
+            commands::set_display_brightness,
+            commands::toggle_system_radio,
             commands::get_notes,
             commands::save_notes_list,
             commands::refresh_integrations,
@@ -638,6 +745,7 @@ pub fn run() {
             commands::trigger_git_checkpoint,
             commands::refresh_dev_telemetry,
             commands::minimize_distractions_for_vibe,
+            commands::restore_distractions_from_vibe,
             commands::get_snippets,
             commands::save_snippets_list,
             commands::pick_screen_color,
@@ -705,7 +813,8 @@ pub fn run() {
                                 && ds.panel_state.kind != "settings"
                                 && ds
                                     .panel_shown_at
-                                    .map(|t| t.elapsed() >= Duration::from_millis(500))
+                                    .or(ds.panel_opened_at)
+                                    .map(|t| t.elapsed() >= Duration::from_millis(140))
                                     .unwrap_or(false);
                             if allow_dismiss {
                                 let prev_kind = ds.panel_state.kind.clone();
@@ -720,6 +829,8 @@ pub fn run() {
                                 };
                                 ds.panel_opened_at = None;
                                 ds.panel_shown_at = None;
+                                ds.panel_anchor_x = None;
+                                ds.panel_anchor_y = None;
                                 Some(ds.panel_state.clone())
                             } else {
                                 None
@@ -745,7 +856,7 @@ pub fn run() {
                                     && !ds.layout_picker_open
                                     && ds
                                         .layout_orbit_opened_at
-                                        .map(|opened| opened.elapsed() >= Duration::from_millis(1400))
+                                        .map(|opened| opened.elapsed() >= Duration::from_millis(180))
                                         .unwrap_or(false)
                             })
                             .unwrap_or(false);
@@ -757,6 +868,42 @@ pub fn run() {
                                     phase: "hide".into(),
                                 },
                             );
+                        }
+                    }
+                }
+                RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Focused(false),
+                    ..
+                } if label == "agent-center" => {
+                    if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                        let pinned = state
+                            .settings
+                            .read()
+                            .map(|s| s.edge_panel_pinned)
+                            .unwrap_or(true);
+                        if !pinned {
+                            let closed = state
+                                .dock_state
+                                .lock()
+                                .map(|mut ds| {
+                                    let ready = ds.agent_center_open
+                                        && ds
+                                            .agent_center_opened_at
+                                            .map(|t| t.elapsed() >= Duration::from_millis(200))
+                                            .unwrap_or(false);
+                                    if ready {
+                                        ds.agent_center_open = false;
+                                        ds.agent_center_opened_at = None;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                })
+                                .unwrap_or(false);
+                            if closed {
+                                state.sync_dock_window(app_handle);
+                            }
                         }
                     }
                 }
@@ -807,7 +954,13 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                             .dock_state
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        ds.agent_center_open = !ds.agent_center_open;
+                        let next = !ds.agent_center_open;
+                        ds.agent_center_open = next;
+                        ds.agent_center_opened_at = if next {
+                            Some(std::time::Instant::now())
+                        } else {
+                            None
+                        };
                     }
                     state.sync_dock_window(app);
                 }
@@ -852,4 +1005,189 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     builder.build(app)?;
     Ok(())
+}
+
+fn pt_in_win_rect(win: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    use ::windows::Win32::Foundation::{HWND, RECT};
+    use ::windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return false;
+    };
+    let mut rc = RECT::default();
+    // SAFETY: Queries screen-space bounds of an existing Tauri HWND.
+    let ok = unsafe { GetWindowRect(HWND(raw_hwnd.0 as *mut _), &mut rc).is_ok() };
+    ok && x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom
+}
+
+fn pt_in_any_dock_bar(app: &tauri::AppHandle, x: i32, y: i32) -> bool {
+    if let Some(w) = app.get_webview_window("dock") {
+        if pt_in_win_rect(&w, x, y) {
+            return true;
+        }
+    }
+    for idx in 1..8 {
+        if let Some(w) = app.get_webview_window(&format!("dock-{idx}")) {
+            if pt_in_win_rect(&w, x, y) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Closes transient popovers/menus (`dock-panel` popovers, `layout-orbit`, unpinned `agent-center`)
+/// whenever the user clicks outside their bounds on the screen or switches foreground to another app.
+fn dismiss_outside_popups_if_needed(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    edge_pinned: bool,
+    prev_lmb: &mut bool,
+    prev_rmb: &mut bool,
+    prev_fg_hwnd: &mut isize,
+) -> bool {
+    use ::windows::Win32::Foundation::POINT;
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    // SAFETY: Read-only OS pointer/key/foreground queries.
+    let (lmb_down, rmb_down, pt, fg_hwnd, fg_pid) = unsafe {
+        let lmb = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
+        let rmb = (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0;
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+        }
+        (lmb, rmb, cursor, fg.0 as isize, pid)
+    };
+
+    let just_clicked = (lmb_down && !*prev_lmb) || (rmb_down && !*prev_rmb);
+    *prev_lmb = lmb_down;
+    *prev_rmb = rmb_down;
+
+    let fg_switched_to_foreign =
+        fg_hwnd != 0 && fg_hwnd != *prev_fg_hwnd && fg_pid != 0 && fg_pid != state.exclude_pid;
+    *prev_fg_hwnd = fg_hwnd;
+
+    let (panel_ready, orbit_ready, agent_ready) = state
+        .dock_state
+        .lock()
+        .map(|ds| {
+            let p = ds.panel_state.kind != "none"
+                && ds.panel_state.kind != "settings"
+                && ds
+                    .panel_shown_at
+                    .or(ds.panel_opened_at)
+                    .map(|t| t.elapsed() >= Duration::from_millis(180))
+                    .unwrap_or(false);
+            let o = ds.layout_orbit_open
+                && !ds.layout_picker_open
+                && ds
+                    .layout_orbit_opened_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(200))
+                    .unwrap_or(false);
+            let a = ds.agent_center_open
+                && !edge_pinned
+                && ds
+                    .agent_center_opened_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(220))
+                    .unwrap_or(false);
+            (p, o, a)
+        })
+        .unwrap_or((false, false, false));
+
+    if !panel_ready && !orbit_ready && !agent_ready {
+        return false;
+    }
+
+    if !just_clicked && !fg_switched_to_foreign {
+        return false;
+    }
+
+    let in_dock = just_clicked && pt_in_any_dock_bar(app, pt.x, pt.y);
+    let mut changed = false;
+
+    if panel_ready {
+        let outside_panel = fg_switched_to_foreign
+            || (just_clicked
+                && !in_dock
+                && app
+                    .get_webview_window("dock-panel")
+                    .map(|w| !pt_in_win_rect(&w, pt.x, pt.y))
+                    .unwrap_or(true));
+        if outside_panel {
+            let closed_panel = state
+                .dock_state
+                .lock()
+                .ok()
+                .and_then(|mut ds| {
+                    if ds.panel_state.kind == "none" || ds.panel_state.kind == "settings" {
+                        return None;
+                    }
+                    let prev_kind = ds.panel_state.kind.clone();
+                    let prev_pop = ds.panel_state.popover_id.clone();
+                    ds.panel_closed_at = Some((std::time::Instant::now(), prev_kind, prev_pop));
+                    ds.panel_state = dock::controller::PanelState {
+                        kind: "none".to_string(),
+                        popover_id: None,
+                        context_app_key: None,
+                        source_label: ds.panel_state.source_label.clone(),
+                    };
+                    ds.panel_opened_at = None;
+                    ds.panel_shown_at = None;
+                    ds.panel_anchor_x = None;
+                    ds.panel_anchor_y = None;
+                    Some(ds.panel_state.clone())
+                });
+            if let Some(panel) = closed_panel {
+                crate::events::emit_panel_changed(app, &panel);
+                changed = true;
+            }
+        }
+    }
+
+    if orbit_ready {
+        let outside_orbit = fg_switched_to_foreign
+            || (just_clicked
+                && !in_dock
+                && app
+                    .get_webview_window("layout-orbit")
+                    .map(|w| !pt_in_win_rect(&w, pt.x, pt.y))
+                    .unwrap_or(true));
+        if outside_orbit {
+            emit_layout_orbit(
+                app,
+                &LayoutOrbitNotice {
+                    open: true,
+                    phase: "hide".into(),
+                },
+            );
+        }
+    }
+
+    if agent_ready {
+        let outside_agent = fg_switched_to_foreign
+            || (just_clicked
+                && !in_dock
+                && app
+                    .get_webview_window("agent-center")
+                    .map(|w| !pt_in_win_rect(&w, pt.x, pt.y))
+                    .unwrap_or(true));
+        if outside_agent {
+            if let Ok(mut ds) = state.dock_state.lock() {
+                if ds.agent_center_open {
+                    ds.agent_center_open = false;
+                    ds.agent_center_opened_at = None;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    changed
 }

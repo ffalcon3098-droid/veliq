@@ -1,12 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
-  Bluetooth,
   Check,
   Copy,
   ExternalLink,
   KeyRound,
-  Laptop,
-  Monitor,
   Pause,
   Pipette,
   Play,
@@ -15,13 +12,15 @@ import {
   RotateCcw,
   Square,
   Trash2,
-  Wifi,
   Wind,
   X,
-  Zap,
 } from "lucide-react";
-import { dockBridge } from "../../bridge/dockBridge";
-import type { AmbientPreset } from "../../audio/ambientEngine";
+import type {
+  AmbientLayerId,
+  AmbientMix,
+  AmbientPreset,
+} from "../../audio/ambientEngine";
+import type { VibeDebrief } from "../../hooks/useDockState";
 import type {
   ActivePopover,
   AgentCenterSnapshot,
@@ -29,6 +28,7 @@ import type {
   GitHubSnapshot,
   GitWorkspaceStatus,
   LogTailSnapshot,
+  MediaSnapshot,
   PickedColor,
   PortsSnapshot,
   PromptSnippet,
@@ -42,6 +42,7 @@ import {
   partitionEnabledWidgets,
 } from "../../widgets/registry";
 import { AgentCenterPopover } from "./AgentCenterPopover";
+import { IosControlCenter } from "./IosControlCenter";
 import { NotesBoard } from "../Notes/NotesBoard";
 import { TrayCenter } from "../TrayCenter/TrayCenter";
 
@@ -52,6 +53,7 @@ interface DockWidgetPopoverProps {
   agentSnapshot: AgentCenterSnapshot;
   hookStatuses: ProviderHookStatus[];
   system: SystemMetrics;
+  media?: MediaSnapshot;
   weather: WeatherSnapshot;
   github: GitHubSnapshot;
   ports: PortsSnapshot;
@@ -70,12 +72,24 @@ interface DockWidgetPopoverProps {
   pomodoroSeconds: number;
   pomodoroRunning: boolean;
   vibeActive: boolean;
+  vibePaused?: boolean;
+  vibeTotalSeconds?: number;
   vibeSeconds: number;
+  vibeIntention?: string;
   vibePresetMinutes: number;
   ambientPreset: AmbientPreset;
+  ambientMix?: AmbientMix;
   ambientVolume: number;
-  onToggleDeepVibe: (presetMins?: number) => void;
+  vibeMinimizedCount?: number;
+  vibeDebrief?: VibeDebrief | null;
+  onToggleDeepVibe: (presetMins?: number, intentionOverride?: string) => void;
+  onPauseResumeVibe?: () => void;
+  onExtendVibeMinutes?: (extraMins: number) => void;
+  onSetVibeIntention?: (text: string) => void;
+  onToggleAmbientLayer?: (layer: AmbientLayerId) => void;
   onUpdateAmbient: (preset: AmbientPreset, volume: number) => void;
+  onRestoreVibeDistractions?: () => void;
+  onDismissVibeDebrief?: () => void;
   onKillDevPort: (pid: number) => void;
   onTriggerGitCheckpoint: (
     workspacePath: string,
@@ -110,6 +124,7 @@ interface DockWidgetPopoverProps {
   onClearDoneNotes: () => void;
   onTogglePomodoro: () => void;
   onResetPomodoro: (minutes: number) => void;
+  onMediaAction?: (action: "play_pause" | "next" | "prev") => void;
   onClose: () => void;
 }
 
@@ -126,6 +141,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   agentSnapshot,
   hookStatuses,
   system,
+  media = { active: false, title: "", artist: "", playing: false },
   weather,
   github,
   ports,
@@ -144,12 +160,24 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   pomodoroSeconds,
   pomodoroRunning,
   vibeActive,
+  vibePaused = false,
+  vibeTotalSeconds = 50 * 60,
   vibeSeconds,
+  vibeIntention = "",
   vibePresetMinutes,
   ambientPreset,
+  ambientMix = {},
   ambientVolume,
+  vibeMinimizedCount = 0,
+  vibeDebrief = null,
   onToggleDeepVibe,
+  onPauseResumeVibe,
+  onExtendVibeMinutes,
+  onSetVibeIntention,
+  onToggleAmbientLayer,
   onUpdateAmbient,
+  onRestoreVibeDistractions,
+  onDismissVibeDebrief,
   onKillDevPort,
   onTriggerGitCheckpoint,
   onRefreshDevTelemetry,
@@ -175,6 +203,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   onClearDoneNotes,
   onTogglePomodoro,
   onResetPomodoro,
+  onMediaAction,
   onClose,
 }) => {
 
@@ -203,7 +232,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     logs: "Live Log Tailer",
     docker: "Docker Containers",
     hub: "Vibe Widget Hub",
-    controls: "Connectivity & Power",
+    controls: "Control Center",
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
@@ -283,43 +312,224 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       )}
 
       {activePopover === "vibe" && (
-        <div className="popover-body">
-          <div className="popover-timer-display">{formatTimer(vibeSeconds)}</div>
+        <div className="popover-body vibe-popover-body">
+          <div className="vibe-timer-header">
+            <div className="popover-timer-display">{formatTimer(vibeSeconds)}</div>
+            <span className="vibe-phase-badge">
+              {vibeActive ? (vibePaused ? "Paused" : "In Flow") : "Ready"}
+            </span>
+          </div>
+
+          <div className="vibe-progress-track" aria-hidden="true">
+            <span
+              style={{
+                width: `${
+                  vibeActive
+                    ? Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          ((Math.max(1, vibeTotalSeconds) - vibeSeconds) /
+                            Math.max(1, vibeTotalSeconds)) *
+                            100
+                        )
+                      )
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+
+          {onSetVibeIntention && (
+            <div className="vibe-intention-box">
+              <input
+                type="text"
+                className="vibe-intention-input"
+                value={vibeIntention}
+                onChange={(e) => onSetVibeIntention(e.target.value)}
+                placeholder="Sprint intention (e.g. Auth refactor)"
+                maxLength={60}
+              />
+              {!vibeActive &&
+                agentSnapshot.tasks.filter((t) => !t.done).slice(0, 2).length > 0 && (
+                  <div className="vibe-task-chips">
+                    {agentSnapshot.tasks
+                      .filter((t) => !t.done)
+                      .slice(0, 2)
+                      .map((task) => (
+                        <button
+                          key={task.id}
+                          type="button"
+                          className="agent-proj-chip"
+                          onClick={() => onSetVibeIntention(task.title)}
+                          title={`Use task: ${task.title}`}
+                        >
+                          {task.title}
+                        </button>
+                      ))}
+                  </div>
+                )}
+            </div>
+          )}
+
           <div className="popover-preset-row">
             {[25, 50, 90].map((m) => (
               <button
                 key={m}
                 type="button"
-                className="settings-btn"
+                className={`settings-btn ${vibePresetMinutes === m ? "is-selected" : ""}`}
                 onClick={() => onToggleDeepVibe(m)}
               >
                 {m}m
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className={`vibe-main-btn ${vibeActive ? "is-stop" : ""}`}
-            onClick={() => onToggleDeepVibe(vibePresetMinutes)}
-          >
-            {vibeActive ? "Stop Deep Vibe" : `Start ${vibePresetMinutes}m Flow`}
-          </button>
-          <div className="vibe-ambient-chips">
-            {(["off", "brown", "rain", "cafe", "lofi"] as AmbientPreset[]).map(
-              (preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={`agent-proj-chip ${
-                    ambientPreset === preset ? "is-selected" : ""
-                  }`}
-                  onClick={() => onUpdateAmbient(preset, ambientVolume)}
-                >
-                  {preset}
-                </button>
-              )
+
+          <div className="vibe-controls-row">
+            <button
+              type="button"
+              className={`vibe-main-btn ${vibeActive ? "is-stop" : ""}`}
+              onClick={() => onToggleDeepVibe(vibePresetMinutes)}
+            >
+              {vibeActive ? "Stop Flow" : `Start ${vibePresetMinutes}m Flow`}
+            </button>
+            {vibeActive && onPauseResumeVibe && (
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={onPauseResumeVibe}
+                title={vibePaused ? "Resume" : "Pause"}
+              >
+                {vibePaused ? <Play size={12} /> : <Pause size={12} />}
+              </button>
+            )}
+            {vibeActive && onExtendVibeMinutes && (
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() => onExtendVibeMinutes(5)}
+                title="Add 5 minutes"
+              >
+                +5m
+              </button>
             )}
           </div>
+
+          <div className="vibe-mixer-section">
+            <div className="vibe-mixer-head">
+              <span className="settings-hint">Ambient Mixer (layer multiple)</span>
+              <span className="settings-hint">{Math.round(ambientVolume * 100)}%</span>
+            </div>
+            <div className="vibe-ambient-chips">
+              {(
+                [
+                  ["lofi", "Lo-Fi"],
+                  ["rain", "Rain"],
+                  ["cafe", "Cafe"],
+                  ["brown", "Brown"],
+                  ["binaural", "40Hz"],
+                ] as Array<[AmbientLayerId, string]>
+              ).map(([layer, label]) => {
+                const active =
+                  (ambientMix[layer] ?? 0) > 0.01 || ambientPreset === layer;
+                return (
+                  <button
+                    key={layer}
+                    type="button"
+                    className={`agent-proj-chip ${active ? "is-selected" : ""}`}
+                    onClick={() =>
+                      onToggleAmbientLayer
+                        ? onToggleAmbientLayer(layer)
+                        : onUpdateAmbient(active ? "off" : layer, ambientVolume)
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`agent-proj-chip ${
+                  ambientPreset === "off" &&
+                  !Object.values(ambientMix).some((v) => typeof v === "number" && v > 0.01)
+                    ? "is-selected"
+                    : ""
+                }`}
+                onClick={() => onUpdateAmbient("off", ambientVolume)}
+              >
+                Mute
+              </button>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(ambientVolume * 100)}
+              aria-label="Ambient volume"
+              className="vibe-volume-slider"
+              onChange={(e) =>
+                onUpdateAmbient(ambientPreset, Number(e.target.value) / 100)
+              }
+            />
+          </div>
+
+          {vibeMinimizedCount > 0 && onRestoreVibeDistractions && (
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={onRestoreVibeDistractions}
+            >
+              <RotateCcw size={12} />
+              <span>Restore {vibeMinimizedCount} minimized app(s)</span>
+            </button>
+          )}
+
+          {vibeDebrief && !vibeActive && (
+            <div className="vibe-debrief-card">
+              <div className="vibe-debrief-head">
+                <strong>
+                  {vibeDebrief.completed ? "Sprint Complete" : "Sprint Summary"} ·{" "}
+                  {Math.max(1, Math.round(vibeDebrief.elapsedSeconds / 60))}m
+                </strong>
+                {onDismissVibeDebrief && (
+                  <button
+                    type="button"
+                    className="settings-icon-btn"
+                    onClick={onDismissVibeDebrief}
+                    title="Dismiss"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+              <span className="settings-hint">
+                {vibeDebrief.intention ? `${vibeDebrief.intention} · ` : ""}
+                {vibeDebrief.dirtyFiles} dirty Git file(s) · {vibeDebrief.agentsDone} agent done
+              </span>
+              <div className="vibe-debrief-actions">
+                {git?.isGitRepo && (
+                  <button
+                    type="button"
+                    className="settings-btn is-selected"
+                    onClick={() =>
+                      onTriggerGitCheckpoint(git.workspacePath, "commit")
+                    }
+                  >
+                    Save Git WIP
+                  </button>
+                )}
+                {vibeDebrief.minimizedCount > 0 && onRestoreVibeDistractions && (
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={onRestoreVibeDistractions}
+                  >
+                    Restore Apps
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -616,111 +826,13 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       )}
 
       {activePopover === "controls" && (
-        <div className="popover-body">
-          <div className="agent-session-top">
-            <span className="controls-device-pill">
-              {system.isLaptop ? <Laptop size={12} /> : <Monitor size={12} />}
-              {system.isLaptop ? "Laptop Mode" : "Desktop PC"}
-            </span>
-            <span className="settings-hint">Auto-detected</span>
-          </div>
-
-          <div className="agent-port-row">
-            <div className="agent-port-info">
-              <span
-                className={`control-orb ${system.wifiConnected ? "is-on" : ""}`}
-              >
-                <Wifi size={12} />
-              </span>
-              <div className="widget-tile-col">
-                <span className="widget-tile-title">Wi-Fi</span>
-                <span className="widget-tile-sub">
-                  {system.wifiConnected
-                    ? system.wifiSsid ?? "Connected"
-                    : "Disconnected"}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="settings-btn"
-              onClick={() => dockBridge.openWindowsQuickPanel("wifi")}
-            >
-              Settings
-            </button>
-          </div>
-
-          <div className="agent-port-row">
-            <div className="agent-port-info">
-              <span
-                className={`control-orb ${
-                  system.bluetoothEnabled ? "is-on" : ""
-                }`}
-              >
-                <Bluetooth size={12} />
-              </span>
-              <div className="widget-tile-col">
-                <span className="widget-tile-title">Bluetooth</span>
-                <span className="widget-tile-sub">
-                  {system.bluetoothEnabled ? "Radio Active" : "Off"}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="settings-btn"
-              onClick={() => dockBridge.openWindowsQuickPanel("bluetooth")}
-            >
-              Settings
-            </button>
-          </div>
-
-          {system.isLaptop && system.batteryPercent !== null ? (
-            <div className="agent-port-row">
-              <div className="agent-port-info">
-                <span className="control-orb is-on">
-                  <Zap size={12} className="widget-accent-green" />
-                </span>
-                <div className="widget-tile-col">
-                  <span className="widget-tile-title">
-                    Battery {system.batteryPercent}%
-                  </span>
-                  <span className="widget-tile-sub">
-                    {system.isCharging ? "Plugged in · Charging" : "On Battery"}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="settings-btn"
-                onClick={() => dockBridge.openWindowsQuickPanel("power")}
-              >
-                Power
-              </button>
-            </div>
-          ) : (
-            <div className="agent-port-row">
-              <div className="agent-port-info">
-                <span className="control-orb">
-                  <Monitor size={12} />
-                </span>
-                <div className="widget-tile-col">
-                  <span className="widget-tile-title">Desktop Power</span>
-                  <span className="widget-tile-sub">
-                    AC Workstation (No Battery)
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="settings-btn"
-                onClick={() => dockBridge.openWindowsQuickPanel("power")}
-              >
-                Power
-              </button>
-            </div>
-          )}
-        </div>
+        <IosControlCenter
+          system={system}
+          media={media}
+          vibeActive={vibeActive}
+          onToggleDeepVibe={() => onToggleDeepVibe(vibePresetMinutes)}
+          onMediaAction={onMediaAction ?? (() => {})}
+        />
       )}
 
       {activePopover === "system" && (

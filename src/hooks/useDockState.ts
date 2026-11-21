@@ -1,7 +1,21 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ambientEngine, type AmbientPreset } from "../audio/ambientEngine";
+import {
+  ambientEngine,
+  type AmbientLayerId,
+  type AmbientMix,
+  type AmbientPreset,
+} from "../audio/ambientEngine";
+
+export interface VibeDebrief {
+  completed: boolean;
+  elapsedSeconds: number;
+  intention: string;
+  dirtyFiles: number;
+  agentsDone: number;
+  minimizedCount: number;
+}
 import { dockBridge } from "../bridge/dockBridge";
 import {
   applyAtelierRuntimeTokens,
@@ -57,7 +71,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   transparentMode: true,
   hideOnFullscreen: true,
   autoHide: false,
-  mode: "standard",
+  mode: "replacement",
   position: "bottom",
   layoutStyle: "pill",
   showStartButton: true,
@@ -66,7 +80,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   theme: "dark-glass",
   studioSurface: "parchment",
   language: "en",
-  startWithWindows: false,
+  startWithWindows: true,
   weatherCity: "Istanbul",
   githubUsername: "",
   edgePanelSide: "right",
@@ -115,6 +129,10 @@ export const DEFAULT_TELEMETRY: WidgetTelemetrySnapshot = {
       wifiConnected: false,
       wifiSsid: null,
       bluetoothEnabled: false,
+      volumePercent: 75,
+      isMuted: false,
+      brightnessPercent: 80,
+      brightnessSupported: true,
     },
     weather: {
       city: "Istanbul",
@@ -191,9 +209,15 @@ export function useDockState() {
   const [pomodoroPresetMins, setPomodoroPresetMins] = useState(25);
   const [pomodoroRunning, setPomodoroRunning] = useState(false);
   const [vibeActive, setVibeActive] = useState(false);
+  const [vibePaused, setVibePaused] = useState(false);
+  const [vibeTotalSeconds, setVibeTotalSeconds] = useState(50 * 60);
   const [vibeSeconds, setVibeSeconds] = useState(50 * 60);
+  const [vibeIntention, setVibeIntentionState] = useState("");
   const [ambientPreset, setAmbientPreset] = useState<AmbientPreset>("off");
+  const [ambientMix, setAmbientMix] = useState<AmbientMix>({});
   const [ambientVolume, setAmbientVolume] = useState(0.45);
+  const [vibeMinimizedCount, setVibeMinimizedCount] = useState(0);
+  const [vibeDebrief, setVibeDebrief] = useState<VibeDebrief | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
 
@@ -207,17 +231,31 @@ export function useDockState() {
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const telemetryRef = useRef(telemetry);
+  telemetryRef.current = telemetry;
+  const agentSnapshotRef = useRef(agentSnapshot);
+  agentSnapshotRef.current = agentSnapshot;
   const vibeRef = useRef({
     active: vibeActive,
+    paused: vibePaused,
+    totalSeconds: vibeTotalSeconds,
     seconds: vibeSeconds,
+    intention: vibeIntention,
     ambient: ambientPreset,
+    mix: ambientMix,
     volume: ambientVolume,
+    minimizedCount: vibeMinimizedCount,
   });
   vibeRef.current = {
     active: vibeActive,
+    paused: vibePaused,
+    totalSeconds: vibeTotalSeconds,
     seconds: vibeSeconds,
+    intention: vibeIntention,
     ambient: ambientPreset,
+    mix: ambientMix,
     volume: ambientVolume,
+    minimizedCount: vibeMinimizedCount,
   };
   const pomoRef = useRef({
     running: pomodoroRunning,
@@ -261,10 +299,32 @@ export function useDockState() {
     settings.language,
   ]);
 
+  const prevPendingApprovalCountRef = useRef(0);
+
   useEffect(() => {
     if (!isPrimaryDockHost) return;
-    ambientEngine.apply(vibeActive ? ambientPreset : "off", ambientVolume);
-  }, [isPrimaryDockHost, vibeActive, ambientPreset, ambientVolume]);
+    if (!vibeActive || vibePaused) {
+      ambientEngine.stop();
+      return;
+    }
+    const hasMix = Object.values(ambientMix).some((v) => typeof v === "number" && v > 0.01);
+    if (hasMix) {
+      ambientEngine.applyMix(ambientMix, ambientVolume);
+    } else {
+      ambientEngine.apply(ambientPreset, ambientVolume);
+    }
+  }, [isPrimaryDockHost, vibeActive, vibePaused, ambientPreset, ambientMix, ambientVolume]);
+
+  useEffect(() => {
+    if (!isPrimaryDockHost) return;
+    const pendingCount = agentSnapshot.pendingApprovals?.length ?? 0;
+    const prev = prevPendingApprovalCountRef.current;
+    prevPendingApprovalCountRef.current = pendingCount;
+    ambientEngine.setDucked(vibeActive && pendingCount > 0);
+    if (vibeActive && pendingCount > prev && pendingCount > 0) {
+      ambientEngine.playChime("approval");
+    }
+  }, [isPrimaryDockHost, vibeActive, agentSnapshot.pendingApprovals]);
 
   useEffect(() => {
     return () => {
@@ -273,16 +333,35 @@ export function useDockState() {
   }, []);
 
   useEffect(() => {
-    if (!vibeActive) return;
+    if (!vibeActive || vibePaused) return;
     const id = window.setInterval(() => {
       setVibeSeconds((prev) => {
         if (prev <= 1) {
           setVibeActive(false);
+          setVibePaused(false);
           if (isPrimaryDockHost) {
-            const mins = settingsRef.current.vibePresetMinutes;
+            ambientEngine.playChime("complete");
+            const cur = vibeRef.current;
+            const mins = Math.max(1, Math.round(cur.totalSeconds / 60));
             dockBridge
-              .recordFocusSession(null, mins, mins * 60, true)
+              .recordFocusSession(null, mins, cur.totalSeconds, true)
               .catch(() => {});
+            const debrief: VibeDebrief = {
+              completed: true,
+              elapsedSeconds: cur.totalSeconds,
+              intention: cur.intention,
+              dirtyFiles: telemetryRef.current.git?.dirtyCount ?? 0,
+              agentsDone: agentSnapshotRef.current.analytics.doneCount ?? 0,
+              minimizedCount: cur.minimizedCount,
+            };
+            setVibeDebrief(debrief);
+            emit("dock://vibe-sync", {
+              ...cur,
+              active: false,
+              paused: false,
+              seconds: 0,
+              debrief,
+            }).catch(() => {});
           }
           return 0;
         }
@@ -290,7 +369,7 @@ export function useDockState() {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [vibeActive, isPrimaryDockHost]);
+  }, [vibeActive, vibePaused, isPrimaryDockHost]);
 
   useEffect(() => {
     if (!pomodoroRunning) return;
@@ -449,15 +528,35 @@ export function useDockState() {
         await register(
           listen<{
             active: boolean;
+            paused?: boolean;
+            totalSeconds?: number;
             seconds: number;
+            intention?: string;
             ambient: AmbientPreset;
+            mix?: AmbientMix;
             volume: number;
+            minimizedCount?: number;
+            debrief?: VibeDebrief | null;
           }>("dock://vibe-sync", (ev) => {
             if (!mounted) return;
             setVibeActive(ev.payload.active);
+            if (typeof ev.payload.paused === "boolean") setVibePaused(ev.payload.paused);
+            if (typeof ev.payload.totalSeconds === "number") {
+              setVibeTotalSeconds(ev.payload.totalSeconds);
+            }
             setVibeSeconds(ev.payload.seconds);
+            if (typeof ev.payload.intention === "string") {
+              setVibeIntentionState(ev.payload.intention);
+            }
             setAmbientPreset(ev.payload.ambient);
+            if (ev.payload.mix) setAmbientMix(ev.payload.mix);
             setAmbientVolume(ev.payload.volume);
+            if (typeof ev.payload.minimizedCount === "number") {
+              setVibeMinimizedCount(ev.payload.minimizedCount);
+            }
+            if (ev.payload.debrief !== undefined) {
+              setVibeDebrief(ev.payload.debrief);
+            }
           })
         );
         await register(
@@ -486,17 +585,30 @@ export function useDockState() {
             const cur = vibeRef.current;
             const next = !cur.active;
             const mins = s.vibePresetMinutes;
-            const nextSecs = next ? mins * 60 : cur.seconds;
-            const nextAmbient =
-              next && cur.ambient === "off" ? "brown" : cur.ambient;
+            const total = mins * 60;
+            const nextSecs = next ? total : cur.seconds;
+            const hasMix = Object.values(cur.mix).some((v) => typeof v === "number" && v > 0.01);
+            const nextMix: AmbientMix =
+              next && !hasMix && cur.ambient === "off" ? { lofi: 0.75, brown: 0.35 } : cur.mix;
+            const nextAmbient: AmbientPreset =
+              next && cur.ambient === "off" ? "lofi" : cur.ambient;
             setVibeActive(next);
+            setVibePaused(false);
+            if (next) {
+              setVibeTotalSeconds(total);
+              setVibeDebrief(null);
+            }
             setVibeSeconds(nextSecs);
             setAmbientPreset(nextAmbient);
+            setAmbientMix(nextMix);
             if (next && s.vibeMinimizeDistractions) {
-              dockBridge.minimizeDistractionsForVibe().catch(() => {});
+              dockBridge
+                .minimizeDistractionsForVibe()
+                .then((c) => setVibeMinimizedCount(c))
+                .catch(() => {});
             }
-            if (!next && cur.seconds < mins * 60) {
-              const elapsed = mins * 60 - cur.seconds;
+            if (!next && cur.seconds < cur.totalSeconds) {
+              const elapsed = cur.totalSeconds - cur.seconds;
               if (elapsed >= 30) {
                 dockBridge
                   .recordFocusSession(null, mins, elapsed, false)
@@ -505,9 +617,15 @@ export function useDockState() {
             }
             emit("dock://vibe-sync", {
               active: next,
+              paused: false,
+              totalSeconds: next ? total : cur.totalSeconds,
               seconds: nextSecs,
+              intention: cur.intention,
               ambient: nextAmbient,
+              mix: nextMix,
               volume: cur.volume,
+              minimizedCount: cur.minimizedCount,
+              debrief: next ? null : undefined,
             }).catch(() => {});
           })
         );
@@ -1050,16 +1168,51 @@ export function useDockState() {
   );
 
   const broadcastVibe = useCallback(
-    (nextActive: boolean, nextSecs: number, nextAmbient: AmbientPreset, nextVol: number) => {
+    (
+      nextActive: boolean,
+      nextSecs: number,
+      nextAmbient: AmbientPreset,
+      nextVol: number,
+      extras: {
+        paused?: boolean;
+        totalSeconds?: number;
+        intention?: string;
+        mix?: AmbientMix;
+        minimizedCount?: number;
+        debrief?: VibeDebrief | null;
+      } = {}
+    ) => {
+      const cur = vibeRef.current;
+      const nextPaused = extras.paused ?? cur.paused;
+      const nextTotal = extras.totalSeconds ?? cur.totalSeconds;
+      const nextIntention = extras.intention ?? cur.intention;
+      const nextMix = extras.mix ?? cur.mix;
+      const nextMinCount = extras.minimizedCount ?? cur.minimizedCount;
+
       setVibeActive(nextActive);
+      setVibePaused(nextPaused);
+      setVibeTotalSeconds(nextTotal);
       setVibeSeconds(nextSecs);
+      setVibeIntentionState(nextIntention);
       setAmbientPreset(nextAmbient);
+      setAmbientMix(nextMix);
       setAmbientVolume(nextVol);
+      setVibeMinimizedCount(nextMinCount);
+      if (extras.debrief !== undefined) {
+        setVibeDebrief(extras.debrief);
+      }
+
       emit("dock://vibe-sync", {
         active: nextActive,
+        paused: nextPaused,
+        totalSeconds: nextTotal,
         seconds: nextSecs,
+        intention: nextIntention,
         ambient: nextAmbient,
+        mix: nextMix,
         volume: nextVol,
+        minimizedCount: nextMinCount,
+        debrief: extras.debrief,
       }).catch(() => {});
     },
     []
@@ -1073,33 +1226,135 @@ export function useDockState() {
       });
       const cur = vibeRef.current;
       if (!cur.active) {
-        broadcastVibe(false, minutes * 60, cur.ambient, cur.volume);
+        broadcastVibe(false, minutes * 60, cur.ambient, cur.volume, {
+          totalSeconds: minutes * 60,
+          paused: false,
+        });
       }
     },
     [updateSettings, broadcastVibe]
   );
 
+  const setVibeIntention = useCallback(
+    (text: string) => {
+      const cur = vibeRef.current;
+      broadcastVibe(cur.active, cur.seconds, cur.ambient, cur.volume, {
+        intention: text,
+      });
+    },
+    [broadcastVibe]
+  );
+
+  const pauseResumeVibe = useCallback(() => {
+    const cur = vibeRef.current;
+    if (!cur.active) return;
+    broadcastVibe(true, cur.seconds, cur.ambient, cur.volume, {
+      paused: !cur.paused,
+    });
+  }, [broadcastVibe]);
+
+  const extendVibeMinutes = useCallback(
+    (extraMins: number) => {
+      const cur = vibeRef.current;
+      const delta = extraMins * 60;
+      broadcastVibe(cur.active, cur.seconds + delta, cur.ambient, cur.volume, {
+        totalSeconds: cur.totalSeconds + delta,
+      });
+    },
+    [broadcastVibe]
+  );
+
+  const restoreVibeDistractions = useCallback(async () => {
+    const restored = await dockBridge.restoreDistractionsFromVibe().catch(() => 0);
+    const cur = vibeRef.current;
+    broadcastVibe(cur.active, cur.seconds, cur.ambient, cur.volume, {
+      minimizedCount: 0,
+    });
+    if (restored > 0) {
+      showTransientStatus(`Restored ${restored} minimized window(s)`);
+    }
+    return restored;
+  }, [broadcastVibe, showTransientStatus]);
+
+  const dismissVibeDebrief = useCallback(() => {
+    const cur = vibeRef.current;
+    broadcastVibe(cur.active, cur.seconds, cur.ambient, cur.volume, {
+      debrief: null,
+    });
+  }, [broadcastVibe]);
+
   const toggleDeepVibe = useCallback(
-    async (presetMins?: number) => {
+    async (presetMins?: number, intentionOverride?: string) => {
       const s = settingsRef.current;
       const cur = vibeRef.current;
       const mins = presetMins ?? s.vibePresetMinutes;
       const next = !cur.active;
-      const nextSecs = next ? mins * 60 : cur.seconds;
-      const nextAmbient =
-        next && cur.ambient === "off" ? "brown" : cur.ambient;
-      broadcastVibe(next, nextSecs, nextAmbient, cur.volume);
-      if (next && s.vibeMinimizeDistractions) {
-        await dockBridge.minimizeDistractionsForVibe().catch(() => 0);
-      }
-      if (!next && cur.seconds < mins * 60) {
-        const elapsed = mins * 60 - cur.seconds;
+      const total = mins * 60;
+      const nextSecs = next ? total : cur.seconds;
+      const hasMix = Object.values(cur.mix).some((v) => typeof v === "number" && v > 0.01);
+      const nextMix: AmbientMix =
+        next && !hasMix && cur.ambient === "off" ? { lofi: 0.75, brown: 0.35 } : cur.mix;
+      const nextAmbient: AmbientPreset =
+        next && cur.ambient === "off" ? "lofi" : cur.ambient;
+      const nextIntention = intentionOverride ?? cur.intention;
+
+      if (next) {
+        let minCount = cur.minimizedCount;
+        if (s.vibeMinimizeDistractions) {
+          minCount = await dockBridge.minimizeDistractionsForVibe().catch(() => 0);
+        }
+        broadcastVibe(true, nextSecs, nextAmbient, cur.volume, {
+          paused: false,
+          totalSeconds: total,
+          intention: nextIntention,
+          mix: nextMix,
+          minimizedCount: minCount,
+          debrief: null,
+        });
+      } else {
+        const elapsed = Math.max(0, cur.totalSeconds - cur.seconds);
         if (elapsed >= 30) {
           dockBridge
-            .recordFocusSession(null, mins, elapsed, false)
+            .recordFocusSession(null, Math.max(1, Math.round(cur.totalSeconds / 60)), elapsed, false)
             .catch(() => {});
         }
+        const debrief: VibeDebrief | null =
+          elapsed >= 15
+            ? {
+                completed: false,
+                elapsedSeconds: elapsed,
+                intention: nextIntention,
+                dirtyFiles: telemetryRef.current.git?.dirtyCount ?? 0,
+                agentsDone: agentSnapshotRef.current.analytics.doneCount ?? 0,
+                minimizedCount: cur.minimizedCount,
+              }
+            : null;
+        broadcastVibe(false, nextSecs, nextAmbient, cur.volume, {
+          paused: false,
+          debrief,
+        });
       }
+    },
+    [broadcastVibe]
+  );
+
+  const toggleAmbientLayer = useCallback(
+    (layer: AmbientLayerId) => {
+      const cur = vibeRef.current;
+      const existing = cur.mix[layer] ?? 0;
+      const nextMix: AmbientMix = { ...cur.mix };
+      if (existing > 0.01) {
+        delete nextMix[layer];
+      } else {
+        nextMix[layer] = layer === "binaural" ? 0.5 : 0.75;
+      }
+      const activeIds = (Object.entries(nextMix) as Array<[AmbientLayerId, number]>)
+        .filter(([, v]) => v > 0.01)
+        .map(([k]) => k);
+      const nextPreset: AmbientPreset = activeIds[0] ?? "off";
+      broadcastVibe(cur.active, cur.seconds, nextPreset, cur.volume, {
+        mix: nextMix,
+      });
     },
     [broadcastVibe]
   );
@@ -1107,7 +1362,15 @@ export function useDockState() {
   const updateAmbient = useCallback(
     (preset: AmbientPreset, volume: number) => {
       const cur = vibeRef.current;
-      broadcastVibe(cur.active, cur.seconds, preset, volume);
+      const nextMix: AmbientMix =
+        preset === "off"
+          ? {}
+          : Object.keys(cur.mix).length > 0 && preset === cur.ambient
+          ? cur.mix
+          : { [preset]: 0.85 };
+      broadcastVibe(cur.active, cur.seconds, preset, volume, {
+        mix: nextMix,
+      });
     },
     [broadcastVibe]
   );
@@ -1513,9 +1776,15 @@ export function useDockState() {
     pomodoroSeconds,
     pomodoroRunning,
     vibeActive,
+    vibePaused,
+    vibeTotalSeconds,
     vibeSeconds,
+    vibeIntention,
     ambientPreset,
+    ambientMix,
     ambientVolume,
+    vibeMinimizedCount,
+    vibeDebrief,
     statusMessage,
     activateAppGroup,
     openContextMenu,
@@ -1549,7 +1818,13 @@ export function useDockState() {
     toggleAgentCenter,
     selectVibePreset,
     toggleDeepVibe,
+    pauseResumeVibe,
+    extendVibeMinutes,
+    setVibeIntention,
+    toggleAmbientLayer,
     updateAmbient,
+    restoreVibeDistractions,
+    dismissVibeDebrief,
     killDevPort,
     triggerGitCheckpoint,
     refreshDevTelemetry,

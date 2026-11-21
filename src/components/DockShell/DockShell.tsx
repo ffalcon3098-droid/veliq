@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { Check, Eye, Sparkles, Square, X } from "lucide-react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { Check, Eye, Pause, Play, Plus, Sparkles, Square, X } from "lucide-react";
 import { useDockState } from "../../hooks/useDockState";
 import { DockAppGroup, type AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
@@ -28,7 +28,10 @@ export type DockShellState = Pick<ReturnType<typeof useDockState>,
   | "mediaControl" | "openWindowsStart" | "decideApproval" | "focusAgentWorkspace" | "toggleDeepVibe"
   | "openFolder" | "createAppFolder" | "addAppToFolder"
   | "syncContentWidth" | "initialized"
->;
+> & Partial<Pick<ReturnType<typeof useDockState>,
+  | "vibePaused" | "vibeTotalSeconds" | "vibeIntention" | "ambientPreset" | "ambientMix"
+  | "pauseResumeVibe" | "extendVibeMinutes"
+>>;
 
 function matchAppAgent(
   sessions: AgentSession[],
@@ -97,7 +100,12 @@ export function DockShellView({ state, nativeChrome = false }: {
     pomodoroSeconds,
     pomodoroRunning,
     vibeActive,
+    vibePaused = false,
+    vibeTotalSeconds = 50 * 60,
     vibeSeconds,
+    vibeIntention = "",
+    ambientPreset = "off",
+    ambientMix = {},
     agentSnapshot,
     companionStatus,
     statusMessage,
@@ -113,6 +121,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     decideApproval,
     focusAgentWorkspace,
     toggleDeepVibe,
+    pauseResumeVibe,
+    extendVibeMinutes,
     openFolder,
     createAppFolder,
     addAppToFolder,
@@ -130,15 +140,21 @@ export function DockShellView({ state, nativeChrome = false }: {
     if (!nativeChrome) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
-    listen<{ phase?: string }>("dock-chrome", (event) => {
-      setChromePhase(event.payload.phase === "out" ? "out" : "in");
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
+    const currentWin = getCurrentWebviewWindow();
+    currentWin
+      .listen<{ phase?: string; target?: string }>("dock-chrome", (event) => {
+        if (event.payload.target && event.payload.target !== currentWin.label) {
+          return;
+        }
+        setChromePhase(event.payload.phase === "out" ? "out" : "in");
+      })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
     return () => {
       cancelled = true;
       unlisten?.();
@@ -153,7 +169,7 @@ export function DockShellView({ state, nativeChrome = false }: {
       const prev = lastSizeRef.current;
       if (
         prev &&
-        Math.abs(prev.w - targetW) < 8 &&
+        Math.abs(prev.w - targetW) < 4 &&
         Math.abs(prev.h - targetH) < 4
       ) {
         return;
@@ -267,6 +283,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     telemetry.docker.totalCount,
     telemetry.logs.errorCount,
     vibeActive,
+    vibePaused,
+    vibeIntention,
     agentSnapshot.analytics.workingCount,
     agentSnapshot.analytics.needsApprovalCount,
     agentSnapshot.analytics.doneCount,
@@ -439,20 +457,74 @@ export function DockShellView({ state, nativeChrome = false }: {
             );
           }
           if (isVibeMorph) {
+            const audioPlaying =
+              !vibePaused &&
+              (ambientPreset !== "off" ||
+                Object.values(ambientMix).some((v) => typeof v === "number" && v > 0.01));
+            const total = Math.max(1, vibeTotalSeconds);
+            const pct = Math.max(0, Math.min(100, ((total - vibeSeconds) / total) * 100));
+            const workingAgents = agentSnapshot.analytics.workingCount;
             return (
-              <div className="dock-vibe-capsule">
+              <div className={`dock-vibe-capsule ${vibePaused ? "is-paused" : ""}`}>
+                <span
+                  className="dock-vibe-progress"
+                  style={{ width: `${pct}%` }}
+                  aria-hidden="true"
+                />
                 <button
                   type="button"
                   className="dock-vibe-status"
                   onClick={() => setActivePopover("vibe")}
-                  title="Deep Vibe details"
+                  title="Deep Vibe details & mixer"
                 >
-                  <Sparkles size={13} className="widget-accent-amber" />
-                  <span className="dock-vibe-label">FLOW</span>
+                  {audioPlaying ? (
+                    <span className="dock-vibe-wave" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ) : (
+                    <Sparkles size={13} className="widget-accent-amber" />
+                  )}
+                  <span className="dock-vibe-label">
+                    {vibePaused ? "PAUSED" : "FLOW"}
+                  </span>
+                  {vibeIntention.trim() && (
+                    <span className="dock-vibe-goal" title={vibeIntention}>
+                      {vibeIntention.trim()}
+                    </span>
+                  )}
                   <span className="dock-vibe-timer">
                     {formatClockMmSs(vibeSeconds)}
                   </span>
+                  {workingAgents > 0 && (
+                    <span className="dock-vibe-ai" title={`${workingAgents} AI agent(s) working`}>
+                      {workingAgents} AI
+                    </span>
+                  )}
                 </button>
+                {pauseResumeVibe && (
+                  <button
+                    type="button"
+                    className="dock-morph-btn"
+                    onClick={() => pauseResumeVibe()}
+                    title={vibePaused ? "Resume sprint" : "Pause sprint"}
+                  >
+                    {vibePaused ? <Play size={10} /> : <Pause size={10} />}
+                  </button>
+                )}
+                {extendVibeMinutes && (
+                  <button
+                    type="button"
+                    className="dock-morph-btn"
+                    onClick={() => extendVibeMinutes(5)}
+                    title="Add 5 minutes"
+                  >
+                    <Plus size={10} />
+                    <span>5m</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="dock-morph-btn is-deny"
@@ -518,6 +590,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                   isVertical={
                     settings.position === "left" || settings.position === "right"
                   }
+                  vibeActive={vibeActive}
                   liveMetaByApp={liveMetaByApp}
                   onActivate={activateAppGroup}
                   onContextMenu={(g) => openContextMenu(g)}

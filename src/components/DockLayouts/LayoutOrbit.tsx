@@ -1233,25 +1233,9 @@ export const LayoutOrbit: React.FC = () => {
         <header className="desk-studio-head">
           <div className="desk-head-left">
             <span className="desk-head-title">
-              <Layers size={14} />
+              <Layers size={13} />
               <span>{t("desk.title")}</span>
             </span>
-
-            {activeLayout && (
-              <span
-                className="desk-active-chip"
-                style={
-                  {
-                    "--chip-c": activeLayout.color || "#38bdf8",
-                  } as React.CSSProperties
-                }
-              >
-                <span className="desk-active-dot" />
-                <span>
-                  {t("ring.activePrefix")} {activeLayout.name}
-                </span>
-              </span>
-            )}
 
             {drift && activeLayout && (
               <button
@@ -1268,7 +1252,6 @@ export const LayoutOrbit: React.FC = () => {
           </div>
 
           <div className="desk-head-right">
-            <span className="desk-kbd-hint">{t("desk.kbdHint")}</span>
             <button
               type="button"
               className="desk-drift-btn"
@@ -1353,20 +1336,12 @@ export const LayoutOrbit: React.FC = () => {
             </div>
 
             <div className="desk-rail-list">
-              {userLayouts.map((layout, idx) => {
+              {userLayouts.map((layout) => {
                 const isSelected = !creating && selected?.id === layout.id;
                 const isActive = file?.activeId === layout.id;
-                const mark =
-                  layout.icon?.trim() ||
-                  layout.name.trim().slice(0, 1).toUpperCase() ||
-                  "M";
-                const themeBadge = DOCK_THEME_OPTIONS.find(
-                  (t) => t.id === layout.theme
-                )?.short;
-                const widgetCount =
-                  layout.enabledWidgets && layout.enabledWidgets.length > 0
-                    ? layout.enabledWidgets.length
-                    : DEFAULT_WIDGET_IDS.length;
+                const customGlyph = layout.icon?.trim();
+                const showCustomEmoji =
+                  Boolean(customGlyph) && !/^[A-Za-z0-9⊞]$/.test(customGlyph!);
 
                 return (
                   <button
@@ -1387,20 +1362,13 @@ export const LayoutOrbit: React.FC = () => {
                     }}
                     onDoubleClick={() => void handleApply(layout.id)}
                   >
-                    <span className="desk-rail-idx">
-                      {String(layout.slot ?? idx + 1).padStart(2, "0")}
+                    <span className="desk-rail-mark">
+                      {showCustomEmoji ? customGlyph : <Layers size={12} />}
                     </span>
-                    <span className="desk-rail-mark">{mark}</span>
                     <span className="desk-rail-info">
                       <strong>{layout.name}</strong>
-                      <small>
-                        {layout.windows.length}p · {layout.pins.length}k ·{" "}
-                        {widgetCount}w{layout.autoVibe ? " · Vibe" : ""}
-                      </small>
+                      <small>{layout.windows.length}w</small>
                     </span>
-                    {themeBadge && (
-                      <span className="desk-rail-theme">{themeBadge}</span>
-                    )}
                     {isActive && (
                       <span className="desk-live-dot" title="Şu an aktif" />
                     )}

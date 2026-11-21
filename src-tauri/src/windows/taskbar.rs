@@ -111,6 +111,40 @@ impl TaskbarIntegrationController {
         Self::default()
     }
 
+    pub fn current_shell_tray_hwnd() -> isize {
+        let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+        // SAFETY: Queries the top-level primary Windows taskbar HWND if Explorer is running.
+        unsafe {
+            FindWindowW(PCWSTR(tray_class.as_ptr()), None)
+                .map(|h| h.0 as isize)
+                .unwrap_or(0)
+        }
+    }
+
+    pub fn invalidate_cached_taskbar_hwnds() {
+        if let Ok(mut cached) = CACHED_TRAY_HWNDS.lock() {
+            *cached = None;
+        }
+    }
+
+    /// Detects when `Shell_TrayWnd` appears after boot or changes HWND (Explorer restart /
+    /// Windows update shell refresh) and invalidates stale AppBar and taskbar caches.
+    pub fn take_tray_hwnd_change(&mut self) -> bool {
+        let current_tray = Self::current_shell_tray_hwnd();
+        if current_tray == 0 || current_tray == self.last_shell_tray_hwnd {
+            return false;
+        }
+        let was_tracked = self.last_shell_tray_hwnd != 0;
+        self.last_shell_tray_hwnd = current_tray;
+        self.registered_appbars.clear();
+        self.appbar_failed_at = None;
+        Self::invalidate_cached_taskbar_hwnds();
+        if was_tracked {
+            warn!("Explorer restart detected; clearing stale AppBar cache and re-registering");
+        }
+        true
+    }
+
     pub fn is_windows_taskbar_auto_hide() -> bool {
         let mut abd = APPBARDATA::default();
         abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
@@ -336,24 +370,8 @@ impl TaskbarIntegrationController {
             return;
         }
 
-        // Detect explorer.exe restart (Shell_TrayWnd HWND changed) and invalidate stale AppBar cache.
-        let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
-        // SAFETY: Reads current Shell_TrayWnd HWND to detect Explorer restarts.
-        let current_tray = unsafe {
-            FindWindowW(PCWSTR(tray_class.as_ptr()), None)
-                .map(|h| h.0 as isize)
-                .unwrap_or(0)
-        };
-        if current_tray != 0 && self.last_shell_tray_hwnd != 0 && current_tray != self.last_shell_tray_hwnd {
-            warn!("Explorer restart detected; clearing stale AppBar cache and re-registering");
-            self.registered_appbars.clear();
-            if let Ok(mut cached) = CACHED_TRAY_HWNDS.lock() {
-                *cached = None;
-            }
-        }
-        if current_tray != 0 {
-            self.last_shell_tray_hwnd = current_tray;
-        }
+        // Detect explorer.exe restart (Shell_TrayWnd HWND changed or just initialized) and invalidate stale cache.
+        self.take_tray_hwnd_change();
 
         let edge_code: i32 = match edge {
             "top" => ABE_TOP as i32,

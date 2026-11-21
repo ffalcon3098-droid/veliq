@@ -1140,6 +1140,7 @@ mod tests {
             is_fullscreen_hidden: AtomicBool::new(false),
             composition_enabled: AtomicBool::new(false),
             appbar_registered: AtomicBool::new(false),
+            vibe_hidden_hwnds: Mutex::new(Vec::new()),
         });
         let (ws_tx, _) = broadcast::channel(16);
         (

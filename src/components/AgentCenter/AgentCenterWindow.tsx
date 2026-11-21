@@ -32,7 +32,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import type { AmbientPreset } from "../../audio/ambientEngine";
+import type { AmbientLayerId } from "../../audio/ambientEngine";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
 import { useI18n } from "../../i18n/useI18n";
@@ -120,9 +120,15 @@ export const AgentCenterWindow: React.FC = () => {
     macros,
     pairingQr,
     vibeActive,
+    vibePaused,
+    vibeTotalSeconds,
     vibeSeconds,
+    vibeIntention,
     ambientPreset,
+    ambientMix,
     ambientVolume,
+    vibeMinimizedCount,
+    vibeDebrief,
     snippets,
     pickedColor,
     eyedropperActive,
@@ -148,7 +154,13 @@ export const AgentCenterWindow: React.FC = () => {
     saveMacrosList,
     selectVibePreset,
     toggleDeepVibe,
+    pauseResumeVibe,
+    extendVibeMinutes,
+    setVibeIntention,
+    toggleAmbientLayer,
     updateAmbient,
+    restoreVibeDistractions,
+    dismissVibeDebrief,
     killDevPort,
     triggerGitCheckpoint,
     refreshDevTelemetry,
@@ -409,7 +421,9 @@ export const AgentCenterWindow: React.FC = () => {
               <div className="vibe-strip-top">
                 <span className="agent-provider-name">
                   <Sparkles size={13} className="widget-accent-amber" />
-                  {vibeActive ? `Flowing · ${formatClock(vibeSeconds)}` : `Deep Vibe · ${settings.vibePresetMinutes}m`}
+                  {vibeActive
+                    ? `${vibePaused ? "Paused" : "Flowing"} · ${formatClock(vibeSeconds)}`
+                    : `Deep Vibe · ${settings.vibePresetMinutes}m`}
                 </span>
                 <div className="agent-action-btns">
                   {[25, 50, 90].map((mins) => (
@@ -424,42 +438,171 @@ export const AgentCenterWindow: React.FC = () => {
                       {mins}m
                     </button>
                   ))}
+                  {vibeActive && (
+                    <>
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={pauseResumeVibe}
+                        title={vibePaused ? "Resume" : "Pause"}
+                      >
+                        {vibePaused ? <Play size={11} /> : <Pause size={11} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={() => extendVibeMinutes(5)}
+                        title="Add 5m"
+                      >
+                        +5m
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className={`settings-btn ${vibeActive ? "is-danger-subtle" : "is-selected"}`}
                     onClick={() => toggleDeepVibe(settings.vibePresetMinutes)}
                   >
-                    {vibeActive ? <Pause size={11} /> : <Play size={11} />}
+                    {vibeActive ? <Square size={10} /> : <Play size={11} />}
                     <span>{vibeActive ? "Stop" : "Focus"}</span>
                   </button>
                 </div>
               </div>
+
+              <div className="vibe-progress-track" aria-hidden="true">
+                <span
+                  style={{
+                    width: `${
+                      vibeActive
+                        ? Math.max(
+                            0,
+                            Math.min(
+                              100,
+                              ((Math.max(1, vibeTotalSeconds) - vibeSeconds) /
+                                Math.max(1, vibeTotalSeconds)) *
+                                100
+                            )
+                          )
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              <input
+                type="text"
+                className="vibe-intention-input"
+                value={vibeIntention}
+                onChange={(e) => setVibeIntention(e.target.value)}
+                placeholder="Focus goal (e.g. Ship Vibe Mixer 2.0)"
+                maxLength={60}
+              />
+
               <div className="vibe-strip-row">
                 <div className="vibe-ambient-chips">
                   {(
                     [
-                      ["off", "Silent"],
                       ["lofi", "Lo-Fi"],
                       ["rain", "Rain"],
                       ["cafe", "Cafe"],
-                    ] as Array<[AmbientPreset, string]>
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`agent-proj-chip ${
-                        ambientPreset === id ? "is-selected" : ""
-                      }`}
-                      onClick={() => updateAmbient(id, ambientVolume)}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                      ["brown", "Brown"],
+                      ["binaural", "40Hz"],
+                    ] as Array<[AmbientLayerId, string]>
+                  ).map(([id, label]) => {
+                    const active =
+                      (ambientMix[id] ?? 0) > 0.01 || ambientPreset === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`agent-proj-chip ${active ? "is-selected" : ""}`}
+                        onClick={() => toggleAmbientLayer(id)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`agent-proj-chip ${
+                      ambientPreset === "off" &&
+                      !Object.values(ambientMix).some((v) => typeof v === "number" && v > 0.01)
+                        ? "is-selected"
+                        : ""
+                    }`}
+                    onClick={() => updateAmbient("off", ambientVolume)}
+                  >
+                    Mute
+                  </button>
                 </div>
                 <span className="agent-confidence-tag">
-                  You {formatDurationMinutes(analytics.userFocusSecondsToday)} · AI {formatDurationMinutes(analytics.agentWorkSecondsToday)}
+                  You {formatDurationMinutes(analytics.userFocusSecondsToday)} · AI{" "}
+                  {formatDurationMinutes(analytics.agentWorkSecondsToday)}
                 </span>
               </div>
+
+              <div className="vibe-volume-row">
+                <Volume2 size={12} />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(ambientVolume * 100)}
+                  aria-label="Ambient volume"
+                  className="vibe-volume-slider"
+                  onChange={(e) =>
+                    updateAmbient(ambientPreset, Number(e.target.value) / 100)
+                  }
+                />
+                <span className="agent-confidence-tag">
+                  {Math.round(ambientVolume * 100)}%
+                </span>
+              </div>
+
+              {vibeDebrief && !vibeActive && (
+                <div className="vibe-debrief-card">
+                  <div className="vibe-debrief-head">
+                    <strong>
+                      {vibeDebrief.completed ? "Sprint Complete" : "Sprint Wrapped"} ·{" "}
+                      {Math.max(1, Math.round(vibeDebrief.elapsedSeconds / 60))}m
+                    </strong>
+                    <button
+                      type="button"
+                      className="settings-icon-btn"
+                      onClick={dismissVibeDebrief}
+                      title="Dismiss"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                  <span className="agent-confidence-tag">
+                    {vibeDebrief.intention ? `${vibeDebrief.intention} · ` : ""}
+                    {vibeDebrief.dirtyFiles} dirty file(s) · {vibeDebrief.agentsDone} done
+                  </span>
+                  <div className="vibe-debrief-actions">
+                    {telemetry.git?.isGitRepo && (
+                      <button
+                        type="button"
+                        className="settings-btn is-selected"
+                        onClick={() =>
+                          triggerGitCheckpoint(telemetry.git!.workspacePath, "commit")
+                        }
+                      >
+                        Save Git WIP
+                      </button>
+                    )}
+                    {vibeMinimizedCount > 0 && (
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={restoreVibeDistractions}
+                      >
+                        Restore Apps ({vibeMinimizedCount})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {sessions.length > 2 && (

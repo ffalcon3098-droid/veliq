@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import { useDockState } from "../../hooks/useDockState";
 import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
@@ -30,9 +30,15 @@ export const DockPanelHost: React.FC = () => {
     pomodoroSeconds,
     pomodoroRunning,
     vibeActive,
+    vibePaused,
+    vibeTotalSeconds,
     vibeSeconds,
+    vibeIntention,
     ambientPreset,
+    ambientMix,
     ambientVolume,
+    vibeMinimizedCount,
+    vibeDebrief,
     closePanel,
     activateAppGroup,
     createAppFolder,
@@ -59,8 +65,15 @@ export const DockPanelHost: React.FC = () => {
     setActivePopover,
     setPomodoroRunning,
     resetPomodoro,
+    mediaControl,
     toggleDeepVibe,
+    pauseResumeVibe,
+    extendVibeMinutes,
+    setVibeIntention,
+    toggleAmbientLayer,
     updateAmbient,
+    restoreVibeDistractions,
+    dismissVibeDebrief,
     killDevPort,
     triggerGitCheckpoint,
     refreshDevTelemetry,
@@ -89,6 +102,31 @@ export const DockPanelHost: React.FC = () => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [closePanel]);
+
+  const contextLiveMeta = useMemo(() => {
+    if (!contextApp) return { port: null as number | null, localUrl: null as string | null, agent: null as (typeof agentSnapshot.sessions)[number] | null };
+    const pids = new Set(contextApp.windows.map((w) => w.pid));
+    const portEntry = telemetry.ports.ports.find((p) => pids.has(p.pid)) ?? null;
+    const hay = `${contextApp.appKey} ${contextApp.appName} ${contextApp.exePath}`.toLowerCase();
+    const titleHay = contextApp.windows.map((w) => w.title).join(" ").toLowerCase();
+    const agent =
+      agentSnapshot.sessions.find((s) => {
+        if (s.status === "disconnected") return false;
+        const prov = s.provider.toLowerCase();
+        const proj = (s.projectName ?? "").toLowerCase();
+        if (proj && titleHay.includes(proj)) return true;
+        if (prov.includes("cursor") && hay.includes("cursor")) return true;
+        if (prov.includes("antigravity") && hay.includes("antigravity")) return true;
+        if (prov.includes("codex") && (hay.includes("codex") || hay.includes("chatgpt"))) return true;
+        if (prov.includes("claude") && hay.includes("claude")) return true;
+        return false;
+      }) ?? null;
+    return {
+      port: portEntry?.port ?? null,
+      localUrl: portEntry?.localUrl ?? null,
+      agent,
+    };
+  }, [contextApp, telemetry.ports.ports, agentSnapshot.sessions]);
 
   return (
     <div
@@ -122,6 +160,14 @@ export const DockPanelHost: React.FC = () => {
           agentSnapshot={agentSnapshot}
           hookStatuses={hookStatuses}
           system={telemetry.system}
+          media={
+            telemetry.media ?? {
+              active: false,
+              title: "",
+              artist: "",
+              playing: false,
+            }
+          }
           weather={telemetry.weather}
           github={telemetry.github}
           ports={telemetry.ports}
@@ -140,12 +186,24 @@ export const DockPanelHost: React.FC = () => {
           pomodoroSeconds={pomodoroSeconds}
           pomodoroRunning={pomodoroRunning}
           vibeActive={vibeActive}
+          vibePaused={vibePaused}
+          vibeTotalSeconds={vibeTotalSeconds}
           vibeSeconds={vibeSeconds}
+          vibeIntention={vibeIntention}
           vibePresetMinutes={settings.vibePresetMinutes}
           ambientPreset={ambientPreset}
+          ambientMix={ambientMix}
           ambientVolume={ambientVolume}
+          vibeMinimizedCount={vibeMinimizedCount}
+          vibeDebrief={vibeDebrief}
           onToggleDeepVibe={toggleDeepVibe}
+          onPauseResumeVibe={pauseResumeVibe}
+          onExtendVibeMinutes={extendVibeMinutes}
+          onSetVibeIntention={setVibeIntention}
+          onToggleAmbientLayer={toggleAmbientLayer}
           onUpdateAmbient={updateAmbient}
+          onRestoreVibeDistractions={restoreVibeDistractions}
+          onDismissVibeDebrief={dismissVibeDebrief}
           onKillDevPort={killDevPort}
           onTriggerGitCheckpoint={triggerGitCheckpoint}
           onRefreshDevTelemetry={() => refreshDevTelemetry()}
@@ -177,6 +235,7 @@ export const DockPanelHost: React.FC = () => {
           onDeleteNote={deleteNote}
           onTogglePomodoro={() => setPomodoroRunning(!pomodoroRunning)}
           onResetPomodoro={resetPomodoro}
+          onMediaAction={mediaControl}
           onClose={closePanel}
         />
       )}
@@ -185,6 +244,13 @@ export const DockPanelHost: React.FC = () => {
         <DockContextMenu
           group={contextApp}
           folders={settings.appFolders ?? []}
+          livePort={contextLiveMeta.port}
+          livePortUrl={contextLiveMeta.localUrl}
+          liveAgent={contextLiveMeta.agent}
+          onOpenPortUrl={(url) => {
+            window.open(url, "_blank", "noopener");
+          }}
+          onFocusAgentWorkspace={focusAgentWorkspace}
           onFocusWindow={focusWindow}
           onCloseWindow={closeWindow}
           onSnapWindow={snapWindow}

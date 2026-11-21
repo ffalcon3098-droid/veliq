@@ -41,13 +41,17 @@ const sigName = `${exeName}.sig`;
 const msiName = `veliq_${version}_x64_en-US.msi`;
 
 const exePath = path.join(nsisDir, exeName);
+const stableExePath = path.join(nsisDir, "veliq-setup.exe");
 const sigPath = path.join(nsisDir, sigName);
 const msiPath = path.join(msiDir, msiName);
+const installScriptPath = path.join(rootDir, "website", "public", "install.ps1");
 
 if (!fs.existsSync(exePath) || !fs.existsSync(sigPath)) {
   console.error("Signed updater artifact (.exe + .exe.sig) not found after build.");
   process.exit(1);
 }
+
+fs.copyFileSync(exePath, stableExePath);
 
 const signature = fs.readFileSync(sigPath, "utf8").trim();
 const latestJson = {
@@ -65,8 +69,9 @@ const latestJson = {
 const latestPath = path.join(nsisDir, "latest.json");
 fs.writeFileSync(latestPath, JSON.stringify(latestJson, null, 2));
 
-const assets = [exePath, sigPath, latestPath];
+const assets = [exePath, stableExePath, sigPath, latestPath];
 if (fs.existsSync(msiPath)) assets.push(msiPath);
+if (fs.existsSync(installScriptPath)) assets.push(installScriptPath);
 
 console.log(`Publishing ${tag} to ${releaseRepo}...`);
 execFileSync(

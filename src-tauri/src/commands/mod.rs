@@ -70,6 +70,7 @@ pub struct AppState {
     pub is_fullscreen_hidden: AtomicBool,
     pub composition_enabled: AtomicBool,
     pub appbar_registered: AtomicBool,
+    pub vibe_hidden_hwnds: Mutex<Vec<isize>>,
 }
 
 impl AppState {
@@ -665,9 +666,24 @@ pub fn open_panel(
         };
         ds.panel_shown_at = None;
         ds.panel_opened_at = if next.kind == "none" {
+            ds.panel_anchor_x = None;
+            ds.panel_anchor_y = None;
             None
         } else {
             ds.panel_closed_at = None;
+            if next.kind == "dock-menu" || next.kind == "context" {
+                let mut pt = windows::Win32::Foundation::POINT::default();
+                let ok = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt).is_ok()
+                };
+                if ok {
+                    ds.panel_anchor_x = Some(pt.x);
+                    ds.panel_anchor_y = Some(pt.y);
+                }
+            } else {
+                ds.panel_anchor_x = None;
+                ds.panel_anchor_y = None;
+            }
             Some(std::time::Instant::now())
         };
         ds.panel_state = next.clone();
@@ -742,6 +758,143 @@ pub async fn media_control(action: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::widgets::media::control_media_session(&action)
             .or_else(|_| crate::widgets::system::send_media_key(&action))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_quick_controls_state(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::widgets::system::QuickControlsState, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let qc = crate::widgets::system::snapshot_quick_controls();
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.system.volume_percent = qc.volume_percent;
+            guard.system.is_muted = qc.is_muted;
+            guard.system.brightness_percent = qc.brightness_percent;
+            guard.system.brightness_supported = qc.brightness_supported;
+            guard.system.wifi_connected = qc.wifi_connected;
+            guard.system.wifi_ssid = qc.wifi_ssid.clone();
+            guard.system.bluetooth_enabled = qc.bluetooth_enabled;
+            guard.system.is_laptop = qc.is_laptop;
+            guard.system.battery_percent = qc.battery_percent;
+            guard.system.is_charging = qc.is_charging;
+            guard.clone()
+        };
+        emit_widgets_updated(&app, &snap);
+        qc
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_system_volume(
+    level: u8,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<u8, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let next = crate::widgets::system::set_master_volume(level)?;
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.system.volume_percent = next;
+            guard.system.is_muted = next == 0;
+            guard.clone()
+        };
+        emit_widgets_updated(&app, &snap);
+        Ok::<u8, String>(next)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_system_muted(
+    muted: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bool, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let next = crate::widgets::system::set_master_muted(muted)?;
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.system.is_muted = next;
+            guard.clone()
+        };
+        emit_widgets_updated(&app, &snap);
+        Ok::<bool, String>(next)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_display_brightness(
+    level: u8,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<u8, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let next = crate::widgets::system::set_display_brightness(level)?;
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.system.brightness_percent = next;
+            guard.clone()
+        };
+        emit_widgets_updated(&app, &snap);
+        Ok::<u8, String>(next)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn toggle_system_radio(
+    kind: String,
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bool, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let next = crate::widgets::system::toggle_system_radio(&kind, enabled)?;
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if kind == "wifi" {
+                guard.system.wifi_connected = next;
+                if !next {
+                    guard.system.wifi_ssid = None;
+                }
+            } else if kind == "bluetooth" {
+                guard.system.bluetooth_enabled = next;
+            }
+            guard.clone()
+        };
+        emit_widgets_updated(&app, &snap);
+        Ok::<bool, String>(next)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1131,6 +1284,11 @@ pub fn toggle_agent_center(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let target = open.unwrap_or(!ds.agent_center_open);
         ds.agent_center_open = target;
+        ds.agent_center_opened_at = if target {
+            Some(std::time::Instant::now())
+        } else {
+            None
+        };
         if window.label() != "agent-center" && window.label() != "dock-panel" {
             ds.agent_center_source_label = window.label().to_string();
         }
@@ -1281,11 +1439,46 @@ pub async fn minimize_distractions_for_vibe(
                 .map(|w| w.hwnd)
                 .collect()
         };
-        let count = hwnds.len();
+        let mut minimized = Vec::new();
         for h in hwnds {
-            activation::minimize_window(h);
+            if activation::minimize_window(h) {
+                minimized.push(h);
+            }
+        }
+        let count = minimized.len();
+        if !minimized.is_empty() {
+            if let Ok(mut guard) = state_arc.vibe_hidden_hwnds.lock() {
+                for h in minimized {
+                    if !guard.contains(&h) {
+                        guard.push(h);
+                    }
+                }
+            }
         }
         count
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_distractions_from_vibe(
+    state: State<'_, Arc<AppState>>,
+) -> Result<usize, String> {
+    let state_arc = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let hwnds: Vec<isize> = state_arc
+            .vibe_hidden_hwnds
+            .lock()
+            .map(|mut g| g.drain(..).collect())
+            .unwrap_or_default();
+        let mut restored = 0usize;
+        for h in hwnds {
+            if activation::restore_window_if_minimized(h) {
+                restored += 1;
+            }
+        }
+        restored
     })
     .await
     .map_err(|e| e.to_string())

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bot,
   ExternalLink,
   FolderMinus,
   FolderPlus,
+  Globe,
   Maximize2,
   PanelLeft,
   PanelRight,
@@ -11,12 +13,17 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { AppGroup, DockFolder } from "../../types/dock";
+import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
 import { useI18n } from "../../i18n/useI18n";
 
 interface DockContextMenuProps {
   group: AppGroup;
   folders?: DockFolder[];
+  livePort?: number | null;
+  livePortUrl?: string | null;
+  liveAgent?: AgentSession | null;
+  onOpenPortUrl?: (url: string) => void;
+  onFocusAgentWorkspace?: (workspacePath: string | null | undefined, provider: string) => void;
   onFocusWindow: (hwnd: number) => void;
   onCloseWindow: (hwnd: number) => void;
   onSnapWindow?: (hwnd: number, side: "left" | "right" | "maximize") => void;
@@ -32,6 +39,11 @@ interface DockContextMenuProps {
 export const DockContextMenu: React.FC<DockContextMenuProps> = ({
   group,
   folders = [],
+  livePort = null,
+  livePortUrl = null,
+  liveAgent = null,
+  onOpenPortUrl,
+  onFocusAgentWorkspace,
   onFocusWindow,
   onCloseWindow,
   onSnapWindow,
@@ -81,6 +93,39 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
           <X size={13} />
         </button>
       </div>
+
+      {(livePort || liveAgent) && (
+        <div className="context-dev-bar">
+          {livePort && livePortUrl && onOpenPortUrl && (
+            <button
+              type="button"
+              className="context-dev-chip"
+              onClick={() => {
+                onOpenPortUrl(livePortUrl);
+                onClose();
+              }}
+            >
+              <Globe size={12} />
+              <span>Open :{livePort}</span>
+            </button>
+          )}
+          {liveAgent && onFocusAgentWorkspace && (
+            <button
+              type="button"
+              className="context-dev-chip is-agent"
+              onClick={() => {
+                onFocusAgentWorkspace(liveAgent.workspacePath, liveAgent.provider);
+                onClose();
+              }}
+            >
+              <Bot size={12} />
+              <span>
+                {liveAgent.provider} · {liveAgent.status.replace(/_/g, " ")}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
 
       {primaryWin && (
         <div className="context-peek-card">

@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_LAYOUTS: usize = 8;
 pub const RESUME_ID: &str = "resume";
-const RESUME_NAME: &str = "Son nokta";
+const RESUME_NAME: &str = "Çalışma Düzenleri";
 
 static LAYOUTS_IO_LOCK: Mutex<()> = Mutex::new(());
 static LAYOUT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -438,7 +438,7 @@ pub fn stamp_resume(
         .layouts
         .iter()
         .position(|layout| layout.id == RESUME_ID)
-        .ok_or("Son nokta yok")?;
+        .ok_or("Çalışma Düzenleri bulunamadı")?;
     let note_ids = file.layouts[index].note_ids.clone();
     let pins = file.layouts[index].pins.clone();
     file.layouts[index] = capture(
@@ -464,7 +464,7 @@ pub fn rename_layout(
     name: &str,
 ) -> Result<WorkLayoutFile, String> {
     if id == RESUME_ID {
-        return Err("Son nokta yeniden adlandırılamaz".to_string());
+        return Err("Çalışma Düzenleri yeniden adlandırılamaz".to_string());
     }
     let mut file = load_layouts(dir, settings);
     let name = checked_name(name)?;
@@ -485,7 +485,7 @@ pub fn delete_layout(
     id: &str,
 ) -> Result<WorkLayoutFile, String> {
     if id == RESUME_ID {
-        return Err("Son nokta silinemez".to_string());
+        return Err("Çalışma Düzenleri silinemez".to_string());
     }
     let mut file = load_layouts(dir, settings);
     if user_layout_count(&file) <= 1 {
@@ -530,7 +530,7 @@ pub fn update_layout_profile(
         .ok_or("Düzen yok")?;
     if let Some(name) = patch.name {
         if id == RESUME_ID {
-            return Err("Son nokta yeniden adlandırılamaz".to_string());
+            return Err("Çalışma Düzenleri yeniden adlandırılamaz".to_string());
         }
         layout.name = checked_name(&name)?;
     }

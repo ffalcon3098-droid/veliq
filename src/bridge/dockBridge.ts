@@ -155,6 +155,26 @@ export const dockBridge = {
     return invoke<void>("media_control", { action });
   },
 
+  getQuickControlsState(): Promise<import("../types/dock").QuickControlsState> {
+    return invoke<import("../types/dock").QuickControlsState>("get_quick_controls_state");
+  },
+
+  setSystemVolume(level: number): Promise<number> {
+    return invoke<number>("set_system_volume", { level });
+  },
+
+  setSystemMuted(muted: boolean): Promise<boolean> {
+    return invoke<boolean>("set_system_muted", { muted });
+  },
+
+  setDisplayBrightness(level: number): Promise<number> {
+    return invoke<number>("set_display_brightness", { level });
+  },
+
+  toggleSystemRadio(kind: "wifi" | "bluetooth", enabled: boolean): Promise<boolean> {
+    return invoke<boolean>("toggle_system_radio", { kind, enabled });
+  },
+
   getNotes(): Promise<QuickNote[]> {
     return invoke<QuickNote[]>("get_notes");
   },
@@ -268,6 +288,10 @@ export const dockBridge = {
 
   minimizeDistractionsForVibe(): Promise<number> {
     return invoke<number>("minimize_distractions_for_vibe");
+  },
+
+  restoreDistractionsFromVibe(): Promise<number> {
+    return invoke<number>("restore_distractions_from_vibe");
   },
 
   getSnippets(): Promise<PromptSnippet[]> {

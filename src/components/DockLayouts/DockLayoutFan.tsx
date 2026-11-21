@@ -1,18 +1,66 @@
 import React, { useEffect, useState } from "react";
+import {
+  Briefcase,
+  Compass,
+  Layers,
+  LayoutGrid,
+  Sparkles,
+  TerminalSquare,
+} from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useI18n } from "../../i18n/useI18n";
 
 interface ActiveDeskBadge {
+  id: string;
   name: string;
   color: string;
   icon: string;
+}
+
+function renderDeskVectorIcon(desk: ActiveDeskBadge): React.ReactNode {
+  const custom = desk.icon.trim();
+  // Preserve explicit multi-codepoint / emoji glyphs chosen by the user,
+  // while replacing empty or plain single ASCII letters ("S", "G", "K", etc.)
+  // with crisp vector iconography.
+  if (custom && !/^[A-Za-z0-9⊞]$/.test(custom)) {
+    return <span className="layout-desk-emoji">{custom}</span>;
+  }
+
+  const key = `${desk.id} ${desk.name}`.toLowerCase();
+  if (
+    desk.id === "resume" ||
+    key.includes("son nokta") ||
+    key.includes("çalışma düzen") ||
+    key.includes("calisma duzen") ||
+    key.includes("resume") ||
+    key.includes("last")
+  ) {
+    return <Layers size={12.5} strokeWidth={2.2} />;
+  }
+  if (key.includes("code") || key.includes("dev") || key.includes("vibe") || key.includes("term")) {
+    return <TerminalSquare size={12.5} strokeWidth={2.2} />;
+  }
+  if (key.includes("daily") || key.includes("günlük") || key.includes("gunluk")) {
+    return <Layers size={12.5} strokeWidth={2.2} />;
+  }
+  if (key.includes("work") || key.includes("iş") || key.includes("focus")) {
+    return <Briefcase size={12.5} strokeWidth={2.2} />;
+  }
+  if (key.includes("design") || key.includes("studio")) {
+    return <Sparkles size={12.5} strokeWidth={2.2} />;
+  }
+  if (key.includes("browse") || key.includes("research")) {
+    return <Compass size={12.5} strokeWidth={2.2} />;
+  }
+  return <LayoutGrid size={12.5} strokeWidth={2.2} />;
 }
 
 export const DockLayoutFan: React.FC = () => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [desk, setDesk] = useState<ActiveDeskBadge>({
-    name: "Günlük",
+    id: "resume",
+    name: "Çalışma Düzenleri",
     color: "#6c6396",
     icon: "",
   });
@@ -36,6 +84,7 @@ export const DockLayoutFan: React.FC = () => {
         const u2 = await dockBridge.onWorkLayout((notice) => {
           if (!alive) return;
           setDesk({
+            id: notice.activeId || "",
             name: notice.name || "Masalar",
             color: notice.color || "#38bdf8",
             icon: notice.icon || "",
@@ -55,6 +104,7 @@ export const DockLayoutFan: React.FC = () => {
           file.layouts[0];
         if (active) {
           setDesk({
+            id: active.id || "",
             name: active.name || "Masalar",
             color: active.color || "#38bdf8",
             icon: active.icon || "",
@@ -79,9 +129,11 @@ export const DockLayoutFan: React.FC = () => {
     };
   }, []);
 
-  const shortName = desk.name.trim() || t("dockFan.defaultGroup");
-  const glyph =
-    desk.icon.trim() || shortName.slice(0, 1).toUpperCase() || "⊞";
+  const rawName = desk.name.trim();
+  const shortName =
+    desk.id === "resume" || rawName === "Son nokta"
+      ? "Çalışma Düzenleri"
+      : rawName || t("dockFan.defaultGroup");
 
   return (
     <div className="layout-fan">
@@ -102,9 +154,8 @@ export const DockLayoutFan: React.FC = () => {
             .catch(() => {});
         }}
       >
-        <span className="layout-desk-dot" aria-hidden="true" />
         <span className="layout-desk-icon" aria-hidden="true">
-          {glyph}
+          {renderDeskVectorIcon(desk)}
         </span>
         <span className="layout-desk-label">{shortName}</span>
       </button>

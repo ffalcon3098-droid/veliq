@@ -269,6 +269,23 @@ export interface SystemMetrics {
   wifiConnected: boolean;
   wifiSsid?: string | null;
   bluetoothEnabled: boolean;
+  volumePercent?: number;
+  isMuted?: boolean;
+  brightnessPercent?: number;
+  brightnessSupported?: boolean;
+}
+
+export interface QuickControlsState {
+  volumePercent: number;
+  isMuted: boolean;
+  brightnessPercent: number;
+  brightnessSupported: boolean;
+  wifiConnected: boolean;
+  wifiSsid?: string | null;
+  bluetoothEnabled: boolean;
+  isLaptop: boolean;
+  batteryPercent: number | null;
+  isCharging: boolean;
 }
 
 export interface MediaSnapshot {

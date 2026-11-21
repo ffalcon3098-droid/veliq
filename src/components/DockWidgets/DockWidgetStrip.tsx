@@ -18,6 +18,8 @@ import {
   Sun,
   TerminalSquare,
   Timer,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   Zap,
@@ -394,7 +396,9 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           }
           title={`${system.isLaptop ? "Laptop" : "Desktop"} · Wi-Fi: ${
             system.wifiConnected ? system.wifiSsid ?? "Connected" : "Off"
-          } · BT: ${system.bluetoothEnabled ? "On" : "Off"}`}
+          } · BT: ${system.bluetoothEnabled ? "On" : "Off"} · Sound: ${
+            system.isMuted ? "Muted" : `${system.volumePercent ?? 75}%`
+          }`}
         >
           <span
             className={`control-orb ${system.wifiConnected ? "is-on" : ""}`}
@@ -407,6 +411,12 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             aria-label="Bluetooth"
           >
             <Bluetooth size={12} />
+          </span>
+          <span
+            className={`control-orb ${!system.isMuted ? "is-on" : ""}`}
+            aria-label="Sound"
+          >
+            {system.isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
           </span>
         </button>
         );

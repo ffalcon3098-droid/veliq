@@ -1169,11 +1169,6 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const activeCategoryMeta =
     NAV_CATEGORIES.find((c) => c.id === category) ?? NAV_CATEGORIES[0];
 
-  const activeThemeLabel =
-    ARCHITECTURE_CARDS.find((a) => a.id === settings.theme)?.title ??
-    CLASSIC_PRESETS.find((p) => p.id === settings.theme)?.label ??
-    settings.theme;
-
   const isClassicActive = CLASSIC_PRESETS.some((p) => p.id === settings.theme);
 
   const searchResults = useMemo(() => {
@@ -1258,15 +1253,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
             </svg>
           </span>
           <span className="vstudio-app-name" data-tauri-drag-region>
-            veliq. Management Studio
-          </span>
-          <span className="vstudio-theme-pill" data-tauri-drag-region>
-            {studioSurface === "timeline"
-              ? `Timeline (${resolvedSurface === "parchment" ? "Day" : "Night"})`
-              : resolvedSurface === "parchment"
-              ? "Parchment"
-              : "Nocturne"}{" "}
-            · {activeThemeLabel}
+            Settings
           </span>
         </div>
 
@@ -1364,7 +1351,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
           </div>
 
           <nav className="vstudio-nav" aria-label="Settings categories">
-            {NAV_CATEGORIES.map((item, idx) => {
+            {NAV_CATEGORIES.map((item) => {
               const active = !searchQuery && category === item.id;
               return (
                 <button
@@ -1373,9 +1360,6 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   className={`vstudio-nav-item ${active ? "is-active" : ""}`}
                   onClick={() => selectCategory(item.id)}
                 >
-                  <span className="vstudio-nav-num">
-                    {String(idx + 1).padStart(2, "0")}
-                  </span>
                   <span className="vstudio-nav-icon">{item.icon}</span>
                   <span className="vstudio-nav-label">
                     {t(NAV_LABEL_KEYS[item.id].label)}
@@ -2835,10 +2819,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     <div className="vstudio-section">
                       <div className="vstudio-brand-card">
                         <div className="vstudio-brand-copy">
-                          <strong>veliq. v0.2.0</strong>
-                          <small>
-                            AI-Native Windows Desktop Dock, Spatial Desk Studio & Companion Host
-                          </small>
+                          <strong>veliq v0.2.0</strong>
+                          <small>Windows Dock &amp; Workspace Host</small>
                         </div>
                         <div className="vstudio-inline-ctrls">
                           <span

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 use windows::core::PCWSTR;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_SET_VALUE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,7 +196,7 @@ pub struct DockSettings {
     pub studio_surface: String,
     #[serde(default = "default_language")]
     pub language: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub start_with_windows: bool,
     #[serde(default = "default_weather_city")]
     pub weather_city: String,
@@ -287,7 +287,7 @@ fn default_language() -> String {
 }
 
 fn default_mode() -> String {
-    "standard".to_string()
+    "replacement".to_string()
 }
 
 fn default_position() -> String {
@@ -321,7 +321,7 @@ impl Default for DockSettings {
             theme: default_theme(),
             studio_surface: default_studio_surface(),
             language: default_language(),
-            start_with_windows: false,
+            start_with_windows: true,
             weather_city: default_weather_city(),
             github_username: String::new(),
             edge_panel_side: default_edge_side(),
@@ -523,9 +523,23 @@ pub fn save_settings(app_data_dir: &PathBuf, settings: &DockSettings) -> Result<
 }
 
 pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
+    sync_windows_autostart_with_options(enabled, true)
+}
+
+/// Synchronizes Windows startup registration (`HKCU\...\Run\veliq`) with `current_exe()`.
+/// When `clear_disabled_approval` is true and `enabled` is true, any stale disabled override
+/// under `Explorer\StartupApproved\Run` is removed so Windows launches veliq on sign-in.
+pub fn sync_windows_autostart_with_options(
+    enabled: bool,
+    clear_disabled_approval: bool,
+) -> Result<(), String> {
     let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
         .encode_utf16()
         .collect();
+    let approved_subkey: Vec<u16> =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run\0"
+            .encode_utf16()
+            .collect();
     let value_name: Vec<u16> = "veliq\0".encode_utf16().collect();
     let legacy_value_name: Vec<u16> = "WindowsDock\0".encode_utf16().collect();
 
@@ -538,18 +552,22 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
         None
     };
 
-    // SAFETY: Opens HKCU Run key with KEY_SET_VALUE and sets/deletes a REG_SZ entry for this user only.
+    // SAFETY: Creates/opens HKCU Run key with KEY_SET_VALUE and sets/deletes a REG_SZ entry for this user only.
     unsafe {
         let mut hkey = HKEY::default();
-        let status = RegOpenKeyExW(
+        let status = RegCreateKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
             0,
+            None,
+            REG_OPTION_NON_VOLATILE,
             KEY_SET_VALUE,
+            None,
             &mut hkey,
+            None,
         );
         if status.is_err() {
-            return Err(format!("Failed to open Run registry key: {:?}", status));
+            return Err(format!("Failed to open/create Run registry key: {:?}", status));
         }
 
         // Remove legacy WindowsDock autostart value if present so only `veliq` exists.
@@ -570,8 +588,25 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
         if enabled && result.is_err() {
             return Err(format!("Failed to set autostart registry value: {:?}", result));
         }
+
+        if enabled && clear_disabled_approval {
+            let mut approved_key = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(approved_subkey.as_ptr()),
+                0,
+                KEY_SET_VALUE,
+                &mut approved_key,
+            )
+            .is_ok()
+            {
+                let _ = RegDeleteValueW(approved_key, PCWSTR(value_name.as_ptr()));
+                let _ = RegDeleteValueW(approved_key, PCWSTR(legacy_value_name.as_ptr()));
+                let _ = RegCloseKey(approved_key);
+            }
+        }
     }
-    info!(enabled, "Updated Windows autostart registration");
+    info!(enabled, clear_disabled_approval, "Updated Windows autostart registration");
     Ok(())
 }
 
@@ -661,5 +696,28 @@ mod tests {
         }
         .sanitized();
         assert_eq!(bad_hex.accent_color, None);
+    }
+
+    #[test]
+    fn defaults_enable_replacement_and_windows_autostart() {
+        let defaults = DockSettings::default();
+        assert_eq!(defaults.mode, "replacement");
+        assert!(defaults.start_with_windows);
+        assert!(defaults.reserve_workspace);
+
+        let partial: DockSettings = serde_json::from_str(
+            r#"{
+                "iconSize": 44,
+                "maxWidth": 1450,
+                "bottomMargin": 10,
+                "monitorIndex": 0,
+                "transparentMode": true,
+                "hideOnFullscreen": true
+            }"#,
+        )
+        .expect("partial DockSettings JSON should deserialize with defaults");
+        assert_eq!(partial.mode, "replacement");
+        assert!(partial.start_with_windows);
+        assert!(partial.reserve_workspace);
     }
 }

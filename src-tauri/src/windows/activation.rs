@@ -86,6 +86,21 @@ pub fn minimize_window(hwnd_val: isize) -> bool {
     }
 }
 
+pub fn restore_window_if_minimized(hwnd_val: isize) -> bool {
+    let hwnd = HWND(hwnd_val as *mut _);
+    // SAFETY: `IsWindow`, `IsIconic`, and `ShowWindow(SW_RESTORE)` safely un-minimize a valid window.
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            return true;
+        }
+        false
+    }
+}
+
 pub fn close_window(hwnd_val: isize) -> bool {
     let hwnd = HWND(hwnd_val as *mut _);
     // SAFETY: `PostMessageW(WM_CLOSE)` politely asks the target window to close.
