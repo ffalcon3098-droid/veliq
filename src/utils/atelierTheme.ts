@@ -128,6 +128,7 @@ export function applyAtelierRuntimeTokens(
   root.lang = settings.language ?? "en";
 
   const accentHex = normalizeHexColor(settings.accentColor);
+  const accentRgb = accentHex ? hexToRgb(accentHex) : null;
   const tokens = accentHex ? computeAccentTokens(accentHex, resolved) : null;
   if (tokens) {
     root.style.setProperty("--at-accent", tokens.accent);
@@ -140,6 +141,12 @@ export function applyAtelierRuntimeTokens(
     root.style.setProperty("--at-accent-soft-custom", tokens.accentSoft);
     root.style.setProperty("--at-select-border-custom", tokens.selectBorder);
     root.style.setProperty("--at-accent-ink-custom", tokens.accentInk);
+    if (accentRgb) {
+      root.style.setProperty(
+        "--veliq-accent-rgb",
+        `${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}`
+      );
+    }
   } else {
     root.style.removeProperty("--at-accent");
     root.style.removeProperty("--at-accent-hover");
@@ -151,6 +158,7 @@ export function applyAtelierRuntimeTokens(
     root.style.removeProperty("--at-accent-soft-custom");
     root.style.removeProperty("--at-select-border-custom");
     root.style.removeProperty("--at-accent-ink-custom");
+    root.style.removeProperty("--veliq-accent-rgb");
   }
 
   const ea = settings.elementAppearance ?? DEFAULT_ELEMENT_APPEARANCE;

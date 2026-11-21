@@ -171,22 +171,22 @@ const ARCHITECTURE_CARDS: ReadonlyArray<{
   {
     id: "split-islands",
     title: "Split Islands",
-    sub: "3 floating modules + clean HUD",
+    sub: "3 floating glass capsules (Apps · Live · System)",
   },
   {
     id: "monolith-hud",
     title: "Monolith Blade",
-    sub: "Sharp segmented industrial strip",
+    sub: "Sharp precision console + top laser rail",
   },
   {
     id: "kinetic-shelf",
     title: "Kinetic Shelf",
-    sub: "2.5D elevated shelf & layered deck",
+    sub: "2.5D sculpted deck + protruding icons & cards",
   },
   {
     id: "editorial-mono",
     title: "Editorial Quiet",
-    sub: "Minimalist monochrome hairline",
+    sub: "Warm obsidian hairline & calm luminance",
   },
 ];
 
@@ -447,58 +447,71 @@ function renderArchitectureSvg(id: DockTheme): React.ReactNode {
   if (id === "split-islands") {
     return (
       <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
-        <rect x="6" y="13" width="20" height="16" rx="8" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
-        <circle cx="16" cy="21" r="4" fill="var(--at-accent)" />
-        <rect x="30" y="10" width="60" height="22" rx="11" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
-        <rect x="38" y="16" width="10" height="10" rx="3" fill="var(--at-accent)" />
-        <rect x="51" y="16" width="10" height="10" rx="3" fill="var(--at-muted)" opacity="0.72" />
-        <rect x="64" y="16" width="10" height="10" rx="3" fill="var(--at-ink)" opacity="0.75" />
-        <rect x="77" y="16" width="7" height="10" rx="3" fill="var(--at-accent)" opacity="0.55" />
-        <rect x="94" y="13" width="32" height="16" rx="8" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
-        <rect x="100" y="19" width="12" height="4" rx="2" fill="var(--at-accent)" opacity="0.82" />
-        <circle cx="119" cy="21" r="3" fill="var(--at-muted)" />
+        <rect x="5" y="11" width="52" height="20" rx="10" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
+        <circle cx="15" cy="21" r="3.6" fill="var(--at-accent)" />
+        <rect x="23" y="16" width="8" height="10" rx="2.5" fill="var(--at-ink)" opacity="0.78" />
+        <rect x="34" y="16" width="8" height="10" rx="2.5" fill="var(--at-muted)" opacity="0.65" />
+        <rect x="45" y="16" width="8" height="10" rx="2.5" fill="var(--at-muted)" opacity="0.55" />
+        <rect x="61" y="11" width="26" height="20" rx="10" fill="var(--at-tint)" stroke="var(--at-accent)" strokeOpacity="0.6" strokeWidth="1" />
+        <circle cx="70" cy="21" r="3" fill="var(--at-accent)" />
+        <rect x="75" y="19" width="7" height="4" rx="2" fill="var(--at-accent)" opacity="0.7" />
+        <rect x="91" y="11" width="36" height="20" rx="10" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
+        <rect x="97" y="18" width="14" height="6" rx="3" fill="var(--at-muted)" opacity="0.55" />
+        <circle cx="118" cy="21" r="3.2" fill="var(--at-ink)" opacity="0.7" />
       </svg>
     );
   }
   if (id === "monolith-hud") {
     return (
       <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
-        <polygon
-          points="10,12 122,12 126,18 122,30 10,30 6,24"
+        <rect
+          x="6"
+          y="11"
+          width="120"
+          height="20"
+          rx="2.5"
           fill="var(--at-vellum)"
-          stroke="var(--at-accent)"
-          strokeOpacity="0.65"
-          strokeWidth="1.2"
+          stroke="var(--at-rule-strong)"
+          strokeWidth="1.1"
         />
-        <rect x="14" y="17" width="8" height="8" rx="1" fill="var(--at-accent)" />
-        <rect x="27" y="16" width="9" height="10" rx="1" fill="var(--at-ink)" opacity="0.75" />
-        <rect x="39" y="16" width="9" height="10" rx="1" fill="var(--at-muted)" opacity="0.55" />
-        <rect x="51" y="16" width="9" height="10" rx="1" fill="var(--at-muted)" opacity="0.55" />
-        <line x1="66" y1="15" x2="66" y2="27" stroke="var(--at-accent)" strokeOpacity="0.5" strokeWidth="1" />
-        <rect x="72" y="18" width="22" height="6" rx="1" fill="var(--at-accent)" fillOpacity="0.45" />
-        <rect x="99" y="17" width="18" height="8" rx="1" fill="var(--at-tint)" />
+        <line x1="12" y1="11" x2="120" y2="11" stroke="var(--at-accent)" strokeWidth="1.6" strokeOpacity="0.85" />
+        <line x1="9" y1="15" x2="9" y2="27" stroke="var(--at-accent)" strokeWidth="1.6" strokeOpacity="0.7" />
+        <line x1="123" y1="15" x2="123" y2="27" stroke="var(--at-accent)" strokeWidth="1.6" strokeOpacity="0.7" />
+        <rect x="14" y="16" width="8" height="10" rx="1.2" fill="var(--at-accent)" />
+        <rect x="26" y="16" width="9" height="10" rx="1.2" fill="var(--at-ink)" opacity="0.78" />
+        <rect x="38" y="16" width="9" height="10" rx="1.2" fill="var(--at-muted)" opacity="0.58" />
+        <rect x="50" y="16" width="9" height="10" rx="1.2" fill="var(--at-muted)" opacity="0.5" />
+        <line x1="64" y1="15" x2="64" y2="27" stroke="var(--at-rule-strong)" strokeWidth="1" />
+        <rect x="69" y="15" width="32" height="12" rx="1.5" fill="var(--at-tint)" stroke="var(--at-rule-strong)" strokeWidth="0.8" />
+        <rect x="73" y="19" width="11" height="4" rx="0.8" fill="var(--at-accent)" fillOpacity="0.72" />
+        <rect x="87" y="19" width="10" height="4" rx="0.8" fill="var(--at-muted)" fillOpacity="0.6" />
+        <rect x="105" y="16" width="14" height="10" rx="1.5" fill="var(--at-card)" stroke="var(--at-rule-strong)" strokeWidth="0.8" />
       </svg>
     );
   }
   if (id === "kinetic-shelf") {
     return (
       <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
-        <rect x="12" y="25" width="108" height="9" rx="3" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
-        <rect x="22" y="12" width="14" height="14" rx="3.5" fill="var(--at-accent)" />
-        <rect x="40" y="9" width="16" height="16" rx="3.5" fill="var(--at-ink)" opacity="0.82" />
-        <rect x="60" y="11" width="14" height="15" rx="3.5" fill="var(--at-muted)" opacity="0.75" />
-        <rect x="78" y="13" width="32" height="13" rx="3.5" fill="var(--at-card)" stroke="var(--at-accent)" strokeOpacity="0.65" strokeWidth="1" />
+        <rect x="8" y="21" width="116" height="14" rx="5.5" fill="var(--at-vellum)" stroke="var(--at-rule-strong)" strokeWidth="1" />
+        <line x1="18" y1="21.5" x2="114" y2="21.5" stroke="var(--at-accent)" strokeOpacity="0.55" strokeWidth="1" />
+        <rect x="17" y="10" width="13" height="14" rx="3.5" fill="var(--at-accent)" />
+        <rect x="34" y="8" width="14" height="16" rx="3.5" fill="var(--at-ink)" opacity="0.84" />
+        <rect x="52" y="10" width="13" height="14" rx="3.5" fill="var(--at-muted)" opacity="0.75" />
+        <rect x="70" y="12" width="28" height="14" rx="4" fill="var(--at-card)" stroke="var(--at-accent)" strokeOpacity="0.7" strokeWidth="1" />
+        <rect x="103" y="24" width="15" height="7" rx="2.5" fill="var(--at-muted)" opacity="0.55" />
       </svg>
     );
   }
   return (
     <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
-      <rect x="14" y="15" width="104" height="12" rx="3" fill="var(--at-vellum)" stroke="var(--at-ink)" strokeOpacity="0.32" strokeWidth="1" />
-      <circle cx="24" cy="21" r="2.5" fill="var(--at-ink)" />
-      <circle cx="34" cy="21" r="2.5" fill="var(--at-muted)" />
-      <circle cx="44" cy="21" r="2.5" fill="var(--at-muted)" />
-      <circle cx="54" cy="21" r="2.5" fill="var(--at-dim)" />
-      <line x1="68" y1="21" x2="108" y2="21" stroke="var(--at-accent)" strokeWidth="1.6" strokeLinecap="round" />
+      <rect x="10" y="12" width="112" height="18" rx="4.5" fill="var(--at-vellum)" stroke="var(--at-ink)" strokeOpacity="0.34" strokeWidth="1" />
+      <rect x="18" y="16" width="8" height="8" rx="2" fill="var(--at-ink)" opacity="0.82" />
+      <rect x="30" y="16" width="8" height="8" rx="2" fill="var(--at-muted)" opacity="0.65" />
+      <rect x="42" y="16" width="8" height="8" rx="2" fill="var(--at-muted)" opacity="0.55" />
+      <rect x="19" y="26.5" width="6" height="1.5" rx="0.75" fill="var(--at-ink)" />
+      <line x1="57" y1="16" x2="57" y2="26" stroke="var(--at-ink)" strokeOpacity="0.22" strokeWidth="1" />
+      <line x1="65" y1="21" x2="96" y2="21" stroke="var(--at-ink)" strokeOpacity="0.55" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="103" y="17" width="12" height="8" rx="2.5" fill="var(--at-ink)" opacity="0.16" />
     </svg>
   );
 }

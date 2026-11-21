@@ -1072,6 +1072,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  justify-content: center;
   line-height: 1.15;
   padding: 5px 8px;
   border-radius: 10px;
@@ -1082,14 +1083,19 @@ body,
   transition: background-color 140ms ease;
 }
 
+.dock-clock-btn:has(.dock-notice-dot) {
+  padding-right: 13px;
+}
+
 .dock-notice-dot {
   position: absolute;
   top: 4px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: #f4f5f7;
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
 }
 
 .dock-clock-btn:hover {
@@ -5203,10 +5209,11 @@ body,
 }
 
 /* ============================================================================
-   Signature Dock Architectures (Split Islands, Monolith HUD, Kinetic Shelf, Editorial Quiet)
+   Signature Dock Architectures (Split Islands, Monolith Blade, Kinetic Shelf, Editorial Quiet)
    ============================================================================ */
 
-.dock-cluster {
+.dock-cluster,
+.dock-island-mod {
   display: contents;
 }
 
@@ -5294,13 +5301,13 @@ body,
 
 .theme-arch-card[data-arch="editorial-mono"] .theme-arch-preview {
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(18, 19, 24, 0.85);
+  border: 1px solid rgba(244, 241, 234, 0.22);
+  background: rgba(16, 16, 20, 0.9);
   padding: 0 4px;
 }
-.theme-arch-card[data-arch="editorial-mono"] .arch-p1 { width: 8px; height: 6px; background: rgba(244, 245, 247, 0.55); }
-.theme-arch-card[data-arch="editorial-mono"] .arch-p2 { flex: 1; height: 2px; background: rgba(244, 245, 247, 0.7); }
-.theme-arch-card[data-arch="editorial-mono"] .arch-p3 { width: 22px; height: 6px; background: rgba(244, 245, 247, 0.25); }
+.theme-arch-card[data-arch="editorial-mono"] .arch-p1 { width: 8px; height: 6px; background: rgba(244, 241, 234, 0.65); }
+.theme-arch-card[data-arch="editorial-mono"] .arch-p2 { flex: 1; height: 2px; background: rgba(244, 241, 234, 0.78); }
+.theme-arch-card[data-arch="editorial-mono"] .arch-p3 { width: 22px; height: 6px; background: rgba(244, 241, 234, 0.25); }
 
 .theme-arch-title {
   font-size: 11px;
@@ -5314,102 +5321,232 @@ body,
   color: #94a3b8;
 }
 
+/* Shared Optical Alignment & Tabular Rhythm for all 4 Signature Architectures */
+.dock-bar.theme-split-islands,
+.dock-bar.theme-monolith-hud,
+.dock-bar.theme-kinetic-shelf,
+.dock-bar.theme-editorial-mono {
+  filter: none;
+}
+
+.dock-bar.theme-split-islands .dock-clock-btn:has(.dock-notice-dot),
+.dock-bar.theme-monolith-hud .dock-clock-btn:has(.dock-notice-dot),
+.dock-bar.theme-kinetic-shelf .dock-clock-btn:has(.dock-notice-dot),
+.dock-bar.theme-editorial-mono .dock-clock-btn:has(.dock-notice-dot) {
+  padding-right: 14px;
+}
+
+.dock-bar.theme-split-islands .dock-clock-time,
+.dock-bar.theme-monolith-hud .dock-clock-time,
+.dock-bar.theme-kinetic-shelf .dock-clock-time,
+.dock-bar.theme-editorial-mono .dock-clock-time,
+.dock-bar.theme-split-islands .widget-mono-val,
+.dock-bar.theme-monolith-hud .widget-mono-val,
+.dock-bar.theme-kinetic-shelf .widget-mono-val,
+.dock-bar.theme-editorial-mono .widget-mono-val {
+  font-variant-numeric: tabular-nums;
+}
+
 /* ----------------------------------------------------------------------------
    1. SPLIT ISLANDS (theme-split-islands)
-   3 independent floating glass modules with unified borderless telemetry
+   True 2-or-3 cohesive floating glass capsules — zero orphan dividers
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-split-islands {
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 0;
+  padding: 2px 4px 6px;
   gap: 10px;
+  align-items: stretch;
 }
 
 .dock-bar.theme-split-islands.dock-layout-full {
+  width: 100%;
+  padding: 2px 14px 6px;
   justify-content: space-between;
-  padding: 0 12px;
 }
 
-.dock-bar.theme-split-islands.dock-layout-full .dock-utility-area {
-  margin-left: 0;
+.dock-bar.theme-split-islands.dock-layout-full.island-count-3 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
 }
 
-.dock-bar.theme-split-islands .dock-cluster {
+.dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-primary {
+  justify-self: start;
+}
+
+.dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-live {
+  justify-self: center;
+}
+
+.dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-system {
+  justify-self: end;
+}
+
+.dock-bar.theme-split-islands .dock-island {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
-  border-radius: var(--veliq-bar-radius, 20px);
-  background: linear-gradient(180deg, rgba(22, 25, 34, var(--veliq-bar-alpha, 0.91)) 0%, rgba(12, 14, 20, var(--veliq-bar-alpha, 0.95)) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  min-height: calc(var(--dock-icon-size, 40px) + 14px);
+  padding: 4px 10px;
+  border-radius: clamp(16px, var(--veliq-bar-radius, 20px), 28px);
+  background: linear-gradient(
+    180deg,
+    rgba(30, 34, 46, var(--veliq-bar-alpha, 0.88)) 0%,
+    rgba(16, 19, 28, var(--veliq-bar-alpha, 0.94)) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.52),
+    0 10px 22px -4px rgba(0, 0, 0, calc(0.52 * var(--veliq-bar-shadow, 0.65))),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.34);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
 }
 
-.dock-bar.theme-split-islands.is-opaque .dock-cluster {
-  background: #141720;
+.dock-bar.theme-split-islands.is-opaque .dock-island {
+  background: linear-gradient(180deg, #1b1f2b 0%, #12151f 100%);
 }
 
-.dock-bar.theme-split-islands .dock-cluster-start {
-  padding: 3px 5px;
-  border-radius: 17px;
+.dock-bar.theme-split-islands .dock-island-primary {
+  padding: 4px 9px;
 }
 
-.dock-bar.theme-split-islands .dock-cluster-start > .dock-divider,
-.dock-bar.theme-split-islands .dock-cluster-meta > .dock-divider:first-child {
-  display: none;
+.dock-bar.theme-split-islands .dock-island.has-agents {
+  padding: 4px 10px;
+  background: linear-gradient(
+    180deg,
+    rgba(24, 31, 46, var(--veliq-bar-alpha, 0.9)) 0%,
+    rgba(15, 19, 30, var(--veliq-bar-alpha, 0.95)) 100%
+  );
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.34);
 }
 
-.dock-bar.theme-split-islands .dock-cluster-meta {
-  gap: 6px;
-  padding: 3px 10px;
+.dock-bar.theme-split-islands .dock-island.has-agents.is-live-working {
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.52);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.52),
+    0 10px 22px -4px rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.22),
+    inset 0 1px 0 rgba(186, 230, 253, 0.24);
+}
+
+.dock-bar.theme-split-islands .dock-island.has-agents.is-live-alert {
+  background: linear-gradient(
+    180deg,
+    rgba(38, 30, 20, var(--veliq-bar-alpha, 0.92)) 0%,
+    rgba(19, 16, 15, var(--veliq-bar-alpha, 0.96)) 100%
+  );
+  border-color: rgba(251, 191, 36, 0.54);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.56),
+    0 10px 22px -4px rgba(0, 0, 0, calc(0.52 * var(--veliq-bar-shadow, 0.65))),
+    inset 0 1px 0 rgba(254, 243, 199, 0.24);
+}
+
+.dock-bar.theme-split-islands .dock-island.has-agents.is-live-vibe {
+  background: linear-gradient(
+    180deg,
+    rgba(31, 25, 48, var(--veliq-bar-alpha, 0.92)) 0%,
+    rgba(17, 15, 29, var(--veliq-bar-alpha, 0.96)) 100%
+  );
+  border-color: rgba(167, 139, 250, 0.48);
+}
+
+.dock-bar.theme-split-islands .dock-island-system {
+  padding: 4px 10px;
+  gap: 5px;
+}
+
+.dock-bar.theme-split-islands .dock-divider {
+  height: 18px;
+  background: rgba(255, 255, 255, 0.11);
+  margin: 0 2px;
+}
+
+.dock-bar.theme-split-islands .dock-start-btn,
+.dock-bar.theme-split-islands .dock-utility-btn {
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dock-bar.theme-split-islands .dock-start-btn:hover,
+.dock-bar.theme-split-islands .dock-utility-btn:hover {
+  background: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.18);
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.34);
+  color: #f0f9ff;
 }
 
 .dock-bar.theme-split-islands .dock-widget-strip {
-  gap: 2px;
+  gap: 3px;
 }
 
 .dock-bar.theme-split-islands .widget-pill {
-  background: transparent;
-  border-color: transparent;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
   box-shadow: none;
   border-radius: 10px;
-  padding: 0 7px;
+  padding: 0 8px;
   height: 30px;
 }
 
 .dock-bar.theme-split-islands .widget-pill:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .dock-bar.theme-split-islands .widget-pill.is-active {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.18);
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.42);
+}
+
+.dock-bar.theme-split-islands .widget-pill-agents {
+  background: transparent;
+  padding: 0 6px;
 }
 
 .dock-bar.theme-split-islands .widget-pill-agents.is-working {
-  background: rgba(249, 115, 22, 0.14);
-  border-color: rgba(251, 146, 60, 0.35);
+  background: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.14);
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.32);
 }
 
 .dock-bar.theme-split-islands .widget-pill-agents.is-needs-approval {
-  background: rgba(245, 158, 11, 0.22);
-  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.52);
+}
+
+.dock-bar.theme-split-islands .dock-item {
+  border-radius: 12px;
+}
+
+.dock-bar.theme-split-islands .dock-item.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .dock-bar.theme-split-islands .dock-indicator.active {
-  width: 18px;
-  background: linear-gradient(90deg, #38bdf8 0%, #818cf8 100%);
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.75);
+  width: 16px;
+  height: 3px;
+  background: rgb(var(--veliq-accent-rgb, 56, 189, 248));
+  box-shadow: 0 0 10px rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.8);
 }
 
 .dock-bar.theme-split-islands .layout-desk-pill {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.42);
+  height: 30px;
+  border-radius: 10px;
+  background: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.13);
+  border-color: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.34);
   color: #e0f2fe;
   box-shadow: none;
+}
+
+.dock-bar.theme-split-islands .dock-clock-btn {
+  height: 32px;
+  border-radius: 10px;
+  padding: 2px 8px;
 }
 
 .dock-bar.theme-split-islands .widget-media-play {
@@ -5419,64 +5556,179 @@ body,
 }
 
 .dock-bar.theme-split-islands .widget-media-play:hover {
-  background: rgba(56, 189, 248, 0.35);
+  background: rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.36);
+}
+
+/* Split Islands — Top / Left / Right edges */
+.dock-position-top .dock-bar.theme-split-islands {
+  padding: 6px 4px 2px;
+}
+
+.dock-position-top .dock-bar.theme-split-islands.dock-layout-full {
+  padding: 6px 14px 2px;
 }
 
 .dock-position-left .dock-bar.theme-split-islands,
 .dock-position-right .dock-bar.theme-split-islands {
   background: transparent;
-  padding: 0;
+  padding: 4px 2px;
   gap: 8px;
 }
 
-.dock-position-left .dock-bar.theme-split-islands .dock-cluster,
-.dock-position-right .dock-bar.theme-split-islands .dock-cluster {
+.dock-position-left .dock-bar.theme-split-islands.dock-layout-full.island-count-3,
+.dock-position-right .dock-bar.theme-split-islands.dock-layout-full.island-count-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  justify-items: center;
+  height: 100%;
+  padding: 10px 2px;
+}
+
+.dock-position-left .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-primary,
+.dock-position-right .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-primary {
+  align-self: start;
+  justify-self: center;
+}
+
+.dock-position-left .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-live,
+.dock-position-right .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-live {
+  align-self: center;
+  justify-self: center;
+}
+
+.dock-position-left .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-system,
+.dock-position-right .dock-bar.theme-split-islands.dock-layout-full.island-count-3 .dock-island-system {
+  align-self: end;
+  justify-self: center;
+}
+
+.dock-position-left .dock-bar.theme-split-islands .dock-island,
+.dock-position-right .dock-bar.theme-split-islands .dock-island {
   flex-direction: column;
   width: 48px;
-  padding: 6px 3px;
+  min-height: 0;
+  padding: 7px 3px;
   border-radius: 16px;
+  gap: 4px;
+}
+
+.dock-position-left .dock-bar.theme-split-islands .dock-divider,
+.dock-position-right .dock-bar.theme-split-islands .dock-divider {
+  width: 22px;
+  height: 1px;
+  margin: 2px 0;
 }
 
 /* ----------------------------------------------------------------------------
-   2. MONOLITH BLADE HUD (theme-monolith-hud)
-   Sharp precision engineering console with monospace readouts & laser accents
+   2. MONOLITH BLADE (theme-monolith-hud)
+   Precision machined engineering console — sharp 2-5px chassis, top laser rail,
+   end-cap ticks & recessed telemetry bay
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-monolith-hud {
-  border-radius: var(--veliq-bar-radius, 4px);
-  padding: 2px 10px;
-  gap: 6px;
-  background: linear-gradient(180deg, rgba(13, 15, 20, var(--veliq-bar-alpha, 0.96)) 0%, rgba(8, 9, 13, var(--veliq-bar-alpha, 0.98)) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --mono-accent: var(--veliq-accent-rgb, 245, 158, 11);
+  position: relative;
+  border-radius: clamp(2px, calc(var(--veliq-bar-radius, 18px) * 0.18), 5px);
+  padding: 4px 12px;
+  gap: 8px;
+  background: linear-gradient(
+    180deg,
+    rgba(19, 21, 28, var(--veliq-bar-alpha, 0.95)) 0%,
+    rgba(10, 11, 16, var(--veliq-bar-alpha, 0.98)) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.78),
+    0 10px 24px -2px rgba(0, 0, 0, calc(0.6 * var(--veliq-bar-shadow, 0.65))),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6);
+}
+
+/* Top razor-thin instrumentation laser rail */
+.dock-bar.theme-monolith-hud::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--mono-accent), 0.85) 0%,
+    rgba(var(--mono-accent), 0.2) 22%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(var(--mono-accent), 0.2) 78%,
+    rgba(var(--mono-accent), 0.85) 100%
+  );
+  pointer-events: none;
+}
+
+/* Precision machined side end-cap ticks */
+.dock-bar.theme-monolith-hud::after {
+  content: "";
+  position: absolute;
+  inset: 7px 3px;
+  border-left: 2px solid rgba(var(--mono-accent), 0.55);
+  border-right: 2px solid rgba(var(--mono-accent), 0.55);
+  pointer-events: none;
+  opacity: 0.85;
 }
 
 .dock-bar.theme-monolith-hud.is-opaque {
-  background: #0a0b0f;
+  background: linear-gradient(180deg, #13151c 0%, #090a0e 100%);
 }
 
 .dock-bar.theme-monolith-hud.dock-layout-full {
   border-radius: 0;
+  padding: 4px 16px;
+}
+
+.dock-bar.theme-monolith-hud.dock-layout-full::after {
+  inset: 7px 6px;
 }
 
 .dock-bar.theme-monolith-hud .dock-divider {
-  height: 20px;
-  background: rgba(255, 255, 255, 0.14);
+  width: 1px;
+  height: 22px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 25%,
+    rgba(255, 255, 255, 0.18) 75%,
+    transparent 100%
+  );
+  margin: 0 2px;
 }
 
 .dock-bar.theme-monolith-hud .dock-start-btn,
 .dock-bar.theme-monolith-hud .dock-utility-btn {
-  border-radius: 4px;
+  border-radius: 3px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #cbd5e1;
+}
+
+.dock-bar.theme-monolith-hud .dock-start-btn:hover,
+.dock-bar.theme-monolith-hud .dock-utility-btn:hover {
+  background: rgba(var(--mono-accent), 0.14);
+  border-color: rgba(var(--mono-accent), 0.5);
+  color: #fef3c7;
+  transform: none;
 }
 
 .dock-bar.theme-monolith-hud .dock-item {
-  border-radius: 4px;
+  border-radius: 3px;
+  padding: 2px 3px;
 }
 
 .dock-bar.theme-monolith-hud .dock-item.is-pinned-idle .dock-icon-img {
-  filter: saturate(0.55) brightness(0.92);
+  filter: saturate(0.72) brightness(0.94);
   transition: filter 140ms ease;
+}
+
+.dock-bar.theme-monolith-hud .dock-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 .dock-bar.theme-monolith-hud .dock-item:hover .dock-icon-img,
@@ -5485,8 +5737,12 @@ body,
 }
 
 .dock-bar.theme-monolith-hud .dock-item.is-active {
-  background: rgba(245, 158, 11, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.4);
+  background: linear-gradient(
+    180deg,
+    rgba(var(--mono-accent), 0.12) 0%,
+    rgba(var(--mono-accent), 0.04) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(var(--mono-accent), 0.42);
 }
 
 .dock-bar.theme-monolith-hud .dock-indicator {
@@ -5496,17 +5752,23 @@ body,
 
 .dock-bar.theme-monolith-hud .dock-indicator.running {
   width: 6px;
-  background: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.52);
 }
 
 .dock-bar.theme-monolith-hud .dock-indicator.active {
   width: 22px;
-  background: #f59e0b;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+  background: rgb(var(--mono-accent));
+  box-shadow: 0 0 8px rgba(var(--mono-accent), 0.85);
 }
 
+/* Recessed Telemetry Console Bay */
 .dock-bar.theme-monolith-hud .dock-widget-strip {
   gap: 0;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 1px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.48);
 }
 
 .dock-bar.theme-monolith-hud .widget-pill {
@@ -5515,7 +5777,7 @@ body,
   border-radius: 2px;
   background: transparent;
   border: none;
-  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: none;
 }
 
@@ -5524,11 +5786,11 @@ body,
 }
 
 .dock-bar.theme-monolith-hud .widget-pill:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .dock-bar.theme-monolith-hud .widget-pill.is-active {
-  background: rgba(245, 158, 11, 0.14);
+  background: rgba(var(--mono-accent), 0.16);
   color: #fde68a;
 }
 
@@ -5538,7 +5800,7 @@ body,
 .dock-bar.theme-monolith-hud .widget-tile-title,
 .dock-bar.theme-monolith-hud .dock-clock-time {
   font-family: "Cascadia Code", "Consolas", monospace;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.025em;
 }
 
 .dock-bar.theme-monolith-hud .control-orb,
@@ -5546,64 +5808,147 @@ body,
 .dock-bar.theme-monolith-hud .widget-media-play,
 .dock-bar.theme-monolith-hud .agent-provider-orb,
 .dock-bar.theme-monolith-hud .dock-window-badge {
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 .dock-bar.theme-monolith-hud .layout-desk-pill {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.5);
+  height: 30px;
+  background: rgba(var(--mono-accent), 0.12);
+  border-color: rgba(var(--mono-accent), 0.44);
   color: #fde68a;
   box-shadow: none;
 }
 
 .dock-bar.theme-monolith-hud .widget-media-play {
-  background: rgba(245, 158, 11, 0.22);
-  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(var(--mono-accent), 0.2);
+  border: 1px solid rgba(var(--mono-accent), 0.5);
   color: #fbbf24;
   box-shadow: none;
 }
 
 .dock-bar.theme-monolith-hud .control-orb.is-on {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(var(--mono-accent), 0.16);
+  border-color: rgba(var(--mono-accent), 0.52);
   color: #fbbf24;
   box-shadow: none;
 }
 
 .dock-bar.theme-monolith-hud .dock-clock-btn {
   border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.24);
+  padding: 2px 8px;
+}
+
+.dock-position-left .dock-bar.theme-monolith-hud,
+.dock-position-right .dock-bar.theme-monolith-hud {
+  padding: 10px 4px;
+}
+
+.dock-position-left .dock-bar.theme-monolith-hud::before,
+.dock-position-right .dock-bar.theme-monolith-hud::before {
+  top: 10px;
+  bottom: 10px;
+  left: -1px;
+  right: auto;
+  width: 1.5px;
+  height: auto;
+  background: linear-gradient(
+    180deg,
+    rgba(var(--mono-accent), 0.85) 0%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(var(--mono-accent), 0.85) 100%
+  );
+}
+
+.dock-position-right .dock-bar.theme-monolith-hud::before {
+  left: auto;
+  right: -1px;
+}
+
+.dock-position-left .dock-bar.theme-monolith-hud::after,
+.dock-position-right .dock-bar.theme-monolith-hud::after {
+  inset: 3px 7px;
+  border-left: none;
+  border-right: none;
+  border-top: 2px solid rgba(var(--mono-accent), 0.55);
+  border-bottom: 2px solid rgba(var(--mono-accent), 0.55);
+}
+
+.dock-position-left .dock-bar.theme-monolith-hud .widget-pill,
+.dock-position-right .dock-bar.theme-monolith-hud .widget-pill {
+  border-right: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dock-position-left .dock-bar.theme-monolith-hud .widget-pill:last-child,
+.dock-position-right .dock-bar.theme-monolith-hud .widget-pill:last-child {
+  border-bottom: none;
 }
 
 /* ----------------------------------------------------------------------------
    3. KINETIC SHELF (theme-kinetic-shelf)
-   2.5D slim shelf rail with protruding app icons & pop-up live activity cards
+   Proportional 2.5D sculpted glass deck with protruding icons, contact shadows,
+   flush deck controls & 3D floating live activity cards
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-kinetic-shelf {
+  --shelf-h: clamp(32px, calc(var(--dock-icon-size, 40px) * 0.74 + 6px), 46px);
   position: relative;
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 12px 14px 4px;
+  padding: 14px 16px 5px;
   gap: 8px;
+  align-items: flex-end;
 }
 
+/* Sculpted 2.5D glass rail deck */
 .dock-bar.theme-kinetic-shelf::before {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 36px;
-  border-radius: var(--veliq-bar-radius, 16px);
-  background: linear-gradient(180deg, rgba(24, 27, 36, var(--veliq-bar-alpha, 0.92)) 0%, rgba(13, 15, 22, var(--veliq-bar-alpha, 0.96)) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  height: var(--shelf-h);
+  border-radius: clamp(11px, calc(var(--veliq-bar-radius, 18px) * 0.78), 18px);
+  background: linear-gradient(
+    180deg,
+    rgba(46, 52, 68, var(--veliq-bar-alpha, 0.88)) 0%,
+    rgba(22, 26, 36, var(--veliq-bar-alpha, 0.94)) 20%,
+    rgba(12, 14, 21, var(--veliq-bar-alpha, 0.97)) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.56),
+    0 12px 24px -4px rgba(0, 0, 0, calc(0.56 * var(--veliq-bar-shadow, 0.65))),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.44);
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Subtle top specular ridge running along the shelf lip */
+.dock-bar.theme-kinetic-shelf::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: calc(var(--shelf-h) - 1px);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 20%,
+    rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.38) 50%,
+    rgba(255, 255, 255, 0.34) 80%,
+    transparent 100%
+  );
   z-index: 0;
   pointer-events: none;
 }
 
 .dock-bar.theme-kinetic-shelf.is-opaque::before {
-  background: #141720;
+  background: linear-gradient(180deg, #252a38 0%, #151822 22%, #0e1017 100%);
 }
 
 .dock-bar.theme-kinetic-shelf.dock-layout-full::before {
@@ -5618,15 +5963,24 @@ body,
   z-index: 1;
 }
 
+.dock-bar.theme-kinetic-shelf .dock-zone {
+  align-items: flex-end;
+}
+
+.dock-bar.theme-kinetic-shelf .dock-items {
+  align-items: flex-end;
+}
+
+/* Protruding 2.5D icons with grounded deck contact shadows */
 .dock-bar.theme-kinetic-shelf .dock-icon-frame {
-  transform: translateY(-6px);
-  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5));
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
+  transform: translateY(-7px);
+  filter: drop-shadow(0 7px 6px rgba(0, 0, 0, 0.58));
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
 }
 
 .dock-bar.theme-kinetic-shelf .dock-item:hover .dock-icon-frame {
-  transform: translateY(-10px);
-  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.58));
+  transform: translateY(-12px) scale(1.06);
+  filter: drop-shadow(0 13px 10px rgba(0, 0, 0, 0.65));
 }
 
 .dock-bar.theme-kinetic-shelf .dock-item:hover,
@@ -5635,51 +5989,98 @@ body,
   box-shadow: none;
 }
 
+.dock-bar.theme-kinetic-shelf .dock-indicator-row {
+  margin-top: 0;
+  transform: translateY(-1px);
+}
+
 .dock-bar.theme-kinetic-shelf .dock-indicator.active {
   width: 20px;
   height: 3px;
-  background: #38bdf8;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.95);
+  background: rgb(var(--veliq-accent-rgb, 56, 189, 248));
+  box-shadow: 0 0 12px rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.95);
+}
+
+/* Keep dividers and utility controls cleanly recessed inside the shelf height */
+.dock-bar.theme-kinetic-shelf .dock-divider {
+  height: 16px;
+  align-self: flex-end;
+  margin-bottom: 7px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dock-bar.theme-kinetic-shelf .dock-start-btn,
+.dock-bar.theme-kinetic-shelf .dock-utility-btn {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 9px;
+  margin-bottom: 1px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dock-bar.theme-kinetic-shelf .dock-clock-btn {
+  height: 30px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  margin-bottom: 1px;
+}
+
+.dock-bar.theme-kinetic-shelf .layout-desk-pill {
+  height: 28px;
+  margin-bottom: 2px;
+  border-radius: 9px;
+}
+
+.dock-bar.theme-kinetic-shelf .dock-widget-strip {
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .dock-bar.theme-kinetic-shelf .widget-pill {
-  background: transparent;
-  border-color: transparent;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
   box-shadow: none;
   height: 28px;
+  margin-bottom: 2px;
   padding: 0 7px;
+  border-radius: 9px;
   transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease,
     border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .dock-bar.theme-kinetic-shelf .widget-pill:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.13);
 }
 
+/* 3D Pop-Up Live Activity Cards rising above the shelf */
 .dock-bar.theme-kinetic-shelf .widget-pill.is-elevated {
   height: 34px;
-  padding: 0 10px;
+  margin-bottom: 0;
+  padding: 0 11px;
   transform: translateY(-7px);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(32, 37, 50, 0.96) 0%, rgba(19, 22, 31, 0.98) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.42);
-  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(36, 42, 58, 0.97) 0%, rgba(18, 21, 31, 0.98) 100%);
+  border: 1px solid rgba(var(--veliq-accent-rgb, 56, 189, 248), 0.45);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 10px 20px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .dock-bar.theme-kinetic-shelf .widget-pill-agents.is-needs-approval.is-elevated {
-  border-color: rgba(251, 191, 36, 0.7);
-  box-shadow: 0 10px 22px rgba(245, 158, 11, 0.22), inset 0 1px 0 rgba(254, 243, 199, 0.22);
-}
-
-.dock-bar.theme-kinetic-shelf .dock-utility-area,
-.dock-bar.theme-kinetic-shelf .dock-start-btn {
-  transform: translateY(1px);
+  border-color: rgba(251, 191, 36, 0.72);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 10px 22px rgba(245, 158, 11, 0.26),
+    inset 0 1px 0 rgba(254, 243, 199, 0.24);
 }
 
 /* Adapt Kinetic Shelf for Top, Left, Right edges */
 .dock-position-top .dock-bar.theme-kinetic-shelf {
-  padding: 4px 14px 12px;
+  padding: 5px 16px 14px;
+  align-items: flex-start;
 }
 
 .dock-position-top .dock-bar.theme-kinetic-shelf::before {
@@ -5687,12 +6088,29 @@ body,
   top: 0;
 }
 
+.dock-position-top .dock-bar.theme-kinetic-shelf::after {
+  bottom: auto;
+  top: calc(var(--shelf-h) - 1px);
+}
+
+.dock-position-top .dock-bar.theme-kinetic-shelf .dock-zone,
+.dock-position-top .dock-bar.theme-kinetic-shelf .dock-items,
+.dock-position-top .dock-bar.theme-kinetic-shelf .dock-widget-strip {
+  align-items: flex-start;
+}
+
+.dock-position-top .dock-bar.theme-kinetic-shelf .dock-divider {
+  align-self: flex-start;
+  margin-bottom: 0;
+  margin-top: 7px;
+}
+
 .dock-position-top .dock-bar.theme-kinetic-shelf .dock-icon-frame {
-  transform: translateY(6px);
+  transform: translateY(7px);
 }
 
 .dock-position-top .dock-bar.theme-kinetic-shelf .dock-item:hover .dock-icon-frame {
-  transform: translateY(10px);
+  transform: translateY(12px) scale(1.06);
 }
 
 .dock-position-top .dock-bar.theme-kinetic-shelf .widget-pill.is-elevated {
@@ -5701,7 +6119,8 @@ body,
 
 .dock-position-left .dock-bar.theme-kinetic-shelf,
 .dock-position-right .dock-bar.theme-kinetic-shelf {
-  padding: 6px 4px;
+  padding: 8px 4px;
+  align-items: center;
 }
 
 .dock-position-left .dock-bar.theme-kinetic-shelf::before,
@@ -5710,6 +6129,11 @@ body,
   bottom: 0;
   height: auto;
   width: 36px;
+}
+
+.dock-position-left .dock-bar.theme-kinetic-shelf::after,
+.dock-position-right .dock-bar.theme-kinetic-shelf::after {
+  display: none;
 }
 
 .dock-position-left .dock-bar.theme-kinetic-shelf::before {
@@ -5723,52 +6147,75 @@ body,
 }
 
 .dock-position-left .dock-bar.theme-kinetic-shelf .dock-icon-frame {
-  transform: translateX(4px);
+  transform: translateX(5px);
 }
 
 .dock-position-right .dock-bar.theme-kinetic-shelf .dock-icon-frame {
-  transform: translateX(-4px);
+  transform: translateX(-5px);
+}
+
+.dock-position-left .dock-bar.theme-kinetic-shelf .dock-divider,
+.dock-position-right .dock-bar.theme-kinetic-shelf .dock-divider {
+  width: 20px;
+  height: 1px;
+  align-self: center;
+  margin: 2px 0;
 }
 
 /* ----------------------------------------------------------------------------
    4. EDITORIAL QUIET (theme-editorial-mono)
-   Monochrome architectural glass with hairline discipline & calm luminance
+   Architectural warm obsidian-ink glass, ivory hairline discipline & calm luminance
    ---------------------------------------------------------------------------- */
 .dock-bar.theme-editorial-mono {
-  border-radius: var(--veliq-bar-radius, 16px);
-  padding: 3px 12px;
-  gap: 8px;
-  background: linear-gradient(180deg, rgba(16, 17, 21, var(--veliq-bar-alpha, 0.9)) 0%, rgba(11, 12, 16, var(--veliq-bar-alpha, 0.94)) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-radius: clamp(8px, calc(var(--veliq-bar-radius, 18px) * 0.62), 14px);
+  padding: 4px 14px;
+  gap: 10px;
+  background: linear-gradient(
+    180deg,
+    rgba(21, 21, 25, var(--veliq-bar-alpha, 0.91)) 0%,
+    rgba(13, 13, 16, var(--veliq-bar-alpha, 0.95)) 100%
+  );
+  border: 1px solid rgba(244, 241, 234, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.62),
+    0 12px 28px -6px rgba(0, 0, 0, calc(0.5 * var(--veliq-bar-shadow, 0.65))),
+    inset 0 1px 0 rgba(244, 241, 234, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42);
 }
 
 .dock-bar.theme-editorial-mono.is-opaque {
-  background: #111216;
+  background: linear-gradient(180deg, #161619 0%, #0e0e11 100%);
 }
 
 .dock-bar.theme-editorial-mono.dock-layout-full {
   border-radius: 0;
+  padding: 5px 18px;
 }
 
 .dock-bar.theme-editorial-mono .dock-divider {
-  height: 22px;
-  background: rgba(255, 255, 255, 0.09);
+  height: 16px;
+  background: rgba(244, 241, 234, 0.13);
+  margin: 0 3px;
+}
+
+.dock-bar.theme-editorial-mono .dock-item {
+  border-radius: 9px;
 }
 
 .dock-bar.theme-editorial-mono .dock-item.is-pinned-idle {
-  opacity: 0.72;
+  opacity: 0.92;
 }
 
 .dock-bar.theme-editorial-mono .dock-item.is-pinned-idle .dock-icon-img {
-  filter: saturate(0.75);
-  transition: filter 160ms ease;
+  filter: saturate(0.88);
+  transition: filter 160ms ease, transform 160ms ease;
 }
 
 .dock-bar.theme-editorial-mono .dock-item:hover,
 .dock-bar.theme-editorial-mono .dock-item.is-active {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(244, 241, 234, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(244, 241, 234, 0.08);
 }
 
 .dock-bar.theme-editorial-mono .dock-item:hover .dock-icon-img,
@@ -5777,65 +6224,77 @@ body,
 }
 
 .dock-bar.theme-editorial-mono .dock-indicator.running {
-  width: 4px;
-  background: rgba(244, 245, 247, 0.36);
+  width: 3px;
+  height: 3px;
+  background: rgba(244, 241, 234, 0.45);
 }
 
 .dock-bar.theme-editorial-mono .dock-indicator.active {
-  width: 18px;
+  width: 16px;
   height: 2px;
-  background: #f4f5f7;
-  box-shadow: 0 0 8px rgba(244, 245, 247, 0.45);
+  background: #f4f1ea;
+  box-shadow: 0 0 8px rgba(244, 241, 234, 0.45);
 }
 
 .dock-bar.theme-editorial-mono .dock-window-badge {
-  background: rgba(244, 245, 247, 0.9);
-  color: #111216;
-  box-shadow: none;
+  background: #f4f1ea;
+  color: #121216;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.dock-bar.theme-editorial-mono .dock-widget-strip {
+  gap: 2px;
 }
 
 .dock-bar.theme-editorial-mono .widget-pill {
   background: transparent;
-  border-color: transparent;
+  border: 1px solid transparent;
   box-shadow: none;
-  padding: 0 6px;
-  height: 28px;
-  color: #d5d9e2;
+  border-radius: 8px;
+  padding: 0 7px;
+  height: 29px;
+  color: #e6e2d9;
 }
 
 .dock-bar.theme-editorial-mono .widget-pill:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f5f7;
+  background: rgba(244, 241, 234, 0.07);
+  border-color: rgba(244, 241, 234, 0.11);
+  color: #faf8f4;
 }
 
 .dock-bar.theme-editorial-mono .widget-pill.is-active {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(244, 241, 234, 0.12);
+  border-color: rgba(244, 241, 234, 0.22);
   color: #ffffff;
 }
 
+/* Preserve surgical color signal ONLY for urgent approvals / alerts */
 .dock-bar.theme-editorial-mono .widget-pill-agents.is-needs-approval {
-  background: rgba(251, 191, 36, 0.14);
-  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fef3c7;
 }
 
 .dock-bar.theme-editorial-mono .layout-desk-pill,
 .dock-bar.theme-editorial-mono .widget-media-play {
-  background: rgba(244, 245, 247, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #f4f5f7;
+  height: 29px;
+  border-radius: 8px;
+  background: rgba(244, 241, 234, 0.08);
+  border: 1px solid rgba(244, 241, 234, 0.18);
+  color: #f4f1ea;
   box-shadow: none;
 }
 
 .dock-bar.theme-editorial-mono .layout-desk-pill:hover,
 .dock-bar.theme-editorial-mono .widget-media-play:hover {
-  background: rgba(244, 245, 247, 0.22);
+  background: rgba(244, 241, 234, 0.16);
+  border-color: rgba(244, 241, 234, 0.3);
 }
 
 .dock-bar.theme-editorial-mono .control-orb.is-on {
-  background: rgba(244, 245, 247, 0.16);
-  border-color: rgba(244, 245, 247, 0.42);
-  color: #f4f5f7;
+  background: rgba(244, 241, 234, 0.16);
+  border-color: rgba(244, 241, 234, 0.38);
+  color: #f4f1ea;
   box-shadow: none;
 }
 
@@ -5843,16 +6302,35 @@ body,
 .dock-bar.theme-editorial-mono .widget-accent-green,
 .dock-bar.theme-editorial-mono .widget-accent-amber,
 .dock-bar.theme-editorial-mono .widget-accent-purple {
-  color: #cbd5e1;
+  color: #d6d2c8;
 }
 
-.dock-bar.theme-editorial-mono .dock-start-btn {
-  background: rgba(255, 255, 255, 0.05);
-  color: #e2e8f0;
+.dock-bar.theme-editorial-mono .dock-clock-btn {
+  border-radius: 8px;
+  padding: 2px 8px;
 }
 
-.dock-bar.theme-editorial-mono .dock-start-btn:hover {
-  background: rgba(244, 245, 247, 0.14);
+.dock-bar.theme-editorial-mono .dock-clock-time {
+  color: #f4f1ea;
+  letter-spacing: 0.015em;
+}
+
+.dock-bar.theme-editorial-mono .dock-clock-date {
+  color: #9e9a92;
+}
+
+.dock-bar.theme-editorial-mono .dock-start-btn,
+.dock-bar.theme-editorial-mono .dock-utility-btn {
+  border-radius: 9px;
+  background: rgba(244, 241, 234, 0.05);
+  border: 1px solid rgba(244, 241, 234, 0.08);
+  color: #e6e2d9;
+}
+
+.dock-bar.theme-editorial-mono .dock-start-btn:hover,
+.dock-bar.theme-editorial-mono .dock-utility-btn:hover {
+  background: rgba(244, 241, 234, 0.13);
+  border-color: rgba(244, 241, 234, 0.22);
   color: #ffffff;
 }
 

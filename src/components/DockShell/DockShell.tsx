@@ -14,6 +14,7 @@ import {
 } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
 import { filterWidgetsForKit } from "../../kits/workspaceKits";
+import { groupModulesIntoIslands } from "../../utils/dockIslands";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
 const VIEWPORT_HORIZ_PADDING = 64;
@@ -745,10 +746,17 @@ export function DockShellView({ state, nativeChrome = false }: {
           }
         };
 
+        const renderedMap = new Map<DockModuleId, React.ReactNode>();
+        for (const id of [...zones.left, ...zones.center, ...zones.right]) {
+          if (renderedMap.has(id)) continue;
+          const el = renderModule(id);
+          if (el) renderedMap.set(id, el);
+        }
+
         const renderZoneItems = (mods: DockModuleId[]) => {
           const rendered: Array<{ id: DockModuleId; el: React.ReactNode }> = [];
           for (const id of mods) {
-            const el = renderModule(id);
+            const el = renderedMap.get(id);
             if (el) rendered.push({ id, el });
           }
           return rendered.map((item, idx) => (
@@ -761,36 +769,74 @@ export function DockShellView({ state, nativeChrome = false }: {
           ));
         };
 
-        const leftNodes = renderZoneItems(zones.left);
-        const centerNodes = renderZoneItems(zones.center);
-        const rightNodes = renderZoneItems(zones.right);
+        const isSplitIslands = themeClass === "theme-split-islands";
+        const splitIslands = isSplitIslands
+          ? groupModulesIntoIslands(zones, new Set(renderedMap.keys()))
+          : [];
+        const liveIslandTone = activeApproval
+          ? " is-live-alert"
+          : isVibeMorph
+            ? " is-live-vibe"
+            : agentSnapshot.analytics.workingCount > 0
+              ? " is-live-working"
+              : "";
+
+        const leftNodes = isSplitIslands ? [] : renderZoneItems(zones.left);
+        const centerNodes = isSplitIslands ? [] : renderZoneItems(zones.center);
+        const rightNodes = isSplitIslands ? [] : renderZoneItems(zones.right);
+
+        const barStyle: React.CSSProperties = {
+          ["--dock-icon-size" as string]: `${settings.iconSize}px`,
+          ...(fitScale < 0.995
+            ? {
+                transform: `scale(${fitScale})`,
+                transformOrigin:
+                  settings.position === "left"
+                    ? "left center"
+                    : settings.position === "right"
+                      ? "right center"
+                      : settings.position === "top"
+                        ? "center top"
+                        : "center bottom",
+              }
+            : {}),
+        };
 
         return (
           <nav
             ref={barRef}
             className={`dock-bar ${themeClass} ${glassModeClass} ${layoutClass}${
               hasCenterZone ? " has-center-zone" : ""
-            }${activeApproval ? " has-approval-morph" : ""}${
-              isVibeMorph ? " is-vibe-morph" : ""
-            }${companionOffloaded ? " is-companion-offloaded" : ""}`}
+            }${isSplitIslands ? ` island-count-${splitIslands.length}` : ""}${
+              activeApproval ? " has-approval-morph" : ""
+            }${isVibeMorph ? " is-vibe-morph" : ""}${
+              companionOffloaded ? " is-companion-offloaded" : ""
+            }`}
             aria-label="Application Dock"
-            style={
-              fitScale < 0.995
-                ? {
-                    transform: `scale(${fitScale})`,
-                    transformOrigin:
-                      settings.position === "left"
-                        ? "left center"
-                        : settings.position === "right"
-                          ? "right center"
-                          : settings.position === "top"
-                            ? "center top"
-                            : "center bottom",
-                  }
-                : undefined
-            }
+            style={barStyle}
           >
-            {hasCenterZone ? (
+            {isSplitIslands ? (
+              splitIslands.map((island) => {
+                const hasAgents = island.modules.includes("agents");
+                return (
+                  <div
+                    key={island.role}
+                    className={`dock-island dock-island-${island.role}${
+                      hasAgents ? ` has-agents${liveIslandTone}` : ""
+                    }`}
+                  >
+                    {island.modules.map((modId, idx) => (
+                      <React.Fragment key={modId}>
+                        {idx > 0 && <DockDivider />}
+                        <div className={`dock-island-mod dock-island-mod-${modId}`}>
+                          {renderedMap.get(modId)}
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                );
+              })
+            ) : hasCenterZone ? (
               <>
                 <div className="dock-zone dock-zone-left">{leftNodes}</div>
                 <div className="dock-zone dock-zone-center">{centerNodes}</div>

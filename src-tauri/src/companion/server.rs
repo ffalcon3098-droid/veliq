@@ -457,7 +457,7 @@ fn build_companion_snapshot(
 
     Ok(CompanionSnapshotPayload {
         host_name,
-        version: "0.3.1".into(),
+        version: "0.3.2".into(),
         active_kit,
         device,
         agents,
