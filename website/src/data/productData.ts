@@ -449,16 +449,16 @@ export const DOWNLOAD_ARTIFACTS = {
   exe: {
     label: 'VELIQ for Windows (NSIS Setup)',
     filename: 'veliq_0.2.0_x64-setup.exe',
-    size: '5.88 MB',
+    size: '6.45 MB',
     url: '/downloads/veliq_0.2.0_x64-setup.exe',
-    sha256: '24246856f62e9dc2bea260b7a0849f3d46082cb9d3b23e4573de718da9a2122e',
+    sha256: 'e7ceada88391cb8a2ec08f055e828389da69c6bc6a0b606f1fb40bb0141936a3',
   },
   msi: {
     label: 'VELIQ for Windows (MSI Installer)',
     filename: 'veliq_0.2.0_x64_en-US.msi',
-    size: '8.40 MB',
+    size: '9.29 MB',
     url: '/downloads/veliq_0.2.0_x64_en-US.msi',
-    sha256: 'cf49071be39ebd8407b4d82e93acc94fdbba2fcdd2bcdec4d456db6568baaef1',
+    sha256: '622255e83e0b69091a8c4cd23d0f7bff1814eb0ebc9aaf0262a5054a3c8c9d11',
   },
   updaterRepo: 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',
 } as const;
