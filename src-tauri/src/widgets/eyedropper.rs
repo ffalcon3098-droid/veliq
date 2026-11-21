@@ -13,6 +13,7 @@ pub struct PickedColor {
     pub rgb: String,
     pub tailwind: String,
     pub ral: String,
+    pub ral_alternatives: Vec<String>,
     pub r: u8,
     pub g: u8,
     pub b: u8,
@@ -128,17 +129,31 @@ pub fn format_picked_color(r: u8, g: u8, b: u8) -> PickedColor {
         .map(|(name, _)| (*name).to_string())
         .unwrap_or_else(|| "custom".to_string());
 
-    let ral = RAL_CLASSIC_TOKENS
+    let mut ral_scored: Vec<(&str, i64)> = RAL_CLASSIC_TOKENS
         .iter()
-        .min_by_key(|(_, (tr, tg, tb))| perceptual_color_dist_sq(r, g, b, *tr, *tg, *tb))
+        .map(|(name, (tr, tg, tb))| (*name, perceptual_color_dist_sq(r, g, b, *tr, *tg, *tb)))
+        .collect();
+    ral_scored.sort_by_key(|&(_, d)| d);
+    let ral = ral_scored
+        .first()
         .map(|(name, _)| (*name).to_string())
         .unwrap_or_else(|| "RAL 7035 Light Grey".to_string());
+    let ral_alternatives: Vec<String> = ral_scored
+        .iter()
+        .take(3)
+        .map(|(name, d)| {
+            // Max perceptual dist sq is roughly 9 * 255^2 ≈ 585225
+            let sim = (100.0 - (((*d as f64).sqrt() / 765.0) * 100.0)).clamp(0.0, 100.0).round() as u32;
+            format!("{name} ({sim}%)")
+        })
+        .collect();
 
     PickedColor {
         hex,
         rgb,
         tailwind,
         ral,
+        ral_alternatives,
         r,
         g,
         b,
@@ -220,6 +235,8 @@ mod tests {
 
         let light_grey = format_picked_color(215, 215, 215);
         assert!(light_grey.ral.starts_with("RAL 7035"));
+        assert_eq!(light_grey.ral_alternatives.len(), 3);
+        assert!(light_grey.ral_alternatives[0].starts_with("RAL 7035"));
 
         let traffic_orange = format_picked_color(245, 64, 33);
         assert!(traffic_orange.ral.starts_with("RAL 2009"));

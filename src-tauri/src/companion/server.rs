@@ -192,6 +192,12 @@ pub struct CompanionMicBody {
     pub muted: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionPitchFocusBody {
+    pub hwnd: isize,
+}
+
 pub fn build_router(state: CompanionServerState) -> Router {
     Router::new()
         .route("/", get(serve_companion_index))
@@ -204,6 +210,8 @@ pub fn build_router(state: CompanionServerState) -> Router {
         .route("/api/companion/audio", get(handle_get_audio_mixer))
         .route("/api/companion/audio/app", post(handle_set_app_audio))
         .route("/api/companion/audio/mic", post(handle_set_mic_mute))
+        .route("/api/companion/pitch", get(handle_get_pitch_state))
+        .route("/api/companion/pitch/focus", post(handle_focus_pitch_window))
         .route("/api/tasks", post(handle_create_task))
         .route("/api/tasks/:id/toggle", post(handle_toggle_task))
         .route("/api/approvals/:id/decide", post(handle_decide_approval))
@@ -449,7 +457,7 @@ fn build_companion_snapshot(
 
     Ok(CompanionSnapshotPayload {
         host_name,
-        version: "0.3.0".into(),
+        version: "0.3.1".into(),
         active_kit,
         device,
         agents,
@@ -661,6 +669,113 @@ async fn handle_set_mic_mute(
     {
         Ok(Ok(snap)) => (StatusCode::OK, Json(snap)).into_response(),
         Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_get_pitch_state(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+) -> Response {
+    if let Err(resp) = auth_device(&headers, &state) {
+        return resp;
+    }
+    let active = state
+        .app_state
+        .settings
+        .read()
+        .map(|s| s.client_pitch_mode)
+        .unwrap_or(false);
+    let allowed_set: std::collections::HashSet<isize> = state
+        .app_state
+        .pitch_allowed_hwnds
+        .lock()
+        .map(|g| g.iter().copied().collect())
+        .unwrap_or_default();
+    let allowed_windows: Vec<serde_json::Value> = if active && !allowed_set.is_empty() {
+        state
+            .app_state
+            .registry
+            .read()
+            .map(|reg| {
+                reg.windows
+                    .iter()
+                    .filter(|w| allowed_set.contains(&w.hwnd))
+                    .map(|w| {
+                        json!({
+                            "hwnd": w.hwnd,
+                            "appName": w.app_name,
+                            "title": w.title,
+                            "isActive": w.is_active
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    (
+        StatusCode::OK,
+        Json(json!({ "active": active, "allowedWindows": allowed_windows })),
+    )
+        .into_response()
+}
+
+async fn handle_focus_pitch_window(
+    headers: HeaderMap,
+    State(state): State<CompanionServerState>,
+    Json(body): Json<CompanionPitchFocusBody>,
+) -> Response {
+    if let Err(resp) = verify_same_origin(&headers) {
+        return resp;
+    }
+    let device = match auth_device(&headers, &state) {
+        Ok(d) => d,
+        Err(resp) => return resp,
+    };
+    if !matches!(device.role, DeviceRole::MacroRunner | DeviceRole::Approver) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Pitch remote requires Macro Runner or Approver role" })),
+        )
+            .into_response();
+    }
+    let active = state
+        .app_state
+        .settings
+        .read()
+        .map(|s| s.client_pitch_mode)
+        .unwrap_or(false);
+    let is_allowed = active
+        && state
+            .app_state
+            .pitch_allowed_hwnds
+            .lock()
+            .map(|g| g.contains(&body.hwnd))
+            .unwrap_or(false);
+    if !is_allowed {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Window is not in the active Pitch Shield allowlist" })),
+        )
+            .into_response();
+    }
+    let store = Arc::clone(&state.app_state.agent_store);
+    let device_id = device.id.clone();
+    let hwnd = body.hwnd;
+    let res = tokio::task::spawn_blocking(move || {
+        let act = crate::windows::activation::activate_window(hwnd);
+        store.record_audit("companion", Some(&device_id), "pitch:focus", None, "focused");
+        act
+    })
+    .await;
+    match res {
+        Ok(act) => (StatusCode::OK, Json(act)).into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string() })),
@@ -1366,6 +1481,7 @@ mod tests {
             appbar_registered: AtomicBool::new(false),
             vibe_hidden_hwnds: Mutex::new(Vec::new()),
             pitch_hidden_hwnds: Mutex::new(Vec::new()),
+            pitch_allowed_hwnds: Mutex::new(Vec::new()),
             watched_game_hwnd: Mutex::new(None),
             last_watchdog_capture: Mutex::new(None),
             watchdog_frame_state: Mutex::new(None),
@@ -1677,6 +1793,56 @@ mod tests {
             )
             .await,
             403
+        );
+
+        // 6. Pitch Remote enforces allowlist & role
+        let macro_tok = "vq_pitch_macro_tok";
+        let _mdev = store
+            .add_device("dev-pitch", "Tablet", "tablet", DeviceRole::MacroRunner, macro_tok)
+            .unwrap();
+        assert_eq!(
+            http_req(addr, "GET", "/api/companion/pitch", Some(macro_tok), None, None).await,
+            200
+        );
+        // Pitch Shield inactive -> focus blocked (403)
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/companion/pitch/focus",
+                Some(macro_tok),
+                None,
+                Some(json!({ "hwnd": 9999 })),
+            )
+            .await,
+            403
+        );
+        // Active Pitch Shield with allowlisted HWND -> non-allowlisted blocked (403), allowlisted allowed (200)
+        srv_state.app_state.settings.write().unwrap().client_pitch_mode = true;
+        *srv_state.app_state.pitch_allowed_hwnds.lock().unwrap() = vec![4242];
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/companion/pitch/focus",
+                Some(macro_tok),
+                None,
+                Some(json!({ "hwnd": 9999 })),
+            )
+            .await,
+            403
+        );
+        assert_eq!(
+            http_req(
+                addr,
+                "POST",
+                "/api/companion/pitch/focus",
+                Some(macro_tok),
+                None,
+                Some(json!({ "hwnd": 4242 })),
+            )
+            .await,
+            200
         );
     }
 }

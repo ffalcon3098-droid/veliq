@@ -11,6 +11,10 @@ use windows::Win32::NetworkManagement::IpHelper::{
     ICMP_ECHO_REPLY, IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+};
+use windows::core::PCWSTR;
 
 const IF_TYPE_ETHERNET: u32 = 6;
 const IF_TYPE_LOOPBACK: u32 = 24;
@@ -30,6 +34,13 @@ pub struct NetworkAdapterInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SerialPortInfo {
+    pub port: String,
+    pub device_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IndustrialDeviceStatus {
     pub id: String,
     pub label: String,
@@ -39,16 +50,106 @@ pub struct IndustrialDeviceStatus {
     pub online: bool,
     pub latency_ms: Option<u32>,
     pub detail: String,
+    pub subnet_mismatch: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndustrialNetworkSnapshot {
     pub adapters: Vec<NetworkAdapterInfo>,
+    pub serial_ports: Vec<SerialPortInfo>,
     pub devices: Vec<IndustrialDeviceStatus>,
     pub online_count: usize,
     pub total_count: usize,
     pub checked_at_ms: u64,
+}
+
+pub fn is_same_ipv4_subnet(a: Ipv4Addr, b: Ipv4Addr, prefix_len: u8) -> bool {
+    if prefix_len == 0 {
+        return true;
+    }
+    let mask = if prefix_len >= 32 {
+        u32::MAX
+    } else {
+        u32::MAX.checked_shl(32 - prefix_len as u32).unwrap_or(0)
+    };
+    (u32::from(a) & mask) == (u32::from(b) & mask)
+}
+
+fn is_private_or_link_local(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_link_local()
+}
+
+/// Lists active Windows COM / USB-RS485 serial ports passively via `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`.
+pub fn list_serial_ports() -> Vec<SerialPortInfo> {
+    let subkey: Vec<u16> = "HARDWARE\\DEVICEMAP\\SERIALCOMM\0".encode_utf16().collect();
+    let mut ports = Vec::new();
+    // SAFETY: Standard read-only Win32 registry enumeration of Windows SERIALCOMM map.
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return ports;
+        }
+        let mut index = 0u32;
+        loop {
+            let mut name_buf = [0u16; 256];
+            let mut name_len = name_buf.len() as u32;
+            let mut data_buf = [0u8; 256];
+            let mut data_len = data_buf.len() as u32;
+            let mut value_type = 0u32;
+            let status = RegEnumValueW(
+                hkey,
+                index,
+                windows::core::PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                Some(&mut value_type),
+                Some(data_buf.as_mut_ptr()),
+                Some(&mut data_len),
+            );
+            if status.is_err() {
+                break;
+            }
+            let dev_path = String::from_utf16_lossy(&name_buf[..name_len as usize])
+                .trim_end_matches('\0')
+                .to_string();
+            let u16_len = (data_len as usize) / 2;
+            let mut u16_vals = Vec::with_capacity(u16_len);
+            for chunk in data_buf[..u16_len * 2].chunks_exact(2) {
+                u16_vals.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+            }
+            let port_name = String::from_utf16_lossy(&u16_vals)
+                .trim_end_matches('\0')
+                .trim()
+                .to_string();
+            if !port_name.is_empty() {
+                ports.push(SerialPortInfo {
+                    port: port_name,
+                    device_path: dev_path,
+                });
+            }
+            index += 1;
+            if index > 64 {
+                break;
+            }
+        }
+        let _ = RegCloseKey(hkey);
+    }
+    ports.sort_by_key(|p| {
+        p.port
+            .trim_start_matches("COM")
+            .parse::<u32>()
+            .unwrap_or(u32::MAX)
+    });
+    ports
 }
 
 pub fn default_port_for_protocol(protocol: &str) -> Option<u16> {
@@ -200,9 +301,22 @@ pub(crate) fn icmp_ping_ipv4(ip: Ipv4Addr, timeout_ms: u32) -> Result<u32, Strin
     }
 }
 
-pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceStatus {
+pub fn probe_single_device(
+    target: &IndustrialTargetDevice,
+    adapters: &[NetworkAdapterInfo],
+) -> IndustrialDeviceStatus {
     let protocol = target.protocol.as_str();
     let effective_port = target.port.or_else(|| default_port_for_protocol(protocol));
+    let target_ip = target.host.parse::<Ipv4Addr>().ok();
+    let subnet_mismatch = match target_ip {
+        Some(ip) if is_private_or_link_local(ip) && !adapters.is_empty() => !adapters.iter().any(|ad| {
+            ad.ipv4
+                .parse::<Ipv4Addr>()
+                .map(|ad_ip| is_same_ipv4_subnet(ad_ip, ip, ad.prefix_len))
+                .unwrap_or(false)
+        }),
+        _ => false,
+    };
 
     if protocol == "ping" || effective_port.is_none() {
         let Some(ip) = resolve_ipv4(&target.host) else {
@@ -215,6 +329,7 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                 online: false,
                 latency_ms: None,
                 detail: "Unresolved host".to_string(),
+                subnet_mismatch,
             };
         };
         match icmp_ping_ipv4(ip, 500) {
@@ -227,6 +342,7 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                 online: true,
                 latency_ms: Some(rtt),
                 detail: format!("{rtt}ms ICMP"),
+                subnet_mismatch: false,
             },
             Err(err) => IndustrialDeviceStatus {
                 id: target.id.clone(),
@@ -236,7 +352,12 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                 protocol: "ping".to_string(),
                 online: false,
                 latency_ms: None,
-                detail: err,
+                detail: if subnet_mismatch {
+                    "Subnet mismatch (check NIC IP)".to_string()
+                } else {
+                    err
+                },
+                subnet_mismatch,
             },
         }
     } else {
@@ -255,6 +376,7 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                 online: false,
                 latency_ms: None,
                 detail: "Unresolved host".to_string(),
+                subnet_mismatch,
             };
         };
         let started = Instant::now();
@@ -271,6 +393,7 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                     online: true,
                     latency_ms: Some(ms),
                     detail: format!("TCP :{port} ({ms}ms)"),
+                    subnet_mismatch: false,
                 }
             }
             Err(_) => IndustrialDeviceStatus {
@@ -281,7 +404,12 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
                 protocol: protocol.to_string(),
                 online: false,
                 latency_ms: None,
-                detail: format!("TCP :{port} offline"),
+                detail: if subnet_mismatch {
+                    format!("TCP :{port} · Subnet mismatch")
+                } else {
+                    format!("TCP :{port} offline")
+                },
+                subnet_mismatch,
             },
         }
     }
@@ -290,13 +418,15 @@ pub fn probe_single_device(target: &IndustrialTargetDevice) -> IndustrialDeviceS
 /// Probes only user-configured targets with bounded concurrency (`<= 4` sockets at a time).
 pub fn probe_industrial_network(targets: &[IndustrialTargetDevice]) -> IndustrialNetworkSnapshot {
     let adapters = list_active_ipv4_adapters();
+    let serial_ports = list_serial_ports();
     let mut devices = Vec::with_capacity(targets.len());
 
     for chunk in targets.chunks(MAX_CONCURRENT_PROBES) {
+        let adapters_ref = &adapters;
         let chunk_results: Vec<IndustrialDeviceStatus> = std::thread::scope(|s| {
             let handles: Vec<_> = chunk
                 .iter()
-                .map(|target| s.spawn(move || probe_single_device(target)))
+                .map(|target| s.spawn(move || probe_single_device(target, adapters_ref)))
                 .collect();
             handles
                 .into_iter()
@@ -315,6 +445,7 @@ pub fn probe_industrial_network(targets: &[IndustrialTargetDevice]) -> Industria
 
     IndustrialNetworkSnapshot {
         adapters,
+        serial_ports,
         devices,
         online_count,
         total_count,
@@ -358,5 +489,32 @@ mod tests {
         assert_eq!(snap.total_count, 1);
         assert_eq!(snap.devices.len(), 1);
         assert_eq!(snap.devices[0].protocol, "ping");
+    }
+
+    #[test]
+    fn detects_ipv4_subnet_matches_and_mismatches() {
+        assert!(is_same_ipv4_subnet(
+            Ipv4Addr::new(192, 168, 1, 50),
+            Ipv4Addr::new(192, 168, 1, 10),
+            24
+        ));
+        assert!(!is_same_ipv4_subnet(
+            Ipv4Addr::new(192, 168, 1, 50),
+            Ipv4Addr::new(192, 168, 0, 10),
+            24
+        ));
+        assert!(is_same_ipv4_subnet(
+            Ipv4Addr::new(10, 10, 5, 1),
+            Ipv4Addr::new(10, 10, 99, 200),
+            16
+        ));
+    }
+
+    #[test]
+    fn lists_serial_ports_without_crashing() {
+        let ports = list_serial_ports();
+        for p in &ports {
+            assert!(!p.port.is_empty());
+        }
     }
 }

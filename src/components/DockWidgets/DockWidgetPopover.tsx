@@ -757,6 +757,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
             }
             settings={settings}
             apps={apps}
+            notes={notes}
             onUpdateSettings={onUpdateSettings}
           />
         )}
@@ -802,6 +803,11 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
                     {pickedColor.ral}
                   </span>
                 )}
+                {(pickedColor.ralAlternatives ?? []).length > 1 && (
+                  <span className="settings-hint">
+                    {pickedColor.ralAlternatives!.slice(0, 3).join(" · ")}
+                  </span>
+                )}
               </div>
               <div className="eyedropper-copy-stack">
                 <button
@@ -822,6 +828,20 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
                     }
                   >
                     <Copy size={11} /> RAL
+                  </button>
+                )}
+                {pickedColor.ral && (
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    title="Copy industrial powder-coat specification line"
+                    onClick={() =>
+                      navigator.clipboard?.writeText(
+                        `${pickedColor.ral} (${pickedColor.hex} · Electrostatic Powder Coat)`
+                      )
+                    }
+                  >
+                    <Copy size={11} /> Spec
                   </button>
                 )}
               </div>

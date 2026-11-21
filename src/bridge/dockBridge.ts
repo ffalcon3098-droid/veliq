@@ -323,6 +323,10 @@ export const dockBridge = {
     return invoke<number>("toggle_client_pitch_mode", { enable, allowedHwnds });
   },
 
+  openNetworkAdapters(): Promise<void> {
+    return invoke<void>("open_network_adapters");
+  },
+
   setWatchedGameWindow(
     hwnd: number | null,
     title?: string | null

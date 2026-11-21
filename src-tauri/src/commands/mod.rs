@@ -86,6 +86,7 @@ pub struct AppState {
     pub appbar_registered: AtomicBool,
     pub vibe_hidden_hwnds: Mutex<Vec<isize>>,
     pub pitch_hidden_hwnds: Mutex<Vec<isize>>,
+    pub pitch_allowed_hwnds: Mutex<Vec<isize>>,
     pub watched_game_hwnd: Mutex<Option<(isize, String)>>,
     pub last_watchdog_capture: Mutex<Option<std::time::Instant>>,
     pub watchdog_frame_state: Mutex<Option<(u64, u32)>>,
@@ -1562,8 +1563,12 @@ pub async fn toggle_client_pitch_mode(
     state: State<'_, Arc<AppState>>,
 ) -> Result<usize, String> {
     let state_arc = Arc::clone(state.inner());
+    let allowed_snapshot = allowed_hwnds.clone();
     let changed = tauri::async_runtime::spawn_blocking(move || {
         if enable {
+            if let Ok(mut allow_guard) = state_arc.pitch_allowed_hwnds.lock() {
+                *allow_guard = allowed_snapshot;
+            }
             let allowed: std::collections::HashSet<isize> = allowed_hwnds.into_iter().collect();
             let to_hide: Vec<isize> = {
                 let reg = state_arc
@@ -1597,6 +1602,9 @@ pub async fn toggle_client_pitch_mode(
             }
             count
         } else {
+            if let Ok(mut allow_guard) = state_arc.pitch_allowed_hwnds.lock() {
+                allow_guard.clear();
+            }
             let hwnds: Vec<isize> = state_arc
                 .pitch_hidden_hwnds
                 .lock()
@@ -1622,6 +1630,18 @@ pub async fn toggle_client_pitch_mode(
     next_settings.client_pitch_mode = enable;
     state.persist_and_broadcast_settings(&app, next_settings, false)?;
     Ok(changed)
+}
+
+#[tauri::command]
+pub fn open_network_adapters() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("control.exe")
+        .arg("ncpa.cpl")
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to open Network Connections (ncpa.cpl): {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]

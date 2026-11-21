@@ -130,6 +130,50 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
   const [watchdogBusy, setWatchdogBusy] = useState(false);
   const [audioMixer, setAudioMixer] = useState<AudioMixerSnapshot | null>(null);
   const [audioBusy, setAudioBusy] = useState(false);
+  const [pitchRemote, setPitchRemote] = useState<{
+    active: boolean;
+    allowedWindows: Array<{ hwnd: number; appName: string; title: string; isActive: boolean }>;
+  } | null>(null);
+  const [pitchBusy, setPitchBusy] = useState(false);
+
+  const handleFetchPitchRemote = async () => {
+    if (demoSnapshot || !token) return;
+    setPitchBusy(true);
+    try {
+      const res = await fetch("/api/companion/pitch", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setPitchRemote(await res.json());
+      }
+    } catch {
+      // ignore
+    } finally {
+      setPitchBusy(false);
+    }
+  };
+
+  const handleFocusPitchWindow = async (hwnd: number) => {
+    if (demoSnapshot || !token) return;
+    try {
+      const res = await fetch("/api/companion/pitch/focus", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ hwnd }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setBanner(b.error ?? `Pitch focus blocked (${res.status})`);
+        return;
+      }
+      await handleFetchPitchRemote();
+    } catch {
+      setBanner("Could not switch pitch window.");
+    }
+  };
 
   const handleFetchWatchdogSnapshot = async () => {
     if (demoSnapshot || !token) return;
@@ -744,6 +788,46 @@ export const CompanionApp: React.FC<{ preview?: boolean; demoSnapshot?: Companio
 
       {mode === "now" && (
         <div className="cmp-grid-desk">
+          {(snapshot?.activeKit === "industrial" || snapshot?.activeKit === "hybrid") && (
+            <section className="cmp-card">
+              <div className="cmp-card-head">
+                <span className="cmp-card-title">
+                  Client Pitch Remote ({pitchRemote?.active ? "LIVE" : "STANDBY"})
+                </span>
+                <button
+                  type="button"
+                  className="cmp-btn"
+                  disabled={pitchBusy || Boolean(demoSnapshot)}
+                  onClick={() => void handleFetchPitchRemote()}
+                >
+                  <RefreshCw size={12} /> Sync
+                </button>
+              </div>
+              {!pitchRemote || !pitchRemote.active ? (
+                <span className="cmp-muted">
+                  Activate Allowlist Pitch Shield on desktop to switch between approved CAD &amp; slide windows from your phone.
+                </span>
+              ) : pitchRemote.allowedWindows.length === 0 ? (
+                <span className="cmp-muted">No allowlisted windows currently open.</span>
+              ) : (
+                pitchRemote.allowedWindows.map((w) => (
+                  <div key={w.hwnd} className="cmp-session-item">
+                    <div className="cmp-card-head">
+                      <strong>{w.appName}</strong>
+                      <button
+                        type="button"
+                        className="cmp-btn cmp-btn-primary"
+                        onClick={() => void handleFocusPitchWindow(w.hwnd)}
+                      >
+                        <ExternalLink size={12} /> Show
+                      </button>
+                    </div>
+                    <span className="cmp-muted">{w.title}</span>
+                  </div>
+                ))
+              )}
+            </section>
+          )}
           {(snapshot?.activeKit === "gaming" || snapshot?.activeKit === "hybrid") && (
             <section className="cmp-card">
               <div className="cmp-card-head">

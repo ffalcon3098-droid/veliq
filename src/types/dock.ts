@@ -182,6 +182,11 @@ export interface NetworkAdapterInfo {
   isEthernet: boolean;
 }
 
+export interface SerialPortInfo {
+  port: string;
+  devicePath: string;
+}
+
 export interface IndustrialDeviceStatus {
   id: string;
   label: string;
@@ -191,10 +196,12 @@ export interface IndustrialDeviceStatus {
   online: boolean;
   latencyMs?: number | null;
   detail: string;
+  subnetMismatch?: boolean;
 }
 
 export interface IndustrialNetworkSnapshot {
   adapters: NetworkAdapterInfo[];
+  serialPorts?: SerialPortInfo[];
   devices: IndustrialDeviceStatus[];
   onlineCount: number;
   totalCount: number;
@@ -364,6 +371,7 @@ export interface PickedColor {
   rgb: string;
   tailwind: string;
   ral?: string;
+  ralAlternatives?: string[];
   r: number;
   g: number;
   b: number;
