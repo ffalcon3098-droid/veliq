@@ -109,6 +109,8 @@ pub fn run() {
     let hotkey_tid_exit = Arc::clone(&hotkey_tid);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             info!("Second instance detected; showing existing dock");
             if args.iter().any(|a| a == "--agent-center") {

@@ -32,6 +32,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { dockBridge } from "../../bridge/dockBridge";
 import { LANGUAGE_OPTIONS, normalizeLanguage } from "../../i18n/types";
 import type { TranslationKey } from "../../i18n/translations";
@@ -728,6 +730,65 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+  const [updateState, setUpdateState] = useState<{
+    status: "idle" | "checking" | "available" | "latest" | "downloading" | "error";
+    version?: string;
+    notes?: string;
+    progress?: number;
+    message?: string;
+    update?: Update;
+  }>({ status: "idle" });
+
+  const handleCheckUpdates = async () => {
+    setUpdateState({ status: "checking" });
+    try {
+      const found = await check();
+      if (found) {
+        setUpdateState({
+          status: "available",
+          version: found.version,
+          notes: found.body ?? undefined,
+          update: found,
+        });
+      } else {
+        setUpdateState({ status: "latest", message: "You are on the latest version." });
+      }
+    } catch (err) {
+      setUpdateState({
+        status: "error",
+        message: err instanceof Error ? err.message : "Update check failed.",
+      });
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    const upd = updateState.update;
+    if (!upd) return;
+    let downloaded = 0;
+    let total = 0;
+    setUpdateState((prev) => ({ ...prev, status: "downloading", progress: 0 }));
+    try {
+      await upd.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            setUpdateState((prev) => ({
+              ...prev,
+              progress: Math.min(100, Math.round((downloaded / total) * 100)),
+            }));
+          }
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateState({
+        status: "error",
+        message: err instanceof Error ? err.message : "Failed to install update.",
+      });
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sliderTimerRef = useRef<number | null>(null);
@@ -2797,6 +2858,64 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             <RefreshCw size={12} />
                             <span>Refresh State</span>
                           </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">App Updates</span>
+                      <div className="vstudio-row-item is-tile">
+                        <div className="vstudio-row-copy">
+                          <strong>
+                            {updateState.status === "available"
+                              ? `Update Ready: v${updateState.version}`
+                              : updateState.status === "downloading"
+                              ? `Downloading update${
+                                  typeof updateState.progress === "number"
+                                    ? ` (${updateState.progress}%)`
+                                    : "..."
+                                }`
+                              : updateState.status === "latest"
+                              ? "Up to date (v0.2.0)"
+                              : updateState.status === "error"
+                              ? "Update check failed"
+                              : "Signed Auto-Updates (veliq-releases)"}
+                          </strong>
+                          <small>
+                            {updateState.status === "available"
+                              ? updateState.notes || "Click Download & Restart to install."
+                              : updateState.message ||
+                                "Verify and install signed updates directly from GitHub Releases."}
+                          </small>
+                        </div>
+                        <div className="vstudio-inline-ctrls">
+                          {updateState.status === "available" ? (
+                            <button
+                              type="button"
+                              className="vstudio-action-btn is-primary"
+                              onClick={() => void handleInstallUpdate()}
+                            >
+                              <Download size={12} />
+                              <span>Download &amp; Restart</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="vstudio-action-btn"
+                              disabled={
+                                updateState.status === "checking" ||
+                                updateState.status === "downloading"
+                              }
+                              onClick={() => void handleCheckUpdates()}
+                            >
+                              <RefreshCw size={12} />
+                              <span>
+                                {updateState.status === "checking"
+                                  ? "Checking..."
+                                  : "Check for Updates"}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
