@@ -45,7 +45,42 @@ const DOC_SECTIONS = [
     'Uninstall and remove local data',
     'Uninstall VELIQ from Windows Settings → Apps → Installed apps. Provider hook setup backs up existing configs as .veliq.bak; dock settings, SQLite agent state, and saved layouts live locally inside your Windows AppData directory.',
   ],
+  [
+    'developers',
+    'Developer Kit & Open Interfaces',
+    'VELIQ exposes its integration surface openly so developers can inspect installer verification, automate workspace tasks, and connect custom AI CLIs or MCP clients without touching the desktop core.',
+  ],
+  [
+    'pipe-protocol',
+    'dockctl CLI, Named Pipe & Hook Schema',
+    'External scripts and AI providers talk to the running desktop host over the local Windows Named Pipe \\\\.\\pipe\\veliq-agent-events or via the bundled dockctl binary.',
+  ],
+  [
+    'mcp-tools',
+    'Built-in stdio MCP Server (dockctl mcp)',
+    'Run dockctl mcp as a standard stdio Model Context Protocol (2024-11-05) server so editors and autonomous agents can query tasks, create todos, mark work done, or emit live status updates.',
+  ],
 ] as const;
+
+const HOOK_PAYLOAD_SAMPLE = `{
+  "hook_event_name": "PermissionRequest",
+  "session_id": "sess-01",
+  "cwd": "C:\\\\Projects\\\\my-app",
+  "tool_name": "Bash",
+  "taskTitle": "Run test suite"
+}`;
+
+const MCP_CONFIG_SAMPLE = `{
+  "mcpServers": {
+    "veliq": {
+      "command": "dockctl",
+      "args": ["mcp"]
+    }
+  }
+}`;
+
+const VERIFY_INSTALLER_SAMPLE = `irm 'https://veliq.online/install.ps1' -OutFile install.ps1
+(Get-FileHash .\\veliq_0.2.0_x64-setup.exe -Algorithm SHA256).Hash`;
 
 export function Docs() {
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
@@ -127,6 +162,119 @@ export function Docs() {
                     <span className="sr-only" aria-live="polite">
                       {copiedCmd ? `${copiedCmd} copied to clipboard` : ''}
                     </span>
+                  </div>
+                </>
+              )}
+              {id === 'developers' && (
+                <>
+                  <div className="docs-spec-grid">
+                    <div className="docs-spec-card">
+                      <b>Open Contracts</b>
+                      <p>
+                        Named Pipe events, <code>dockctl</code> CLI &amp; stdio MCP tools, AI hook adapters (<code>claude-code</code>, <code>codex</code>, <code>cursor</code>, <code>antigravity</code>), and installer verification scripts.
+                      </p>
+                    </div>
+                    <div className="docs-spec-card">
+                      <b>Local State Paths</b>
+                      <p>
+                        <code>%APPDATA%\com.veliq.dock\dock_settings.json</code>, <code>dock_layouts.json</code>, and <code>%LOCALAPPDATA%\veliq\taskbar_recovery.json</code>.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="docs-code-card">
+                    <div className="docs-code-head">
+                      <span>Inspectable Installer &amp; SHA-256 Check</span>
+                      <div className="docs-code-actions">
+                        <a
+                          href="/install.ps1"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="docs-inline-link"
+                        >
+                          View install.ps1
+                        </a>
+                        <button
+                          type="button"
+                          className="docs-code-copy"
+                          onClick={() => copyCmd(VERIFY_INSTALLER_SAMPLE)}
+                        >
+                          {copiedCmd === VERIFY_INSTALLER_SAMPLE ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="docs-code-pre">
+                      <code>{VERIFY_INSTALLER_SAMPLE}</code>
+                    </pre>
+                  </div>
+                </>
+              )}
+              {id === 'pipe-protocol' && (
+                <>
+                  <div className="docs-cli-row" role="group" aria-label="Copy dockctl task commands">
+                    {[
+                      'dockctl emit --provider custom --event session_started --workspace "C:\\repo" --task "Indexing"',
+                      'dockctl task list',
+                      'dockctl task add "C:\\repo" "Ship release" custom',
+                    ].map((cmd) => (
+                      <button
+                        key={cmd}
+                        type="button"
+                        className="docs-cli-chip"
+                        aria-label={`Copy ${cmd}`}
+                        onClick={() => copyCmd(cmd)}
+                      >
+                        <code>{cmd}</code>
+                        <span>{copiedCmd === cmd ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="docs-code-card">
+                    <div className="docs-code-head">
+                      <span>Stdin Hook JSON Payload (\\.\pipe\veliq-agent-events)</span>
+                      <button
+                        type="button"
+                        className="docs-code-copy"
+                        onClick={() => copyCmd(HOOK_PAYLOAD_SAMPLE)}
+                      >
+                        {copiedCmd === HOOK_PAYLOAD_SAMPLE ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <pre className="docs-code-pre">
+                      <code>{HOOK_PAYLOAD_SAMPLE}</code>
+                    </pre>
+                  </div>
+                </>
+              )}
+              {id === 'mcp-tools' && (
+                <>
+                  <div className="docs-spec-grid">
+                    <div className="docs-spec-card">
+                      <b>veliq_list_tasks / veliq_add_task / veliq_complete_task</b>
+                      <p>
+                        Read workspace-scoped project tasks, create follow-up items with optional <code>provider</code> metadata, or toggle completion by <code>taskId</code>.
+                      </p>
+                    </div>
+                    <div className="docs-spec-card">
+                      <b>veliq_emit_status</b>
+                      <p>
+                        Push live <code>provider</code>, <code>event</code>, <code>sessionId</code>, <code>workspacePath</code>, and <code>taskTitle</code> updates directly to the dock ribbon.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="docs-code-card">
+                    <div className="docs-code-head">
+                      <span>MCP Client Config (stdio)</span>
+                      <button
+                        type="button"
+                        className="docs-code-copy"
+                        onClick={() => copyCmd(MCP_CONFIG_SAMPLE)}
+                      >
+                        {copiedCmd === MCP_CONFIG_SAMPLE ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <pre className="docs-code-pre">
+                      <code>{MCP_CONFIG_SAMPLE}</code>
+                    </pre>
                   </div>
                 </>
               )}
