@@ -1,5 +1,6 @@
 import React from "react";
 import { Search } from "lucide-react";
+import { useI18n } from "../../i18n/useI18n";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
 
 interface DockStartButtonProps {
@@ -13,8 +14,10 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
   active = false,
   onClick,
 }) => {
+  const { t } = useI18n();
   const btnSize = Math.max(38, Math.round(iconSize * 0.88));
   const glyphSize = Math.max(18, Math.round(iconSize * 0.44));
+  const startLabel = t("dockMenu.start");
 
   return (
     <button
@@ -22,9 +25,9 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
       className={`dock-start-btn ${active ? "is-active" : ""}`}
       style={{ width: `${btnSize}px`, height: `${btnSize}px` }}
       onClick={onClick}
-      aria-label="Başlat"
+      aria-label={startLabel}
     >
-      <DockTooltip text="Başlat" />
+      <DockTooltip text={startLabel} />
       <svg
         width={glyphSize}
         height={glyphSize}
@@ -44,14 +47,18 @@ export const DockStartButton: React.FC<DockStartButtonProps> = ({
 export const DockSearchButton: React.FC<{ active?: boolean; onClick: () => void }> = ({
   active = false,
   onClick,
-}) => (
-  <button
-    type="button"
-    className={`dock-search-btn ${active ? "is-active" : ""}`}
-    onClick={onClick}
-    aria-label="Ara"
-  >
-    <DockTooltip text="Ara" />
-    <Search size={14} strokeWidth={2.2} />
-  </button>
-);
+}) => {
+  const { t } = useI18n();
+  const searchLabel = t("dockStart.search");
+  return (
+    <button
+      type="button"
+      className={`dock-search-btn ${active ? "is-active" : ""}`}
+      onClick={onClick}
+      aria-label={searchLabel}
+    >
+      <DockTooltip text={searchLabel} />
+      <Search size={14} strokeWidth={2.2} />
+    </button>
+  );
+};

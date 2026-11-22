@@ -419,6 +419,7 @@ impl DockSettings {
                 | "monolith-hud"
                 | "kinetic-shelf"
                 | "editorial-mono"
+                | "aurora-glass"
                 | "dark-glass"
                 | "midnight-glass"
                 | "ios-glass"
@@ -430,7 +431,7 @@ impl DockSettings {
         }
         if !matches!(
             self.studio_surface.as_str(),
-            "parchment" | "nocturne" | "timeline"
+            "parchment" | "nocturne" | "aurora" | "timeline"
         ) {
             self.studio_surface = default_studio_surface();
         }

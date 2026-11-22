@@ -247,7 +247,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     system: "System Telemetry",
     weather: "Weather",
     github: "GitHub Activity",
-    calendar: "Bildirimler",
+    calendar: "Notifications",
     notes: "Quick To-Do & Notes",
     pomodoro: "Focus Timer",
     ind_net: "NIC & PLC Radar",

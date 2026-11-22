@@ -28,6 +28,7 @@ import {
   Search,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -64,6 +65,11 @@ import {
   DEFAULT_ELEMENT_APPEARANCE,
   resolveEffectiveSurface,
 } from "../../utils/atelierTheme";
+import {
+  THEME_PRESETS,
+  applyThemePresetToSettings,
+  detectActiveThemePreset,
+} from "../../themes/themePresets";
 import { WIDGET_REGISTRY } from "../../widgets/registry";
 import { AppearanceElementEditor } from "./AppearanceElementEditor";
 import { DockEditorTab } from "./DockEditorTab";
@@ -187,6 +193,11 @@ const ARCHITECTURE_CARDS: ReadonlyArray<{
     id: "editorial-mono",
     title: "Editorial Quiet",
     sub: "Warm obsidian hairline & calm luminance",
+  },
+  {
+    id: "aurora-glass",
+    title: "Aurora Glass",
+    sub: "Luminous indigo pill + iridescent rim glow",
   },
 ];
 
@@ -499,6 +510,35 @@ function renderArchitectureSvg(id: DockTheme): React.ReactNode {
         <rect x="52" y="10" width="13" height="14" rx="3.5" fill="var(--at-muted)" opacity="0.75" />
         <rect x="70" y="12" width="28" height="14" rx="4" fill="var(--at-card)" stroke="var(--at-accent)" strokeOpacity="0.7" strokeWidth="1" />
         <rect x="103" y="24" width="15" height="7" rx="2.5" fill="var(--at-muted)" opacity="0.55" />
+      </svg>
+    );
+  }
+  if (id === "aurora-glass") {
+    return (
+      <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
+        <defs>
+          <linearGradient id="archAuroraRim" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#8b5cf6" />
+            <stop offset="48%" stopColor="#38bdf8" />
+            <stop offset="100%" stopColor="#fb7185" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="6"
+          y="11"
+          width="120"
+          height="20"
+          rx="10"
+          fill="#12142b"
+          stroke="url(#archAuroraRim)"
+          strokeWidth="1.4"
+        />
+        <rect x="13" y="16" width="8" height="10" rx="3" fill="#a78bfa" />
+        <rect x="24" y="16" width="8" height="10" rx="3" fill="#38bdf8" opacity="0.85" />
+        <rect x="35" y="16" width="8" height="10" rx="3" fill="#fb7185" opacity="0.82" />
+        <rect x="47" y="15" width="28" height="12" rx="6" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" strokeWidth="0.9" />
+        <rect x="79" y="15" width="26" height="12" rx="6" fill="rgba(139,92,246,0.22)" stroke="#a78bfa" strokeWidth="0.9" />
+        <circle cx="115" cy="21" r="3.5" fill="#f4f3ff" opacity="0.8" />
       </svg>
     );
   }
@@ -1061,6 +1101,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
           : {}),
         ...(parsed.studioSurface === "parchment" ||
         parsed.studioSurface === "nocturne" ||
+        parsed.studioSurface === "aurora" ||
         parsed.studioSurface === "timeline"
           ? { studioSurface: parsed.studioSurface as StudioSurface }
           : {}),
@@ -1326,13 +1367,19 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
             onClick={() =>
               updateField(
                 "studioSurface",
-                resolvedSurface === "parchment" ? "nocturne" : "parchment"
+                resolvedSurface === "parchment"
+                  ? "nocturne"
+                  : resolvedSurface === "nocturne"
+                    ? "aurora"
+                    : "parchment"
               )
             }
             title={
               resolvedSurface === "parchment"
                 ? t("studio.surface.toNocturne")
-                : t("studio.surface.toParchment")
+                : resolvedSurface === "nocturne"
+                  ? t("studio.surface.toAurora")
+                  : t("studio.surface.toParchment")
             }
           >
             {resolvedSurface === "parchment" ? (
@@ -1340,10 +1387,15 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                 <Moon size={12} />
                 <span>Nocturne</span>
               </>
+            ) : resolvedSurface === "nocturne" ? (
+              <>
+                <Sparkles size={12} />
+                <span>Aurora</span>
+              </>
             ) : (
               <>
                 <Sun size={12} />
-                <span>Parchment</span>
+                <span>Daylight</span>
               </>
             )}
           </button>
@@ -1522,6 +1574,60 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               <>
                 {category === "appearance" && (
                   <>
+                    <div className="vstudio-section">
+                      <div className="vstudio-preset-head">
+                        <span className="vstudio-group-label">
+                          {appLang === "tr" ? "Hazır Tema Paketleri (Tek Tık)" : "Preset Themes (1-Click)"}
+                        </span>
+                        <span className="vstudio-preset-status">
+                          {detectActiveThemePreset(settings)
+                            ? (appLang === "tr" ? "Hazır Tema" : "Preset Active")
+                            : (appLang === "tr" ? "Özel Ayar" : "Custom")}
+                        </span>
+                      </div>
+                      <div className="vstudio-preset-grid">
+                        {THEME_PRESETS.map((preset) => {
+                          const isSelected = detectActiveThemePreset(settings) === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className={`vstudio-preset-card ${isSelected ? "is-selected" : ""}`}
+                              style={
+                                {
+                                  "--preset-bg": preset.swatches[0],
+                                  "--preset-accent": preset.swatches[1],
+                                  "--preset-accent2": preset.swatches[2],
+                                } as React.CSSProperties
+                              }
+                              onClick={() => {
+                                setSubCrumb("Preset Themes");
+                                onUpdate(applyThemePresetToSettings(settings, preset.id));
+                              }}
+                            >
+                              <div className="vstudio-preset-preview" aria-hidden="true">
+                                <span className="vstudio-preset-bar" />
+                                <span className="vstudio-preset-dots">
+                                  <i style={{ background: preset.swatches[0] }} />
+                                  <i style={{ background: preset.swatches[1] }} />
+                                  <i style={{ background: preset.swatches[2] }} />
+                                </span>
+                              </div>
+                              <div className="vstudio-preset-copy">
+                                <strong>{appLang === "tr" ? preset.trName : preset.name}</strong>
+                                <small>{appLang === "tr" ? preset.trTagline : preset.tagline}</small>
+                              </div>
+                              {isSelected && (
+                                <span className="vstudio-preset-check" aria-hidden="true">
+                                  <Check size={10} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
                         {t("studio.language.heading")}

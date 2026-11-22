@@ -37,13 +37,14 @@ export type DockTheme =
   | "monolith-hud"
   | "kinetic-shelf"
   | "editorial-mono"
+  | "aurora-glass"
   | "dark-glass"
   | "midnight-glass"
   | "ios-glass"
   | "light-glass"
   | "emerald-tint"
   | "solid-dark";
-export type StudioSurface = "parchment" | "nocturne" | "timeline";
+export type StudioSurface = "parchment" | "nocturne" | "aurora" | "timeline";
 export type DockMode = "standard" | "replacement";
 export type DockPosition = "bottom" | "top" | "left" | "right";
 export type DockLayoutStyle = "pill" | "full-width";

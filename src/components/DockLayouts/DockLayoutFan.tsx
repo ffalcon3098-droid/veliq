@@ -60,8 +60,8 @@ export const DockLayoutFan: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [desk, setDesk] = useState<ActiveDeskBadge>({
     id: "resume",
-    name: "Çalışma Düzenleri",
-    color: "#6c6396",
+    name: "",
+    color: "#8b5cf6",
     icon: "",
   });
 
@@ -85,7 +85,7 @@ export const DockLayoutFan: React.FC = () => {
           if (!alive) return;
           setDesk({
             id: notice.activeId || "",
-            name: notice.name || "Masalar",
+            name: notice.name || "",
             color: notice.color || "#38bdf8",
             icon: notice.icon || "",
           });
@@ -105,7 +105,7 @@ export const DockLayoutFan: React.FC = () => {
         if (active) {
           setDesk({
             id: active.id || "",
-            name: active.name || "Masalar",
+            name: active.name || "",
             color: active.color || "#38bdf8",
             icon: active.icon || "",
           });
@@ -130,10 +130,17 @@ export const DockLayoutFan: React.FC = () => {
   }, []);
 
   const rawName = desk.name.trim();
-  const shortName =
-    desk.id === "resume" || rawName === "Son nokta"
-      ? "Çalışma Düzenleri"
-      : rawName || t("dockFan.defaultGroup");
+  const normalizedRaw = rawName.toLowerCase();
+  const isDefaultResumeLabel =
+    desk.id === "resume" ||
+    normalizedRaw === "son nokta" ||
+    normalizedRaw === "çalışma düzenleri" ||
+    normalizedRaw === "calisma duzenleri" ||
+    normalizedRaw === "last state" ||
+    normalizedRaw === "work layouts";
+  const shortName = isDefaultResumeLabel
+    ? t("dockFan.workLayouts")
+    : rawName || t("dockFan.workLayouts");
 
   return (
     <div className="layout-fan">

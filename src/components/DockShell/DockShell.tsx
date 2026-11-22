@@ -14,6 +14,7 @@ import {
 } from "../DockUtilityArea/DockUtilityArea";
 import { DockWidgetStrip } from "../DockWidgets/DockWidgetStrip";
 import { filterWidgetsForKit } from "../../kits/workspaceKits";
+import { useI18n } from "../../i18n/useI18n";
 import { groupModulesIntoIslands } from "../../utils/dockIslands";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
@@ -134,6 +135,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     initialized,
   } = state;
 
+  const { t } = useI18n();
   const barRef = useRef<HTMLElement | null>(null);
   const lastReportedRef = useRef<string>("");
   const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
@@ -344,7 +346,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     settings.theme === "split-islands" ||
     settings.theme === "monolith-hud" ||
     settings.theme === "kinetic-shelf" ||
-    settings.theme === "editorial-mono";
+    settings.theme === "editorial-mono" ||
+    settings.theme === "aurora-glass";
 
   const themeClass =
     !useGlass && !isSignatureTheme
@@ -649,7 +652,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                     void addAppToFolder(folderId, sourceKey);
                   }}
                   onCreateFolderWith={(sourceKey, targetKey) => {
-                    void createAppFolder("Grup", [sourceKey, targetKey]);
+                    void createAppFolder(t("dockMenu.defaultFolder"), [sourceKey, targetKey]);
                   }}
                 />
               );

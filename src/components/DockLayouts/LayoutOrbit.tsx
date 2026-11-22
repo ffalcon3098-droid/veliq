@@ -31,6 +31,12 @@ import {
   applyAtelierRuntimeTokens,
   resolveEffectiveSurface,
 } from "../../utils/atelierTheme";
+import {
+  applyThemePresetToSettings,
+  detectActiveThemePreset,
+  getNextThemePresetId,
+  getThemePreset,
+} from "../../themes/themePresets";
 import { WIDGET_REGISTRY } from "../../widgets/registry";
 import { WORKSPACE_KITS } from "../../kits/workspaceKits";
 import { MacroRing } from "./MacroRing";
@@ -75,6 +81,7 @@ const DOCK_THEME_OPTIONS: ReadonlyArray<{ id: DockTheme; label: string; short: s
   { id: "monolith-hud", label: "Monolith HUD", short: "HUD" },
   { id: "kinetic-shelf", label: "Kinetic Shelf", short: "Shelf" },
   { id: "editorial-mono", label: "Editorial Mono", short: "Mono" },
+  { id: "aurora-glass", label: "Aurora Glass", short: "Aurora" },
 ];
 
 const DOCK_POSITION_OPTIONS: ReadonlyArray<{ id: "bottom" | "top" | "left" | "right"; label: string }> = [
@@ -562,17 +569,27 @@ export const LayoutOrbit: React.FC = () => {
   const resolvedSurface = resolveEffectiveSurface(studioSurface);
 
   const toggleStudioSurface = useCallback(async () => {
-    const next: StudioSurface =
-      resolvedSurface === "parchment" ? "nocturne" : "parchment";
-    setStudioSurface(next);
-    document.documentElement.dataset.studioSurface = next;
     try {
       const current = await dockBridge.getSettings();
-      await dockBridge.updateSettings({ ...current, studioSurface: next });
+      const activePreset = detectActiveThemePreset(current);
+      const nextPresetId = getNextThemePresetId(activePreset);
+      const preset = getThemePreset(nextPresetId);
+      const updated = applyThemePresetToSettings(current, nextPresetId);
+      setStudioSurface(updated.studioSurface ?? "aurora");
+      applyAtelierRuntimeTokens(document.documentElement, updated);
+      await dockBridge.updateSettings(updated);
+      setStatus(`${t("ring.theme")}: ${preset.name}`);
     } catch {
-      // ignore if outside Tauri
+      const next: StudioSurface =
+        resolvedSurface === "parchment"
+          ? "nocturne"
+          : resolvedSurface === "nocturne"
+            ? "aurora"
+            : "parchment";
+      setStudioSurface(next);
+      document.documentElement.dataset.studioSurface = next;
     }
-  }, [resolvedSurface]);
+  }, [resolvedSurface, t]);
 
   const allLayouts = useMemo(() => file?.layouts ?? [], [file]);
   const resumeLayout = useMemo(

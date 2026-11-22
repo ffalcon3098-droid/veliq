@@ -4,7 +4,7 @@ import type {
   StudioSurface,
 } from "../types/dock";
 
-export type ResolvedStudioSurface = "parchment" | "nocturne";
+export type ResolvedStudioSurface = "parchment" | "nocturne" | "aurora";
 
 export const DEFAULT_ELEMENT_APPEARANCE: ElementAppearanceConfig = {
   bar: { radius: 18, opacity: 92, shadow: 65 },
@@ -16,6 +16,7 @@ export function resolveEffectiveSurface(
   surface: StudioSurface | undefined,
   now: Date = new Date()
 ): ResolvedStudioSurface {
+  if (surface === "aurora") return "aurora";
   if (surface === "nocturne") return "nocturne";
   if (surface === "timeline") {
     const minutes = now.getHours() * 60 + now.getMinutes();
@@ -86,26 +87,26 @@ export function computeAccentTokens(
   if (!base) return null;
 
   const lum = relativeLuminance(base);
-  // Keep readable contrast against light Parchment or dark Nocturne backgrounds.
+  const isDark = resolved !== "parchment";
+  // Keep readable contrast against light Parchment or dark Nocturne/Aurora backgrounds.
   let tuned = base;
-  if (resolved === "parchment" && lum > 0.62) {
+  if (!isDark && lum > 0.62) {
     tuned = mixRgb(base, { r: 28, g: 24, b: 36 }, Math.min(0.75, (lum - 0.42) * 1.15));
-  } else if (resolved === "nocturne" && lum < 0.42) {
+  } else if (isDark && lum < 0.42) {
     tuned = mixRgb(base, { r: 238, g: 234, b: 245 }, Math.min(0.75, (0.72 - lum) * 0.95));
   }
 
-  const hoverTarget =
-    resolved === "parchment"
-      ? { r: 20, g: 18, b: 28 }
-      : { r: 245, g: 242, b: 252 };
+  const hoverTarget = !isDark
+    ? { r: 20, g: 18, b: 28 }
+    : { r: 245, g: 242, b: 252 };
   const hover = mixRgb(tuned, hoverTarget, 0.16);
   const accentInk = relativeLuminance(tuned) > 0.56 ? "#1C1A26" : "#FDFCFF";
 
   return {
     accent: rgbToHex(tuned.r, tuned.g, tuned.b),
     accentHover: rgbToHex(hover.r, hover.g, hover.b),
-    accentSoft: `rgba(${tuned.r}, ${tuned.g}, ${tuned.b}, ${resolved === "nocturne" ? 0.15 : 0.13})`,
-    selectBorder: `rgba(${tuned.r}, ${tuned.g}, ${tuned.b}, 0.38)`,
+    accentSoft: `rgba(${tuned.r}, ${tuned.g}, ${tuned.b}, ${isDark ? 0.16 : 0.13})`,
+    selectBorder: `rgba(${tuned.r}, ${tuned.g}, ${tuned.b}, 0.42)`,
     accentInk,
   };
 }

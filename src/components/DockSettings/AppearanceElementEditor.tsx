@@ -115,7 +115,7 @@ export const AppearanceElementEditor: React.FC<{
     <>
       <div className="vstudio-section">
         <span className="vstudio-group-label">{t("studio.windowAesthetic")}</span>
-        <div className="vstudio-card-grid-3">
+        <div className="vstudio-card-grid-4">
           <button
             type="button"
             className={`vstudio-atelier-card is-parchment ${
@@ -132,7 +132,7 @@ export const AppearanceElementEditor: React.FC<{
             </div>
             <div className="vstudio-atelier-copy">
               <strong>
-                <Sun size={12} /> Atelier Parchment
+                <Sun size={12} /> Atelier Daylight
               </strong>
               <small>
                 Warm archival paper, cream vellum &amp; muted plum ink
@@ -161,6 +161,28 @@ export const AppearanceElementEditor: React.FC<{
               <small>
                 Matte charcoal-plum velvet, ivory ink &amp; lavender dust
               </small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className={`vstudio-atelier-card is-aurora ${
+              studioSurface === "aurora" ? "is-selected" : ""
+            }`}
+            onClick={() => onUpdate({ ...settings, studioSurface: "aurora" })}
+          >
+            <div className="vstudio-atelier-preview is-aurora-glow">
+              <span className="at-p-rail" />
+              <span className="at-p-body">
+                <i />
+                <b />
+              </span>
+            </div>
+            <div className="vstudio-atelier-copy">
+              <strong>
+                <Sparkles size={12} /> {t("studio.surface.aurora")}
+              </strong>
+              <small>{t("studio.surface.auroraDesc")}</small>
             </div>
           </button>
 

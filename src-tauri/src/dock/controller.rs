@@ -860,9 +860,9 @@ impl MainThreadDockRuntime {
             )
         } else {
             (
-                356.0_f64.min((monitor.width as f64 / scale - 24.0).max(300.0)),
-                412.0_f64.min(
-                    (monitor.height as f64 / scale - model_window_span(input) - 24.0).max(340.0),
+                452.0_f64.min((monitor.width as f64 / scale - 24.0).max(340.0)),
+                524.0_f64.min(
+                    (monitor.height as f64 / scale - model_window_span(input) - 24.0).max(400.0),
                 ),
             )
         };

@@ -1,5 +1,6 @@
 import React from "react";
 import { AppWindow } from "lucide-react";
+import { useI18n } from "../../i18n/useI18n";
 import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
 import type { AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
@@ -59,6 +60,8 @@ export const DockFolderIcon: React.FC<DockFolderIconProps> = ({
 }) => {
   const isRunning = members.some((m) => m.windows.length > 0);
   const isActive = members.some((m) => m.isActive);
+  const { t, lang } = useI18n();
+  const isTr = lang === "tr";
   const topAgent = pickHighestAgent(members, liveMetaByApp);
   const agentStatus =
     topAgent && topAgent.status !== "disconnected" ? topAgent.status : null;
@@ -98,18 +101,18 @@ export const DockFolderIcon: React.FC<DockFolderIconProps> = ({
       >
         {!isDropTarget && (
           <DockTooltip
-            text={`${folder.name} · ${members.length} uygulama`}
+            text={t("dockFolder.appsCount", { name: folder.name, count: members.length })}
             port={firstPort}
             agentLabel={
               topAgent
                 ? topAgent.status === "needs_approval"
-                  ? "Onay bekliyor"
+                  ? isTr ? "Onay bekliyor" : "Needs approval"
                   : topAgent.status === "working"
-                  ? "Ajan çalışıyor"
+                  ? isTr ? "Ajan çalışıyor" : "Agent working"
                   : topAgent.status === "error"
-                  ? "Hata"
+                  ? isTr ? "Hata" : "Error"
                   : topAgent.status === "done"
-                  ? "Tamamlandı"
+                  ? isTr ? "Tamamlandı" : "Done"
                   : null
                 : null
             }

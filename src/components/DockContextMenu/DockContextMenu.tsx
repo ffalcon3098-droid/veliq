@@ -265,7 +265,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                 onClick={() => setNewFolderOpen((v) => !v)}
               >
                 <FolderPlus size={13} />
-                <span>Klasöre ekle / Grupla</span>
+                <span>{t("dockMenu.addToFolder")}</span>
               </button>
               {newFolderOpen && (
                 <div className="context-folder-box">
@@ -291,7 +291,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                     onSubmit={(e) => {
                       e.preventDefault();
                       onCreateFolder(
-                        newFolderName.trim() || `Grup ${folders.length + 1}`,
+                        newFolderName.trim() || `${t("dockMenu.defaultFolder")} ${folders.length + 1}`,
                         [group.appKey]
                       );
                       onClose();
@@ -300,7 +300,7 @@ export const DockContextMenu: React.FC<DockContextMenuProps> = ({
                     <input
                       type="text"
                       className="settings-input"
-                      placeholder="Yeni klasör adı..."
+                      placeholder={t("dockMenu.defaultFolder") + "..."}
                       value={newFolderName}
                       maxLength={28}
                       onChange={(e) => setNewFolderName(e.target.value)}

@@ -71,3 +71,37 @@
   --at-info: #add4e2;
   --at-info-bg: rgba(49, 100, 117, 0.32);
 }
+
+[data-studio-surface="aurora"] {
+  color-scheme: dark;
+
+  /* veliq. Aurora Glass — Luminous Indigo-Violet Nebula Glass */
+  --at-paper: #111326;
+  --at-vellum: #0c0e1e;
+  --at-card: rgba(24, 28, 56, 0.72);
+  --at-tint: rgba(139, 92, 246, 0.16);
+  --at-hover: rgba(139, 92, 246, 0.2);
+  --at-ink: #f4f3ff;
+  --at-muted: #a6abd0;
+  --at-dim: #7378a2;
+  --at-accent: var(--at-accent-custom, #9368ff);
+  --at-accent-hover: var(--at-accent-hover-custom, #a882ff);
+  --at-accent-ink: var(--at-accent-ink-custom, #ffffff);
+  --at-accent-soft: var(--at-accent-soft-custom, rgba(147, 104, 255, 0.18));
+  --at-rule: rgba(168, 178, 255, 0.13);
+  --at-rule-strong: rgba(168, 178, 255, 0.24);
+  --at-select-border: var(--at-select-border-custom, rgba(167, 139, 250, 0.72));
+  --at-select-shadow: 0 0 22px rgba(139, 92, 246, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --at-shadow: 0 28px 68px rgba(4, 5, 18, 0.72), 0 0 0 1px rgba(168, 178, 255, 0.18);
+  --at-bp-bg: #0c0e1e;
+  --at-bp-dot: rgba(167, 139, 250, 0.18);
+  --at-bp-win: rgba(29, 34, 68, 0.85);
+  --at-ok: #5eead4;
+  --at-ok-bg: rgba(20, 184, 166, 0.2);
+  --at-warn: #fde68a;
+  --at-warn-bg: rgba(245, 158, 11, 0.22);
+  --at-err: #fda4af;
+  --at-err-bg: rgba(244, 63, 94, 0.22);
+  --at-info: #7dd3fc;
+  --at-info-bg: rgba(56, 189, 248, 0.2);
+}
