@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 
 $FallbackVersion = '0.3.3'
 $FallbackFilename = 'veliq_0.3.3_x64-setup.exe'
-$FallbackSha256 = 'D0C71299749DBEF3F6592DF20660AD5B8907E4E7A923513A93B728FA91F55222'
+$FallbackSha256 = 'D2DA9AD48E869172E7662DA4CB8A214C243829CE619A1D2473EC55F644AA9C58'
 $ManifestUrl = 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json'
 
 function Test-AllowedUrl([string]$Url) {
