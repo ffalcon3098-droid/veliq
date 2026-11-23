@@ -79,22 +79,6 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      <div className="app-preview-header">
-        <span className="app-preview-app">
-          {group.iconDataUrl ? (
-            <img src={group.iconDataUrl} alt="" className="app-preview-app-ico" />
-          ) : (
-            <AppWindow size={13} />
-          )}
-          <strong>{group.appName}</strong>
-        </span>
-        <span className="app-preview-count">
-          {group.windows.length === 1
-            ? "1 window"
-            : `${group.windows.length} windows`}
-        </span>
-      </div>
-
       <div className="app-preview-strip">
         {visibleWindows.map((win) => {
           const loaded = Object.prototype.hasOwnProperty.call(thumbs, win.hwnd);
@@ -118,23 +102,6 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
               }}
               title={win.title || group.appName}
             >
-              <div className="app-preview-card-head">
-                <span className="app-preview-card-title">
-                  {win.title || group.appName}
-                </span>
-                <button
-                  type="button"
-                  className="app-preview-close-btn"
-                  aria-label="Close window"
-                  title="Close window"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseWindow(win.hwnd);
-                  }}
-                >
-                  <X size={11} />
-                </button>
-              </div>
               <div className="app-preview-thumb-box">
                 {url ? (
                   <img
@@ -150,11 +117,41 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
                     {group.iconDataUrl ? (
                       <img src={group.iconDataUrl} alt="" />
                     ) : (
-                      <AppWindow size={22} />
+                      <AppWindow size={24} />
                     )}
-                    <span>{win.isMinimized ? "Minimized" : "Live Window"}</span>
+                    <span>{win.isMinimized ? "Minimized" : group.appName}</span>
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  className="app-preview-close-btn"
+                  aria-label="Close window"
+                  title="Close window"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseWindow(win.hwnd);
+                  }}
+                >
+                  <X size={11} />
+                </button>
+
+                <div className="app-preview-overlay-bar">
+                  {group.iconDataUrl ? (
+                    <img
+                      src={group.iconDataUrl}
+                      alt=""
+                      className="app-preview-app-ico"
+                      draggable={false}
+                    />
+                  ) : (
+                    <AppWindow size={12} />
+                  )}
+                  <span className="app-preview-card-title">
+                    {win.title || group.appName}
+                  </span>
+                  {win.isActive && <span className="app-preview-active-dot" />}
+                </div>
               </div>
             </div>
           );

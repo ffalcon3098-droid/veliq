@@ -133,7 +133,7 @@ export const DockPanelHost: React.FC = () => {
 
   return (
     <div
-      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen ? " is-studio" : ""}`}
+      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen ? " is-studio" : ""}${previewApp ? " is-preview" : ""}`}
       data-studio-surface={resolveEffectiveSurface(settings.studioSurface)}
     >
       {settingsOpen && (

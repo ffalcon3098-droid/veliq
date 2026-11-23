@@ -583,7 +583,11 @@ impl MainThreadDockRuntime {
         };
         let dock_bar_thickness = reported_bar_thickness_px(input, source, scale, is_vertical);
         let phys_margin = dock_phys_margin(input, scale);
-        let gap = (10.0 * scale).round() as i32;
+        let gap = if input.panel_state.kind == "app-preview" {
+            (2.0 * scale).round() as i32
+        } else {
+            (10.0 * scale).round() as i32
+        };
         let dock_reserve_h = if is_vertical {
             28.0
         } else {
@@ -606,8 +610,8 @@ impl MainThreadDockRuntime {
                     .and_then(|s| s.parse::<usize>().ok())
                     .unwrap_or(1)
                     .clamp(1, 4);
-                let w = ((count as f64) * 206.0 + 28.0).min(max_panel);
-                (w, max_panel_h.min(202.0))
+                let w = ((count as f64) * 214.0 + 24.0).min(max_panel);
+                (w, max_panel_h.min(168.0))
             }
             "folder" => (316.0, 344.0),
             "dock-menu" => (224.0, 212.0),

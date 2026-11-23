@@ -710,11 +710,12 @@ pub fn open_panel(
             None
         } else {
             ds.panel_closed_at = None;
-            let is_hover = next.kind == "popover"
-                && matches!(
-                    next.popover_id.as_deref(),
-                    Some("sys_hover_cpu" | "sys_hover_ram")
-                );
+            let is_hover = next.kind == "app-preview"
+                || (next.kind == "popover"
+                    && matches!(
+                        next.popover_id.as_deref(),
+                        Some("sys_hover_cpu" | "sys_hover_ram")
+                    ));
             if next.kind == "dock-menu" || next.kind == "context" || is_hover {
                 let mut pt = windows::Win32::Foundation::POINT::default();
                 let ok = unsafe {

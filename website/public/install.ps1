@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$FallbackVersion = '0.3.5'
-$FallbackFilename = 'veliq_0.3.5_x64-setup.exe'
-$FallbackSha256 = '37AB50246F4D6F466E81B73F63419165649DBE4D996270566B76488CECFD4B3E'
+$FallbackVersion = '0.3.6'
+$FallbackFilename = 'veliq_0.3.6_x64-setup.exe'
+$FallbackSha256 = '4BCA8D2CD3A0D67593BFFFC00DD85637347EFB7CBD8452547D7430D311D9DD74'
 $ManifestUrl = 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json'
 
 function Test-AllowedUrl([string]$Url) {
