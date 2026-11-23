@@ -474,7 +474,13 @@ export interface MediaSnapshot {
   active: boolean;
   title: string;
   artist: string;
+  album?: string;
+  sourceApp?: string;
   playing: boolean;
+  positionSecs?: number;
+  durationSecs?: number;
+  canSeek?: boolean;
+  thumbnailDataUrl?: string | null;
 }
 
 export interface WidgetTelemetrySnapshot {
@@ -615,6 +621,7 @@ export type ActivePopover =
   | "docker"
   | "hub"
   | "controls"
+  | "media"
   | "system"
   | "sys_hover_cpu"
   | "sys_hover_ram"
@@ -831,7 +838,7 @@ export interface AgentCenterSnapshot {
 }
 
 export interface PanelState {
-  kind: "none" | "settings" | "popover" | "context" | "start" | "dock-menu" | "layouts" | "folder";
+  kind: "none" | "settings" | "popover" | "context" | "app-preview" | "start" | "dock-menu" | "layouts" | "folder";
   popoverId: ActivePopover | "search" | (string & {});
   contextAppKey: string | null;
   sourceLabel: string;

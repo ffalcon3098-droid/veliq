@@ -655,6 +655,12 @@ pub fn open_panel(
             .dock_state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if kind == "app-preview"
+            && ds.panel_state.kind != "none"
+            && ds.panel_state.kind != "app-preview"
+        {
+            return;
+        }
         if kind == "none"
             && ds.panel_shown_at.is_none()
             && ds
@@ -796,6 +802,15 @@ pub async fn media_control(action: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::widgets::media::control_media_session(&action)
             .or_else(|_| crate::widgets::system::send_media_key(&action))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn media_seek(position_secs: f64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::media::seek_media_session(position_secs)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1680,11 +1695,12 @@ pub fn close_hover_panel_if_outside(app: AppHandle, state: State<'_, Arc<AppStat
         .dock_state
         .lock()
         .map(|ds| {
-            ds.panel_state.kind == "popover"
-                && matches!(
-                    ds.panel_state.popover_id.as_deref(),
-                    Some("sys_hover_cpu" | "sys_hover_ram")
-                )
+            ds.panel_state.kind == "app-preview"
+                || (ds.panel_state.kind == "popover"
+                    && matches!(
+                        ds.panel_state.popover_id.as_deref(),
+                        Some("sys_hover_cpu" | "sys_hover_ram")
+                    ))
         })
         .unwrap_or(false);
     if !is_hover {

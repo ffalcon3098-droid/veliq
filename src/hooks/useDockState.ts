@@ -1742,6 +1742,10 @@ export function useDockState() {
     panelState.kind === "context" && panelState.contextAppKey
       ? snapshot.apps.find((a) => a.appKey === panelState.contextAppKey) ?? null
       : null;
+  const previewApp: AppGroup | null =
+    panelState.kind === "app-preview" && panelState.contextAppKey
+      ? snapshot.apps.find((a) => a.appKey === panelState.contextAppKey) ?? null
+      : null;
   const activeFolder: DockFolder | null =
     panelState.kind === "folder" && panelState.popoverId
       ? (settings.appFolders ?? []).find((f) => f.id === panelState.popoverId) ?? null
@@ -1757,6 +1761,7 @@ export function useDockState() {
     startOpen,
     startFocusSearch,
     contextApp,
+    previewApp,
     activeFolder,
     activePopover,
     telemetry,

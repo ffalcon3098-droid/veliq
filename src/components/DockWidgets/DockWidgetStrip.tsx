@@ -37,6 +37,7 @@ import type {
   GitHubSnapshot,
   GitWorkspaceStatus,
   LogTailSnapshot,
+  MediaSnapshot,
   MmoEventPreset,
   PortsSnapshot,
   SystemMetrics,
@@ -71,7 +72,7 @@ interface DockWidgetStripProps {
   latestNoteText?: string | null;
   onOpenAgentCenter: () => void;
   onTogglePopover: (popover: ActivePopover) => void;
-  media?: { active: boolean; title: string; artist: string; playing: boolean };
+  media?: MediaSnapshot;
   onMediaControl: (action: "play_pause" | "next" | "prev") => void;
 }
 
@@ -318,6 +319,13 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               }
             >
               {agentTileTitle}
+              {agentAnalytics.workingCount > 0 && (
+                <span className="agent-flow-wave" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              )}
             </span>
             <span className="widget-tile-sub">{agentTileSub}</span>
           </div>
@@ -712,17 +720,40 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         return (
         <div
           className={`widget-pill widget-media-pill ${
+            activePopover === "media" ? "is-active" : ""
+          } ${
             media?.playing ? "is-media-playing is-elevated" : media?.active ? "is-media-active" : "is-media-idle"
           }`}
           title={
             media?.active
-              ? `${media.title}${media.artist ? ` — ${media.artist}` : ""}`
-              : "No media session"
+              ? `${media.title}${media.artist ? ` — ${media.artist}` : ""}${media.sourceApp ? ` (${media.sourceApp})` : ""}`
+              : "Media Player"
           }
         >
-          {media?.active && media.title && (
-            <span className="widget-media-title">{media.playing ? "▶" : "❚❚"} {media.title}</span>
-          )}
+          <button
+            type="button"
+            className="widget-media-open"
+            onClick={() => onTogglePopover(activePopover === "media" ? null : "media")}
+            aria-label="Open Media Player"
+          >
+            {media?.thumbnailDataUrl ? (
+              <img
+                src={media.thumbnailDataUrl}
+                alt=""
+                className="widget-media-art"
+                draggable={false}
+              />
+            ) : media?.playing ? (
+              <span className="media-eq-bars" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            ) : null}
+            <span className="widget-media-title">
+              {media?.active && media.title ? media.title : "Media"}
+            </span>
+          </button>
           <button
             type="button"
             className="widget-media-btn"

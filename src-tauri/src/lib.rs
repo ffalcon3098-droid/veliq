@@ -90,6 +90,24 @@ fn init_logging() {
         .init();
 }
 
+pub fn trim_process_working_set() {
+    use ::windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: Passing (usize::MAX, usize::MAX) instructs Windows to trim unused
+    // working-set pages back to standby without freeing live allocations.
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn configure_webview2_memory_flags() {
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--disable-extensions --disable-background-networking --disable-component-update --disable-sync --disable-default-apps --disable-features=msEdgeSidebarV2,Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions --js-flags=--max-old-space-size=128 --renderer-process-limit=2",
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if std::env::args().any(|a| a == "--restore-taskbar") {
@@ -97,6 +115,7 @@ pub fn run() {
         return;
     }
 
+    configure_webview2_memory_flags();
     init_logging();
 
     let prev_hook = std::panic::take_hook();
@@ -848,6 +867,7 @@ pub fn run() {
             commands::open_panel,
             commands::get_widget_telemetry,
             commands::media_control,
+            commands::media_seek,
             commands::get_quick_controls_state,
             commands::set_system_volume,
             commands::set_system_muted,

@@ -1,6 +1,6 @@
 [package]
 name = "veliq"
-version = "0.3.4"
+version = "0.3.5"
 description = "veliq"
 authors = ["veliq"]
 edition = "2021"
@@ -80,6 +80,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Memory",
     "Devices_Radios",
     "Media_Control",
+    "Storage_Streams",
     "Foundation",
     "Foundation_Collections",
 ] }

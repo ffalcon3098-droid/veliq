@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow } from "lucide-react";
+import { dockBridge } from "../../bridge/dockBridge";
 import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
 import { DockAppIcon, type AppDropIntent } from "../DockAppIcon/DockAppIcon";
 import { DockFolderIcon } from "../DockFolders/DockFolderIcon";
@@ -67,6 +68,46 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   dragRef.current = drag;
   const dropRef = useRef(dropState);
   dropRef.current = dropState;
+  const previewOpenTimerRef = useRef<number | null>(null);
+  const previewCloseTimerRef = useRef<number | null>(null);
+
+  const clearPreviewTimers = () => {
+    if (previewOpenTimerRef.current !== null) {
+      window.clearTimeout(previewOpenTimerRef.current);
+      previewOpenTimerRef.current = null;
+    }
+    if (previewCloseTimerRef.current !== null) {
+      window.clearTimeout(previewCloseTimerRef.current);
+      previewCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    clearPreviewTimers();
+    if (drag?.active) return;
+
+    if (hoveredKey && !hoveredKey.startsWith("folder:")) {
+      const hoveredGroup = apps.find((a) => a.appKey === hoveredKey);
+      if (hoveredGroup && hoveredGroup.windows.length > 0) {
+        previewOpenTimerRef.current = window.setTimeout(() => {
+          dockBridge
+            .openPanel(
+              "app-preview",
+              String(hoveredGroup.windows.length),
+              hoveredGroup.appKey
+            )
+            .catch(() => {});
+        }, 210);
+        return () => clearPreviewTimers();
+      }
+    }
+
+    previewCloseTimerRef.current = window.setTimeout(() => {
+      dockBridge.closeHoverPanelIfOutside().catch(() => {});
+    }, 240);
+
+    return () => clearPreviewTimers();
+  }, [hoveredKey, drag?.active, apps]);
 
   const slots = useMemo<DockSlot[]>(() => {
     if (folders.length === 0) {
@@ -310,13 +351,18 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
               registerRef={registerSlotRef(slot.key)}
               onHover={setHoveredKey}
               onActivate={(g) => {
+                clearPreviewTimers();
                 if (!suppressClickRef.current) {
                   onActivate(g);
                 }
               }}
-              onContextMenu={onContextMenu}
+              onContextMenu={(g) => {
+                clearPreviewTimers();
+                onContextMenu(g);
+              }}
               onPointerStart={(e, g) => {
                 if (e.button !== 0) return;
+                clearPreviewTimers();
                 setDrag({
                   sourceKey: g.appKey,
                   startX: e.clientX,

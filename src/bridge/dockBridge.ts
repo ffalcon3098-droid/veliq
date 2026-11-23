@@ -161,6 +161,10 @@ export const dockBridge = {
     return invoke<void>("media_control", { action });
   },
 
+  mediaSeek(positionSecs: number): Promise<void> {
+    return invoke<void>("media_seek", { positionSecs });
+  },
+
   getQuickControlsState(): Promise<import("../types/dock").QuickControlsState> {
     return invoke<import("../types/dock").QuickControlsState>("get_quick_controls_state");
   },

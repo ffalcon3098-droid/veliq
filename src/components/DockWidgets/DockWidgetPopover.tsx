@@ -7,14 +7,19 @@ import {
   ExternalLink,
   KeyRound,
   MemoryStick,
+  Music,
   Pause,
   Pipette,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  SkipBack,
+  SkipForward,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   Wind,
   X,
 } from "lucide-react";
@@ -287,6 +292,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     docker: "Docker Containers",
     hub: "Vibe Widget Hub",
     controls: "Control Center",
+    media: isTr ? "Medya Oynatıcı" : "Now Playing",
     system: "System Telemetry",
     sys_hover_cpu: isTr ? "CPU Kullanan Uygulamalar" : "Top CPU Apps",
     sys_hover_ram: isTr ? "RAM Kullanan Uygulamalar" : "Top Memory Apps",
@@ -979,6 +985,151 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           onMediaAction={onMediaAction ?? (() => {})}
         />
       )}
+
+      {activePopover === "media" && (() => {
+        const dur = Math.max(0, media.durationSecs ?? 0);
+        const pos = Math.min(dur || 0, Math.max(0, media.positionSecs ?? 0));
+        const fmtSec = (s: number) => {
+          const total = Math.max(0, Math.floor(s));
+          return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+        };
+        const vol = system.volumePercent ?? 75;
+        return (
+          <div className="popover-body media-popover-card">
+            {media.thumbnailDataUrl && (
+              <div
+                className="media-popover-backdrop"
+                style={{ backgroundImage: `url(${media.thumbnailDataUrl})` }}
+                aria-hidden="true"
+              />
+            )}
+            <div className="media-popover-top">
+              <div className="media-popover-art-wrap">
+                {media.thumbnailDataUrl ? (
+                  <img
+                    src={media.thumbnailDataUrl}
+                    alt={media.title || "Album Art"}
+                    className="media-popover-art"
+                    draggable={false}
+                  />
+                ) : (
+                  <div className="media-popover-art-fallback">
+                    <Music size={24} />
+                  </div>
+                )}
+              </div>
+              <div className="media-popover-meta">
+                <div className="media-popover-source-row">
+                  <span className="media-popover-source">
+                    {media.sourceApp || (isTr ? "Medya" : "Media")}
+                  </span>
+                  {media.playing && (
+                    <span className="media-eq-bars" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  )}
+                </div>
+                <strong className="media-popover-title">
+                  {media.active && media.title
+                    ? media.title
+                    : isTr
+                      ? "Aktif medya yok"
+                      : "Nothing playing"}
+                </strong>
+                <span className="media-popover-artist">
+                  {media.artist ||
+                    (media.active
+                      ? media.album || ""
+                      : isTr
+                        ? "Spotify, YouTube veya VLC başlatın"
+                        : "Start Spotify, YouTube, or VLC")}
+                </span>
+              </div>
+            </div>
+
+            {dur > 0 && (
+              <div className="media-seek-wrap">
+                <input
+                  type="range"
+                  className="media-seek-range"
+                  min={0}
+                  max={Math.floor(dur)}
+                  step={1}
+                  value={Math.floor(pos)}
+                  disabled={!media.canSeek}
+                  onChange={(e) => {
+                    const nextPos = Number(e.target.value);
+                    dockBridge.mediaSeek(nextPos).catch(() => {});
+                  }}
+                  aria-label="Seek track position"
+                />
+                <div className="media-seek-times">
+                  <span>{fmtSec(pos)}</span>
+                  <span>{fmtSec(dur)}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="media-transport-row">
+              <button
+                type="button"
+                className="media-ctrl-btn"
+                disabled={!media.active}
+                onClick={() => onMediaAction?.("prev")}
+                title={isTr ? "Önceki" : "Previous"}
+              >
+                <SkipBack size={16} />
+              </button>
+              <button
+                type="button"
+                className="media-ctrl-btn is-primary"
+                disabled={!media.active}
+                onClick={() => onMediaAction?.("play_pause")}
+                title={media.playing ? (isTr ? "Duraklat" : "Pause") : (isTr ? "Oynat" : "Play")}
+              >
+                {media.playing ? <Pause size={18} /> : <Play size={18} />}
+              </button>
+              <button
+                type="button"
+                className="media-ctrl-btn"
+                disabled={!media.active}
+                onClick={() => onMediaAction?.("next")}
+                title={isTr ? "Sonraki" : "Next"}
+              >
+                <SkipForward size={16} />
+              </button>
+            </div>
+
+            <div className="media-vol-row">
+              <button
+                type="button"
+                className="media-vol-mute"
+                onClick={() => dockBridge.setSystemMuted(!system.isMuted).catch(() => {})}
+                title={system.isMuted ? (isTr ? "Sesi Aç" : "Unmute") : (isTr ? "Sessize Al" : "Mute")}
+              >
+                {system.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+              <input
+                type="range"
+                className="media-vol-slider"
+                min={0}
+                max={100}
+                value={system.isMuted ? 0 : Math.round(vol)}
+                onChange={(e) => {
+                  const nextVol = Number(e.target.value);
+                  dockBridge.setSystemVolume(nextVol).catch(() => {});
+                }}
+                aria-label="Master Volume"
+              />
+              <span className="media-vol-pct">
+                {system.isMuted ? "0%" : `${Math.round(vol)}%`}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
 
       {isSysView && (
         <div className="popover-system-grid">

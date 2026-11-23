@@ -5,6 +5,7 @@ import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
 import { DockFolderPopover } from "../DockFolders/DockFolderPopover";
 import { DockBarMenu } from "../DockMenu/DockBarMenu";
+import { DockWindowPreview } from "../DockPreview/DockWindowPreview";
 import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
 
@@ -18,6 +19,7 @@ export const DockPanelHost: React.FC = () => {
     settingsOpen,
     panelState,
     contextApp,
+    previewApp,
     activeFolder,
     activePopover,
     telemetry,
@@ -264,6 +266,16 @@ export const DockPanelHost: React.FC = () => {
           onCreateFolder={createAppFolder}
           onLaunch={launchApp}
           onTogglePin={togglePin}
+          onClose={closePanel}
+        />
+      )}
+
+      {previewApp && previewApp.windows.length > 0 && (
+        <DockWindowPreview
+          group={previewApp}
+          onCapturePreview={captureWindowPreview}
+          onFocusWindow={focusWindow}
+          onCloseWindow={closeWindow}
           onClose={closePanel}
         />
       )}

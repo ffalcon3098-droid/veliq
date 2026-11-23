@@ -529,6 +529,7 @@ impl MainThreadDockRuntime {
             PANEL_CREATING.store(false, Ordering::SeqCst);
             if let Some(panel_win) = app.get_webview_window("dock-panel") {
                 let _ = panel_win.close();
+                crate::trim_process_working_set();
             }
             return;
         }
@@ -597,6 +598,17 @@ impl MainThreadDockRuntime {
             }
             "start" => (max_panel.min(700.0), max_panel_h.min(500.0)),
             "context" => (320.0, 400.0),
+            "app-preview" => {
+                let count = input
+                    .panel_state
+                    .popover_id
+                    .as_deref()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 4);
+                let w = ((count as f64) * 206.0 + 28.0).min(max_panel);
+                (w, max_panel_h.min(202.0))
+            }
             "folder" => (316.0, 344.0),
             "dock-menu" => (224.0, 212.0),
             "popover" if input.panel_state.popover_id.as_deref() == Some("notes") => {
@@ -607,6 +619,9 @@ impl MainThreadDockRuntime {
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("controls") => {
                 (356.0, max_panel_h.min(504.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("media") => {
+                (344.0, max_panel_h.min(316.0))
             }
             "popover"
                 if matches!(
@@ -629,11 +644,12 @@ impl MainThreadDockRuntime {
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
 
-        let is_hover_card = input.panel_state.kind == "popover"
-            && matches!(
-                input.panel_state.popover_id.as_deref(),
-                Some("sys_hover_cpu" | "sys_hover_ram")
-            );
+        let is_hover_card = input.panel_state.kind == "app-preview"
+            || (input.panel_state.kind == "popover"
+                && matches!(
+                    input.panel_state.popover_id.as_deref(),
+                    Some("sys_hover_cpu" | "sys_hover_ram")
+                ));
         let tray = input.panel_state.kind == "popover"
             && input.panel_state.popover_id.as_deref() == Some("calendar");
         let cursor_anchored = is_hover_card
