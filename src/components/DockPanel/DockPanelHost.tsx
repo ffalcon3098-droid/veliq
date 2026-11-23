@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from "react";
+import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
 import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
@@ -292,6 +293,10 @@ export const DockPanelHost: React.FC = () => {
           }}
           onTaskbar={() => {
             void openTaskbarSettings();
+            void closePanel();
+          }}
+          onTaskManager={() => {
+            void dockBridge.openTaskManager();
             void closePanel();
           }}
           onStart={() => {

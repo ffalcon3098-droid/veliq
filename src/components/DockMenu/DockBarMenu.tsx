@@ -1,11 +1,12 @@
 import React from "react";
-import { LayoutGrid, Pencil, Power, Settings, SlidersHorizontal } from "lucide-react";
+import { Activity, LayoutGrid, Pencil, Power, Settings, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../../i18n/useI18n";
 
 interface DockBarMenuProps {
   onSettings: () => void;
   onEditDock?: () => void;
   onTaskbar: () => void;
+  onTaskManager?: () => void;
   onStart: () => void;
   onQuit: () => void;
 }
@@ -14,6 +15,7 @@ export const DockBarMenu: React.FC<DockBarMenuProps> = ({
   onSettings,
   onEditDock,
   onTaskbar,
+  onTaskManager,
   onStart,
   onQuit,
 }) => {
@@ -38,6 +40,12 @@ export const DockBarMenu: React.FC<DockBarMenuProps> = ({
         <SlidersHorizontal size={14} />
         <span>{t("dockMenu.taskbarSettings")}</span>
       </button>
+      {onTaskManager && (
+        <button type="button" role="menuitem" className="context-action" onClick={onTaskManager}>
+          <Activity size={14} />
+          <span>{t("dockMenu.taskManager")}</span>
+        </button>
+      )}
       <button type="button" role="menuitem" className="context-action" onClick={onStart}>
         <LayoutGrid size={14} />
         <span>{t("dockMenu.start")}</span>

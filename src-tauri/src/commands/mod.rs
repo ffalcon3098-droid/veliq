@@ -32,6 +32,18 @@ use crate::widgets::audio_mixer::{
 use crate::widgets::clips::{
     copy_image_file_to_clipboard, list_recent_clips as list_recent_clips_impl, RecentClipsSnapshot,
 };
+use crate::widgets::connectivity::{
+    connect_wifi as connect_wifi_impl, disconnect_wifi as disconnect_wifi_impl,
+    forget_wifi_profile as forget_wifi_profile_impl,
+    get_bluetooth_details as get_bluetooth_details_impl,
+    get_wifi_details as get_wifi_details_impl,
+    remove_bluetooth_device as remove_bluetooth_device_impl,
+    set_bluetooth_device_connected as set_bluetooth_device_connected_impl,
+    BluetoothDetailsSnapshot, WifiDetailsSnapshot,
+};
+use crate::widgets::system::{
+    sample_system_process_details, SystemProcessDetails,
+};
 use crate::widgets::docker::{control_docker_container, scan_docker_containers};
 use crate::widgets::eyedropper::{wait_and_pick_screen_color, PickedColor};
 use crate::widgets::gaming::{
@@ -692,7 +704,12 @@ pub fn open_panel(
             None
         } else {
             ds.panel_closed_at = None;
-            if next.kind == "dock-menu" || next.kind == "context" {
+            let is_hover = next.kind == "popover"
+                && matches!(
+                    next.popover_id.as_deref(),
+                    Some("sys_hover_cpu" | "sys_hover_ram")
+                );
+            if next.kind == "dock-menu" || next.kind == "context" || is_hover {
                 let mut pt = windows::Win32::Foundation::POINT::default();
                 let ok = unsafe {
                     windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt).is_ok()
@@ -1642,6 +1659,190 @@ pub fn open_network_adapters() -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Failed to open Network Connections (ncpa.cpl): {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn open_task_manager() -> Result<(), String> {
+    activation::open_task_manager()
+}
+
+#[tauri::command]
+pub fn open_resource_monitor() -> Result<(), String> {
+    activation::open_resource_monitor()
+}
+
+#[tauri::command]
+pub fn close_hover_panel_if_outside(app: AppHandle, state: State<'_, Arc<AppState>>) {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+
+    let is_hover = state
+        .dock_state
+        .lock()
+        .map(|ds| {
+            ds.panel_state.kind == "popover"
+                && matches!(
+                    ds.panel_state.popover_id.as_deref(),
+                    Some("sys_hover_cpu" | "sys_hover_ram")
+                )
+        })
+        .unwrap_or(false);
+    if !is_hover {
+        return;
+    }
+
+    let keep_open = unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_ok() {
+            app.get_webview_window("dock-panel")
+                .and_then(|w| w.hwnd().ok())
+                .map(|raw| {
+                    let mut rc = RECT::default();
+                    if GetWindowRect(HWND(raw.0 as *mut _), &mut rc).is_ok() {
+                        // Include a 26px bridge downward toward the dock so the user can move into the card smoothly.
+                        pt.x >= rc.left - 8
+                            && pt.x <= rc.right + 8
+                            && pt.y >= rc.top - 8
+                            && pt.y <= rc.bottom + 26
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false)
+        } else {
+            false
+        }
+    };
+    if keep_open {
+        return;
+    }
+
+    let closed_panel = state
+        .dock_state
+        .lock()
+        .ok()
+        .and_then(|mut ds| {
+            let still_hover = ds.panel_state.kind == "popover"
+                && matches!(
+                    ds.panel_state.popover_id.as_deref(),
+                    Some("sys_hover_cpu" | "sys_hover_ram")
+                );
+            if !still_hover {
+                return None;
+            }
+            ds.panel_state = PanelState {
+                kind: "none".to_string(),
+                popover_id: None,
+                context_app_key: None,
+                source_label: ds.panel_state.source_label.clone(),
+            };
+            ds.panel_opened_at = None;
+            ds.panel_shown_at = None;
+            ds.panel_anchor_x = None;
+            ds.panel_anchor_y = None;
+            Some(ds.panel_state.clone())
+        });
+    if let Some(panel) = closed_panel {
+        emit_panel_changed(&app, &panel);
+        state.sync_dock_window(&app);
+    }
+}
+
+#[tauri::command]
+pub async fn get_system_process_details() -> Result<SystemProcessDetails, String> {
+    tauri::async_runtime::spawn_blocking(sample_system_process_details)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_wifi_details() -> Result<WifiDetailsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(get_wifi_details_impl)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn connect_wifi(
+    ssid: String,
+    password: Option<String>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let msg = tauri::async_runtime::spawn_blocking(move || connect_wifi_impl(&ssid, password))
+        .await
+        .map_err(|e| e.to_string())??;
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        let qc = crate::widgets::system::snapshot_quick_controls();
+        let snap = {
+            let mut guard = state_arc
+                .telemetry
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.system.wifi_connected = qc.wifi_connected;
+            guard.system.wifi_ssid = qc.wifi_ssid;
+            guard.clone()
+        };
+        emit_widgets_updated(&app_clone, &snap);
+    });
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn disconnect_wifi(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let msg = tauri::async_runtime::spawn_blocking(disconnect_wifi_impl)
+        .await
+        .map_err(|e| e.to_string())??;
+    let snap = {
+        let mut guard = state
+            .telemetry
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.system.wifi_connected = false;
+        guard.system.wifi_ssid = None;
+        guard.clone()
+    };
+    emit_widgets_updated(&app, &snap);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn forget_wifi_profile(ssid: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || forget_wifi_profile_impl(&ssid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_bluetooth_details() -> Result<BluetoothDetailsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(get_bluetooth_details_impl)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_bluetooth_device_connected(
+    address: String,
+    connect: bool,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_bluetooth_device_connected_impl(&address, connect)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn remove_bluetooth_device(address: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || remove_bluetooth_device_impl(&address))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

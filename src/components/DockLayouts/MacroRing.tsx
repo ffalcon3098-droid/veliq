@@ -148,9 +148,9 @@ export const MacroRing: React.FC<MacroRingProps> = ({
   const [hoveredSlot, setHoveredSlot] = useState<string | null>(null);
 
   const ringNodes = useMemo(() => {
-    const CX = 168;
-    const CY = 168;
-    const R = 116;
+    const CX = 150;
+    const CY = 150;
+    const R = 102;
     const items: Array<{
       key: string;
       kind: "resume" | "filled" | "empty";
@@ -214,13 +214,13 @@ export const MacroRing: React.FC<MacroRingProps> = ({
   }, [activeId, ringNodes]);
 
   const activeArcPath = useMemo(() => {
-    const R = 116;
+    const R = 102;
     const startRad = ((activeNodeDeg - 28) * Math.PI) / 180;
     const endRad = ((activeNodeDeg + 28) * Math.PI) / 180;
-    const x1 = 168 + R * Math.cos(startRad);
-    const y1 = 168 + R * Math.sin(startRad);
-    const x2 = 168 + R * Math.cos(endRad);
-    const y2 = 168 + R * Math.sin(endRad);
+    const x1 = 150 + R * Math.cos(startRad);
+    const y1 = 150 + R * Math.sin(startRad);
+    const x2 = 150 + R * Math.cos(endRad);
+    const y2 = 150 + R * Math.sin(endRad);
     return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
   }, [activeNodeDeg]);
 
@@ -296,7 +296,7 @@ export const MacroRing: React.FC<MacroRingProps> = ({
         </header>
 
         <div className="macro-ring-wheel" onWheel={handleOrbitWheel}>
-          <svg className="macro-ring-svg" viewBox="0 0 336 336" aria-hidden="true">
+          <svg className="macro-ring-svg" viewBox="0 0 300 300" aria-hidden="true">
             <defs>
               <linearGradient id="macroTrackLight" x1="12%" y1="8%" x2="88%" y2="92%">
                 <stop offset="0%" stopColor="#dcd5f2" stopOpacity="0.92" />
@@ -328,35 +328,35 @@ export const MacroRing: React.FC<MacroRingProps> = ({
 
             <circle
               className="macro-ring-outer-halo"
-              cx="168"
-              cy="168"
-              r="142"
+              cx="150"
+              cy="150"
+              r="126"
               fill="none"
               strokeWidth="1"
               strokeDasharray="3 5"
             />
             <circle
               className="macro-ring-track"
-              cx="168"
-              cy="168"
-              r="116"
+              cx="150"
+              cy="150"
+              r="102"
               fill="none"
-              strokeWidth="22"
+              strokeWidth="20"
             />
             <circle
               className="macro-ring-bevel"
-              cx="168"
-              cy="168"
-              r="127"
+              cx="150"
+              cy="150"
+              r="112"
               fill="none"
               stroke="url(#macroRimHighlight)"
               strokeWidth="1.2"
             />
             <circle
               className="macro-ring-hairline"
-              cx="168"
-              cy="168"
-              r="105"
+              cx="150"
+              cy="150"
+              r="92"
               fill="none"
               strokeWidth="1"
             />
@@ -374,10 +374,10 @@ export const MacroRing: React.FC<MacroRingProps> = ({
                 <line
                   key={deg}
                   className={`macro-ring-tick ${major ? "is-major" : ""}`}
-                  x1={168 + (major ? 96 : 99) * Math.cos(rad)}
-                  y1={168 + (major ? 96 : 99) * Math.sin(rad)}
-                  x2={168 + 104 * Math.cos(rad)}
-                  y2={168 + 104 * Math.sin(rad)}
+                  x1={150 + (major ? 84 : 87) * Math.cos(rad)}
+                  y1={150 + (major ? 84 : 87) * Math.sin(rad)}
+                  x2={150 + 91 * Math.cos(rad)}
+                  y2={150 + 91 * Math.sin(rad)}
                   strokeWidth={major ? "1.4" : "0.95"}
                 />
               );

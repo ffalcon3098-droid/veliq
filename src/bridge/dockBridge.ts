@@ -181,6 +181,50 @@ export const dockBridge = {
     return invoke<boolean>("toggle_system_radio", { kind, enabled });
   },
 
+  openTaskManager(): Promise<void> {
+    return invoke<void>("open_task_manager");
+  },
+
+  openResourceMonitor(): Promise<void> {
+    return invoke<void>("open_resource_monitor");
+  },
+
+  closeHoverPanelIfOutside(): Promise<void> {
+    return invoke<void>("close_hover_panel_if_outside");
+  },
+
+  getSystemProcessDetails(): Promise<import("../types/dock").SystemProcessDetails> {
+    return invoke<import("../types/dock").SystemProcessDetails>("get_system_process_details");
+  },
+
+  getWifiDetails(): Promise<import("../types/dock").WifiDetailsSnapshot> {
+    return invoke<import("../types/dock").WifiDetailsSnapshot>("get_wifi_details");
+  },
+
+  connectWifi(ssid: string, password?: string | null): Promise<string> {
+    return invoke<string>("connect_wifi", { ssid, password: password ?? null });
+  },
+
+  disconnectWifi(): Promise<string> {
+    return invoke<string>("disconnect_wifi");
+  },
+
+  forgetWifiProfile(ssid: string): Promise<string> {
+    return invoke<string>("forget_wifi_profile", { ssid });
+  },
+
+  getBluetoothDetails(): Promise<import("../types/dock").BluetoothDetailsSnapshot> {
+    return invoke<import("../types/dock").BluetoothDetailsSnapshot>("get_bluetooth_details");
+  },
+
+  setBluetoothDeviceConnected(address: string, connect: boolean): Promise<boolean> {
+    return invoke<boolean>("set_bluetooth_device_connected", { address, connect });
+  },
+
+  removeBluetoothDevice(address: string): Promise<void> {
+    return invoke<void>("remove_bluetooth_device", { address });
+  },
+
   getNotes(): Promise<QuickNote[]> {
     return invoke<QuickNote[]>("get_notes");
   },

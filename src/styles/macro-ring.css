@@ -46,12 +46,12 @@
 .macro-ring-frame {
   position: relative;
   width: 100%;
-  max-width: 432px;
+  max-width: 424px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px 13px;
+  gap: 6px;
+  padding: 10px 12px 11px;
   border-radius: 22px;
   background: linear-gradient(160deg, var(--at-card) 0%, var(--at-paper) 100%);
   border: 1px solid var(--at-rule-strong);
@@ -165,15 +165,15 @@
 /* Orbital Stage */
 .macro-ring-wheel {
   position: relative;
-  width: 336px;
-  height: 336px;
+  width: 300px;
+  height: 300px;
   flex-shrink: 0;
   pointer-events: auto;
 }
 
 .macro-ring-svg {
-  width: 336px;
-  height: 336px;
+  width: 300px;
+  height: 300px;
   display: block;
   overflow: visible;
   pointer-events: none;
@@ -227,7 +227,7 @@
 /* Center Hub */
 .macro-ring-center {
   position: absolute;
-  inset: 88px;
+  inset: 76px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -273,15 +273,15 @@
 .macro-node-wrap {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 88px;
-  height: 88px;
+  width: 76px;
+  height: 76px;
   pointer-events: auto;
   z-index: 2;
 }
 
 .macro-ring-shell.is-dense .macro-node-wrap {
-  width: 68px;
-  height: 68px;
+  width: 62px;
+  height: 62px;
 }
 
 .macro-node-wrap.is-hovered {
@@ -367,10 +367,10 @@
 }
 
 .macro-orb-title {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1.1;
-  max-width: 72px;
+  max-width: 64px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -378,13 +378,13 @@
 }
 
 .macro-ring-shell.is-dense .macro-orb-title {
-  font-size: 9.5px;
-  max-width: 54px;
+  font-size: 9px;
+  max-width: 50px;
 }
 
 .macro-orb-wireframe {
-  width: 50px;
-  height: 22px;
+  width: 44px;
+  height: 19px;
   display: block;
   margin-top: 1px;
 }
@@ -448,9 +448,9 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 15px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
   background: color-mix(in srgb, var(--at-vellum) 86%, var(--at-tint));
   border: 1px solid var(--at-rule-strong);
   color: var(--at-ink);

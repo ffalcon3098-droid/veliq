@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::Devices::Bluetooth::{
@@ -19,11 +21,18 @@ use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDev
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Power::{
     GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetSystemTimes};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, GetProcessTimes, GetSystemTimes, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
@@ -677,6 +686,296 @@ pub fn snapshot_quick_controls() -> QuickControlsState {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopProcessUsage {
+    pub name: String,
+    pub pid_count: u32,
+    pub cpu_percent: f32,
+    pub ram_mb: f32,
+    pub ram_percent: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemProcessDetails {
+    pub cpu_percent: f32,
+    pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
+    pub ram_percent: f32,
+    pub logical_cores: usize,
+    pub top_cpu: Vec<TopProcessUsage>,
+    pub top_ram: Vec<TopProcessUsage>,
+}
+
+#[derive(Default)]
+struct ProcTrackerState {
+    last_sample_at: Option<Instant>,
+    prev_times_100ns: HashMap<u32, u64>,
+    prev_sys_idle: u64,
+    prev_sys_kernel: u64,
+    prev_sys_user: u64,
+}
+
+fn proc_tracker() -> &'static Mutex<ProcTrackerState> {
+    static TRACKER: OnceLock<Mutex<ProcTrackerState>> = OnceLock::new();
+    TRACKER.get_or_init(|| Mutex::new(ProcTrackerState::default()))
+}
+
+struct RawProcSample {
+    pid: u32,
+    name: String,
+    cpu_time_100ns: u64,
+    ram_bytes: u64,
+}
+
+fn friendly_proc_label(raw: &str) -> String {
+    let stem = raw
+        .trim()
+        .strip_suffix(".exe")
+        .or_else(|| raw.trim().strip_suffix(".EXE"))
+        .unwrap_or(raw.trim());
+    match stem.to_ascii_lowercase().as_str() {
+        "chrome" => "Google Chrome".to_string(),
+        "msedge" => "Microsoft Edge".to_string(),
+        "firefox" => "Firefox".to_string(),
+        "code" => "VS Code".to_string(),
+        "cursor" => "Cursor".to_string(),
+        "antigravity" => "Antigravity".to_string(),
+        "windowsterminal" => "Terminal".to_string(),
+        "pwsh" | "powershell" => "PowerShell".to_string(),
+        "explorer" => "Windows Explorer".to_string(),
+        "rust-analyzer" | "rust-analyzer-proc-macro-srv" => "rust-analyzer".to_string(),
+        "cargo" | "rustc" => stem.to_string(),
+        "veliq" => "VELIQ Dock".to_string(),
+        "discord" => "Discord".to_string(),
+        "spotify" => "Spotify".to_string(),
+        "docker" | "com.docker.backend" | "vmmem" | "vmmemwsl" => {
+            if stem.to_ascii_lowercase().starts_with("vmmem") {
+                "WSL / Docker VM".to_string()
+            } else {
+                "Docker".to_string()
+            }
+        }
+        _ => stem.to_string(),
+    }
+}
+
+fn snapshot_raw_processes() -> (u64, u64, u64, Vec<RawProcSample>) {
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: Standard Win32 system times snapshot.
+    unsafe {
+        let _ = GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user));
+    }
+    let sys_idle = filetime_to_u64(idle);
+    let sys_kernel = filetime_to_u64(kernel);
+    let sys_user = filetime_to_u64(user);
+
+    let mut list = Vec::new();
+    // SAFETY: Standard read-only ToolHelp enumeration + `PROCESS_QUERY_LIMITED_INFORMATION`.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return (sys_idle, sys_kernel, sys_user, list);
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                if pid != 0 && pid != 4 {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    let raw_name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                    if !raw_name.is_empty() {
+                        if let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                            let mut creation = FILETIME::default();
+                            let mut exit = FILETIME::default();
+                            let mut pkernel = FILETIME::default();
+                            let mut puser = FILETIME::default();
+                            let cpu_time_100ns = if GetProcessTimes(
+                                proc_h,
+                                &mut creation,
+                                &mut exit,
+                                &mut pkernel,
+                                &mut puser,
+                            )
+                            .is_ok()
+                            {
+                                filetime_to_u64(pkernel).saturating_add(filetime_to_u64(puser))
+                            } else {
+                                0
+                            };
+
+                            let mut mem = PROCESS_MEMORY_COUNTERS {
+                                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                                ..Default::default()
+                            };
+                            let ram_bytes = if GetProcessMemoryInfo(
+                                proc_h,
+                                &mut mem,
+                                std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                            )
+                            .is_ok()
+                            {
+                                mem.WorkingSetSize as u64
+                            } else {
+                                0
+                            };
+                            let _ = CloseHandle(proc_h);
+
+                            if ram_bytes > 0 || cpu_time_100ns > 0 {
+                                list.push(RawProcSample {
+                                    pid,
+                                    name: friendly_proc_label(&raw_name),
+                                    cpu_time_100ns,
+                                    ram_bytes,
+                                });
+                            }
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+
+    (sys_idle, sys_kernel, sys_user, list)
+}
+
+pub fn sample_system_process_details() -> SystemProcessDetails {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .max(1);
+    let (ram_used_gb, ram_total_gb, ram_percent) = sample_memory();
+    let total_ram_bytes = (ram_total_gb as f64 * 1024.0 * 1024.0 * 1024.0).max(1.0);
+
+    let needs_warmup = {
+        let guard = proc_tracker()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .last_sample_at
+            .map(|t| t.elapsed() > Duration::from_secs(6))
+            .unwrap_or(true)
+    };
+
+    if needs_warmup {
+        let (idle0, kernel0, user0, list0) = snapshot_raw_processes();
+        {
+            let mut guard = proc_tracker()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.prev_sys_idle = idle0;
+            guard.prev_sys_kernel = kernel0;
+            guard.prev_sys_user = user0;
+            guard.prev_times_100ns = list0.into_iter().map(|p| (p.pid, p.cpu_time_100ns)).collect();
+            guard.last_sample_at = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(140));
+    }
+
+    let (idle1, kernel1, user1, list1) = snapshot_raw_processes();
+
+    let (overall_cpu, prev_map, elapsed_100ns) = {
+        let mut guard = proc_tracker()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let elapsed_sec = guard
+            .last_sample_at
+            .map(|t| t.elapsed().as_secs_f64())
+            .unwrap_or(0.14)
+            .max(0.05);
+        let sys_idle_delta = idle1.saturating_sub(guard.prev_sys_idle);
+        let sys_kernel_delta = kernel1.saturating_sub(guard.prev_sys_kernel);
+        let sys_user_delta = user1.saturating_sub(guard.prev_sys_user);
+        let total_sys = sys_kernel_delta.saturating_add(sys_user_delta);
+        let overall = if total_sys > 0 {
+            let busy = total_sys.saturating_sub(sys_idle_delta);
+            ((busy as f64 / total_sys as f64) * 100.0).clamp(0.0, 100.0) as f32
+        } else {
+            0.0
+        };
+        let prev_snapshot = std::mem::take(&mut guard.prev_times_100ns);
+        guard.prev_sys_idle = idle1;
+        guard.prev_sys_kernel = kernel1;
+        guard.prev_sys_user = user1;
+        guard.last_sample_at = Some(Instant::now());
+        guard.prev_times_100ns = list1.iter().map(|p| (p.pid, p.cpu_time_100ns)).collect();
+        (overall, prev_snapshot, elapsed_sec * 10_000_000.0)
+    };
+
+    struct Grouped {
+        pid_count: u32,
+        cpu_pct: f64,
+        ram_bytes: u64,
+    }
+    let mut grouped: HashMap<String, Grouped> = HashMap::new();
+    let cpu_denom = (elapsed_100ns * cores as f64).max(1.0);
+
+    for p in list1 {
+        let delta_100ns = prev_map
+            .get(&p.pid)
+            .map(|prev| p.cpu_time_100ns.saturating_sub(*prev))
+            .unwrap_or(0);
+        let pct = ((delta_100ns as f64 / cpu_denom) * 100.0).clamp(0.0, 100.0);
+        let entry = grouped.entry(p.name).or_insert(Grouped {
+            pid_count: 0,
+            cpu_pct: 0.0,
+            ram_bytes: 0,
+        });
+        entry.pid_count += 1;
+        entry.cpu_pct += pct;
+        entry.ram_bytes = entry.ram_bytes.saturating_add(p.ram_bytes);
+    }
+
+    let mut all: Vec<TopProcessUsage> = grouped
+        .into_iter()
+        .map(|(name, g)| TopProcessUsage {
+            name,
+            pid_count: g.pid_count,
+            cpu_percent: (g.cpu_pct.min(100.0)) as f32,
+            ram_mb: (g.ram_bytes as f64 / (1024.0 * 1024.0)) as f32,
+            ram_percent: ((g.ram_bytes as f64 / total_ram_bytes) * 100.0).clamp(0.0, 100.0) as f32,
+        })
+        .collect();
+
+    all.sort_by(|a, b| {
+        b.cpu_percent
+            .partial_cmp(&a.cpu_percent)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.ram_mb.partial_cmp(&a.ram_mb).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let top_cpu = all.iter().take(6).cloned().collect();
+
+    all.sort_by(|a, b| {
+        b.ram_mb
+            .partial_cmp(&a.ram_mb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let top_ram = all.into_iter().take(6).collect();
+
+    SystemProcessDetails {
+        cpu_percent: overall_cpu,
+        ram_used_gb,
+        ram_total_gb,
+        ram_percent,
+        logical_cores: cores,
+        top_cpu,
+        top_ram,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,5 +994,9 @@ mod tests {
         let qc = snapshot_quick_controls();
         assert!(qc.volume_percent <= 100);
         assert!(qc.brightness_percent <= 100);
+
+        let procs = sample_system_process_details();
+        assert!(!procs.top_ram.is_empty(), "Expected live RAM process list");
+        assert!(!procs.top_cpu.is_empty(), "Expected live CPU process list");
     }
 }

@@ -653,6 +653,60 @@
   background-image: radial-gradient(circle at 15% 0%, rgba(164, 152, 206, 0.12), transparent 48%);
 }
 
+.desk-studio-root[data-studio-surface="aurora"] .desk-studio-stage,
+[data-studio-surface="aurora"] .desk-studio-stage {
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 12% 8%, rgba(139, 92, 246, 0.22) 0%, transparent 44%),
+    radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 74% 92%, rgba(244, 114, 182, 0.12) 0%, transparent 46%),
+    linear-gradient(166deg, rgba(19, 21, 44, 0.96) 0%, rgba(11, 13, 28, 0.98) 100%);
+  border: 1px solid rgba(168, 178, 255, 0.28);
+  box-shadow:
+    0 24px 60px rgba(4, 5, 18, 0.72),
+    0 0 0 1px rgba(139, 92, 246, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.desk-studio-root[data-studio-surface="aurora"] .desk-studio-head,
+[data-studio-surface="aurora"] .desk-studio-head,
+.desk-studio-root[data-studio-surface="aurora"] .desk-rail,
+[data-studio-surface="aurora"] .desk-rail,
+.desk-studio-root[data-studio-surface="aurora"] .desk-footer,
+[data-studio-surface="aurora"] .desk-footer {
+  background: rgba(16, 19, 40, 0.72);
+  border-color: rgba(168, 178, 255, 0.16);
+}
+
+.desk-studio-root[data-studio-surface="aurora"] .desk-rail-item.is-selected,
+[data-studio-surface="aurora"] .desk-rail-item.is-selected,
+.desk-studio-root[data-studio-surface="aurora"] .desk-rail-resume.is-selected,
+[data-studio-surface="aurora"] .desk-rail-resume.is-selected {
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.24) 0%, rgba(56, 189, 248, 0.14) 100%);
+  border-color: rgba(167, 139, 250, 0.56);
+  box-shadow: 0 4px 14px rgba(139, 92, 246, 0.22);
+}
+
+.desk-studio-root[data-studio-surface="aurora"] .desk-blueprint,
+[data-studio-surface="aurora"] .desk-blueprint,
+.desk-studio-root[data-studio-surface="aurora"] .desk-win-row,
+[data-studio-surface="aurora"] .desk-win-row,
+.desk-studio-root[data-studio-surface="aurora"] .desk-template-card,
+[data-studio-surface="aurora"] .desk-template-card,
+.desk-studio-root[data-studio-surface="aurora"] .desk-widget-card,
+[data-studio-surface="aurora"] .desk-widget-card {
+  background: rgba(24, 27, 54, 0.76);
+  border-color: rgba(168, 178, 255, 0.16);
+}
+
+.desk-studio-root[data-studio-surface="aurora"] .desk-primary-btn,
+[data-studio-surface="aurora"] .desk-primary-btn {
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  border-color: rgba(196, 181, 253, 0.45);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(139, 92, 246, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
 .desk-studio-root[data-studio-surface] .desk-studio-stage::before,
 [data-studio-surface] .desk-studio-stage::before {
   background: linear-gradient(90deg, transparent, var(--desk-accent, var(--at-accent)), transparent);

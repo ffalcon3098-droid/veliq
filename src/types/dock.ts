@@ -408,6 +408,68 @@ export interface QuickControlsState {
   isCharging: boolean;
 }
 
+export interface WifiNetworkInfo {
+  ssid: string;
+  signalPercent: number;
+  security: string;
+  secured: boolean;
+  band: string;
+  channel?: number | null;
+  isSaved: boolean;
+  isConnected: boolean;
+}
+
+export interface WifiDetailsSnapshot {
+  adapterPresent: boolean;
+  radioOn: boolean;
+  connected: boolean;
+  ssid?: string | null;
+  bssid?: string | null;
+  signalPercent?: number | null;
+  band?: string | null;
+  channel?: number | null;
+  rxMbps?: number | null;
+  txMbps?: number | null;
+  ipv4?: string | null;
+  statusNote?: string | null;
+  networks: WifiNetworkInfo[];
+}
+
+export interface BluetoothDeviceInfo {
+  name: string;
+  address: string;
+  category: string;
+  isConnected: boolean;
+  isPaired: boolean;
+  isRemembered: boolean;
+}
+
+export interface BluetoothDetailsSnapshot {
+  radioPresent: boolean;
+  radioOn: boolean;
+  radioName?: string | null;
+  statusNote?: string | null;
+  devices: BluetoothDeviceInfo[];
+}
+
+export interface TopProcessUsage {
+  name: string;
+  pidCount: number;
+  cpuPercent: number;
+  ramMb: number;
+  ramPercent: number;
+}
+
+export interface SystemProcessDetails {
+  cpuPercent: number;
+  ramUsedGb: number;
+  ramTotalGb: number;
+  ramPercent: number;
+  logicalCores: number;
+  topCpu: TopProcessUsage[];
+  topRam: TopProcessUsage[];
+}
+
 export interface MediaSnapshot {
   active: boolean;
   title: string;
@@ -554,6 +616,8 @@ export type ActivePopover =
   | "hub"
   | "controls"
   | "system"
+  | "sys_hover_cpu"
+  | "sys_hover_ram"
   | "weather"
   | "github"
   | "calendar"

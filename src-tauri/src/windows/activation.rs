@@ -291,3 +291,47 @@ pub fn open_start_menu() -> Result<(), String> {
     info!("Triggered Windows Start Menu");
     Ok(())
 }
+
+pub fn open_task_manager() -> Result<(), String> {
+    let file = HSTRING::from("taskmgr.exe");
+    let operation = HSTRING::from("open");
+    // SAFETY: Standard Win32 shell launch for built-in Windows Task Manager (`taskmgr.exe`).
+    let code = unsafe {
+        ShellExecuteW(
+            HWND(std::ptr::null_mut()),
+            &operation,
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (code.0 as isize) <= 32 {
+        Err("Failed to launch Windows Task Manager (taskmgr.exe).".to_string())
+    } else {
+        info!("Launched Windows Task Manager");
+        Ok(())
+    }
+}
+
+pub fn open_resource_monitor() -> Result<(), String> {
+    let file = HSTRING::from("resmon.exe");
+    let operation = HSTRING::from("open");
+    // SAFETY: Standard Win32 shell launch for built-in Windows Resource Monitor (`resmon.exe`).
+    let code = unsafe {
+        ShellExecuteW(
+            HWND(std::ptr::null_mut()),
+            &operation,
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (code.0 as isize) <= 32 {
+        Err("Failed to launch Resource Monitor (resmon.exe).".to_string())
+    } else {
+        info!("Launched Resource Monitor");
+        Ok(())
+    }
+}

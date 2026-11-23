@@ -19,16 +19,14 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
-use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF,
-};
+use windows::Win32::Graphics::Gdi::{SetWindowRgn, HRGN};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
-    GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_NCDESTROY, WM_NCHITTEST,
-    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_WINDOWEDGE,
+    ShowWindow, GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    WM_NCDESTROY, WM_NCHITTEST, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
@@ -608,7 +606,15 @@ impl MainThreadDockRuntime {
                 (348.0, max_panel_h.min(448.0))
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("controls") => {
-                (340.0, max_panel_h.min(430.0))
+                (356.0, max_panel_h.min(504.0))
+            }
+            "popover"
+                if matches!(
+                    input.panel_state.popover_id.as_deref(),
+                    Some("sys_hover_cpu" | "sys_hover_ram")
+                ) =>
+            {
+                (318.0, max_panel_h.min(314.0))
             }
             "popover"
                 if matches!(
@@ -623,12 +629,18 @@ impl MainThreadDockRuntime {
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
 
+        let is_hover_card = input.panel_state.kind == "popover"
+            && matches!(
+                input.panel_state.popover_id.as_deref(),
+                Some("sys_hover_cpu" | "sys_hover_ram")
+            );
         let tray = input.panel_state.kind == "popover"
             && input.panel_state.popover_id.as_deref() == Some("calendar");
-        let cursor_anchored = matches!(
-            input.panel_state.kind.as_str(),
-            "dock-menu" | "context"
-        );
+        let cursor_anchored = is_hover_card
+            || matches!(
+                input.panel_state.kind.as_str(),
+                "dock-menu" | "context"
+            );
         let dock_box = self.last_geometries.get(source).copied();
         let pad_x = (10.0 * scale).round() as i32;
         let pad_y = (10.0 * scale).round() as i32;
@@ -711,12 +723,32 @@ impl MainThreadDockRuntime {
                     ds.panel_shown_at = Some(Instant::now());
                 }
             }
-            let _ = panel_win.show();
-            self.ensure_dwm_clean(&panel_win);
-            if let Ok(hwnd) = panel_win.hwnd() {
-                crate::windows::activation::focus_owned_window(hwnd.0 as isize);
+            if is_hover_card {
+                if let Ok(hwnd) = panel_win.hwnd() {
+                    let raw = HWND(hwnd.0 as *mut _);
+                    // SAFETY: Non-activating show ensures CPU/RAM hover preview never steals focus.
+                    unsafe {
+                        let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
+                        let _ = SetWindowPos(
+                            raw,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                self.ensure_dwm_clean(&panel_win);
+            } else {
+                let _ = panel_win.show();
+                self.ensure_dwm_clean(&panel_win);
+                if let Ok(hwnd) = panel_win.hwnd() {
+                    crate::windows::activation::focus_owned_window(hwnd.0 as isize);
+                }
+                let _ = panel_win.set_focus();
             }
-            let _ = panel_win.set_focus();
         }
     }
 
@@ -853,15 +885,15 @@ impl MainThreadDockRuntime {
         let pos = input.settings.position.as_str();
         let (logical_w, logical_h) = if input.layout_orbit_studio {
             (
-                720.0_f64.min((monitor.width as f64 / scale - 32.0).max(540.0)),
-                476.0_f64.min(
-                    (monitor.height as f64 / scale - model_window_span(input) - 36.0).max(380.0),
+                780.0_f64.min((monitor.width as f64 / scale - 32.0).max(580.0)),
+                540.0_f64.min(
+                    (monitor.height as f64 / scale - model_window_span(input) - 36.0).max(420.0),
                 ),
             )
         } else {
             (
-                452.0_f64.min((monitor.width as f64 / scale - 24.0).max(340.0)),
-                524.0_f64.min(
+                448.0_f64.min((monitor.width as f64 / scale - 24.0).max(340.0)),
+                516.0_f64.min(
                     (monitor.height as f64 / scale - model_window_span(input) - 24.0).max(400.0),
                 ),
             )
@@ -964,13 +996,7 @@ impl MainThreadDockRuntime {
                         SWP_SHOWWINDOW,
                     );
                 }
-                apply_orbit_hollow_region(
-                    hwnd.0 as isize,
-                    phys_w,
-                    phys_h,
-                    scale,
-                    input.layout_orbit_studio,
-                );
+                clear_orbit_window_region(hwnd.0 as isize);
                 self.last_layout_orbit_geom = Some(next_geom);
                 info!(
                     source,
@@ -1309,38 +1335,12 @@ fn orbit_stage_origin(
     (ox, oy)
 }
 
-fn apply_orbit_hollow_region(
-    hwnd_val: isize,
-    phys_w: u32,
-    phys_h: u32,
-    scale: f64,
-    studio: bool,
-) {
+fn clear_orbit_window_region(hwnd_val: isize) {
     let hwnd = HWND(hwnd_val as *mut _);
     unsafe {
-        if studio {
-            let _ = SetWindowRgn(hwnd, HRGN::default(), true);
-            return;
-        }
-        let outer = CreateRectRgn(0, 0, phys_w as i32, phys_h as i32);
-        if outer.0.is_null() {
-            return;
-        }
-        // Punch an exact circular click-through aperture inside the inner perimeter of the donut
-        // (CSS geometry: macro-ring-shell padding top 10px + centered 280px wheel, bottom pill at ~300px,
-        // ring center ~(178, 150) in 356x412 logical space; inner hairline at r=95 -> hole r=74px).
-        let cx = (phys_w as i32) / 2;
-        let cy = (150.0 * scale).round() as i32;
-        let hole_r = (74.0 * scale).round() as i32;
-        let hole = CreateEllipticRgn(cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r);
-        if !hole.0.is_null() {
-            let _ = CombineRgn(outer, outer, hole, RGN_DIFF);
-            let _ = DeleteObject(hole);
-        }
-        // On success SetWindowRgn owns `outer`; only delete it on failure.
-        if SetWindowRgn(hwnd, outer, true) == 0 {
-            let _ = DeleteObject(outer);
-        }
+        // Both MacroRing (frosted-glass selector card) and Desk Studio render full
+        // solid glass surfaces inside the layered window — never punch a GDI hole.
+        let _ = SetWindowRgn(hwnd, HRGN::default(), true);
     }
 }
 

@@ -1,5 +1,6 @@
 pub mod audio_mixer;
 pub mod clips;
+pub mod connectivity;
 pub mod docker;
 pub mod eyedropper;
 pub mod gaming;

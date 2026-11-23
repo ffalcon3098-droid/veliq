@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { dockBridge } from "../../bridge/dockBridge";
 import {
   Bluetooth,
   Bot,
@@ -165,6 +166,62 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       : renderMode === "widgets-only"
         ? enabledWidgets.filter((id) => id !== "agents")
         : enabledWidgets;
+
+  const sysEnterTimerRef = useRef<number | null>(null);
+  const sysLeaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sysEnterTimerRef.current !== null) window.clearTimeout(sysEnterTimerRef.current);
+      if (sysLeaveTimerRef.current !== null) window.clearTimeout(sysLeaveTimerRef.current);
+    };
+  }, []);
+
+  const clearSysTimers = () => {
+    if (sysEnterTimerRef.current !== null) {
+      window.clearTimeout(sysEnterTimerRef.current);
+      sysEnterTimerRef.current = null;
+    }
+    if (sysLeaveTimerRef.current !== null) {
+      window.clearTimeout(sysLeaveTimerRef.current);
+      sysLeaveTimerRef.current = null;
+    }
+  };
+
+  const handleSystemZoneEnter = (target: "sys_hover_ram" | "sys_hover_cpu") => {
+    clearSysTimers();
+    const alreadyHover =
+      activePopover === "sys_hover_ram" || activePopover === "sys_hover_cpu";
+    if (alreadyHover) {
+      if (activePopover !== target) {
+        onTogglePopover(target);
+      }
+      return;
+    }
+    if (activePopover !== null) return;
+    sysEnterTimerRef.current = window.setTimeout(() => {
+      onTogglePopover(target);
+    }, 115);
+  };
+
+  const handleSystemZoneLeave = () => {
+    if (sysEnterTimerRef.current !== null) {
+      window.clearTimeout(sysEnterTimerRef.current);
+      sysEnterTimerRef.current = null;
+    }
+    if (sysLeaveTimerRef.current !== null) window.clearTimeout(sysLeaveTimerRef.current);
+    sysLeaveTimerRef.current = window.setTimeout(() => {
+      dockBridge.closeHoverPanelIfOutside().catch(() => {});
+    }, 260);
+  };
+
+  const handleOpenTaskManager = () => {
+    clearSysTimers();
+    if (activePopover === "sys_hover_ram" || activePopover === "sys_hover_cpu") {
+      onTogglePopover(null);
+    }
+    dockBridge.openTaskManager().catch(() => {});
+  };
 
   const hasMmoWidget =
     effectiveIds.includes("mmo_events") && mmoEventSchedule.length > 0;
@@ -520,17 +577,36 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         );
       case "system":
         return (
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           className={`widget-pill widget-pill-system ${
-            activePopover === "system" ? "is-active" : ""
+            activePopover === "system" ||
+            activePopover === "sys_hover_ram" ||
+            activePopover === "sys_hover_cpu"
+              ? "is-active"
+              : ""
           }`}
-          onClick={() =>
-            onTogglePopover(activePopover === "system" ? null : "system")
-          }
-          title={`${system.isLaptop ? "Laptop" : "Desktop"} · RAM ${system.ramUsedGb.toFixed(1)}/${system.ramTotalGb.toFixed(1)} GB · CPU ${Math.round(system.cpuPercent)}%`}
+          onClick={handleOpenTaskManager}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              handleOpenTaskManager();
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            clearSysTimers();
+            onTogglePopover(activePopover === "system" ? null : "system");
+          }}
+          onMouseLeave={handleSystemZoneLeave}
+          title={`${system.isLaptop ? "Laptop" : "Desktop"} · RAM ${system.ramUsedGb.toFixed(1)}/${system.ramTotalGb.toFixed(1)} GB · CPU ${Math.round(system.cpuPercent)}% (Hover: Top Apps · Click: Task Manager)`}
         >
-          <span className="widget-ring-wrap" aria-hidden="true">
+          <span
+            className="widget-ring-wrap"
+            aria-hidden="true"
+            onMouseEnter={() => handleSystemZoneEnter("sys_hover_ram")}
+          >
             <svg className="widget-ring-svg" viewBox="0 0 26 26">
               <circle className="widget-ring-track" cx="13" cy="13" r="10" />
               <circle
@@ -546,13 +622,19 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <span className="widget-ring-val">{Math.round(ramPctClamped)}</span>
           </span>
           <div className="widget-metrics-col">
-            <span className="widget-metric-line">
+            <span
+              className="widget-metric-line is-hover-zone"
+              onMouseEnter={() => handleSystemZoneEnter("sys_hover_ram")}
+            >
               <span className="widget-metric-label">RAM</span>
               <span className="widget-metric-val">
                 {system.ramUsedGb.toFixed(0)}G
               </span>
             </span>
-            <span className="widget-metric-line">
+            <span
+              className="widget-metric-line is-hover-zone"
+              onMouseEnter={() => handleSystemZoneEnter("sys_hover_cpu")}
+            >
               <span className="widget-metric-label">CPU</span>
               <span className="widget-metric-val">
                 {Math.round(system.cpuPercent)}%
@@ -586,7 +668,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
               </span>
             </span>
           )}
-        </button>
+        </div>
         );
       case "weather":
         return (

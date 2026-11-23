@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
 import {
+  Activity,
   Check,
   Copy,
+  Cpu,
   ExternalLink,
   KeyRound,
+  MemoryStick,
   Pause,
   Pipette,
   Play,
@@ -15,6 +18,8 @@ import {
   Wind,
   X,
 } from "lucide-react";
+import { dockBridge } from "../../bridge/dockBridge";
+import { useI18n } from "../../i18n/useI18n";
 import type {
   AmbientLayerId,
   AmbientMix,
@@ -37,6 +42,7 @@ import type {
   ProviderHookStatus,
   QuickNote,
   SystemMetrics,
+  SystemProcessDetails,
   WeatherSnapshot,
 } from "../../types/dock";
 import {
@@ -218,12 +224,49 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   onClose,
 }) => {
 
+  const { lang } = useI18n();
+  const isTr = lang === "tr";
   const [snipTitle, setSnipTitle] = useState("");
   const [snipBody, setSnipBody] = useState("");
   const [cityDraft, setCityDraft] = useState(weatherCity);
   const [ghUserDraft, setGhUserDraft] = useState(githubUsername);
   const [ghTokenDraft, setGhTokenDraft] = useState("");
   const [copiedPort, setCopiedPort] = useState<number | null>(null);
+  const [sysProcDetails, setSysProcDetails] = useState<SystemProcessDetails | null>(null);
+  const [sysFocusMetric, setSysFocusMetric] = useState<"cpu" | "ram">(() =>
+    activePopover === "sys_hover_cpu" ? "cpu" : "ram"
+  );
+
+  const isSysView =
+    activePopover === "system" ||
+    activePopover === "sys_hover_cpu" ||
+    activePopover === "sys_hover_ram";
+  const isHoverSys =
+    activePopover === "sys_hover_cpu" || activePopover === "sys_hover_ram";
+
+  useEffect(() => {
+    if (activePopover === "sys_hover_cpu") setSysFocusMetric("cpu");
+    else if (activePopover === "sys_hover_ram") setSysFocusMetric("ram");
+  }, [activePopover]);
+
+  useEffect(() => {
+    if (!isSysView) return;
+    let alive = true;
+    const poll = () => {
+      dockBridge
+        .getSystemProcessDetails()
+        .then((res) => {
+          if (alive) setSysProcDetails(res);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const id = window.setInterval(poll, 1600);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [isSysView]);
 
   useEffect(() => {
     setCityDraft(weatherCity);
@@ -245,6 +288,8 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     hub: "Vibe Widget Hub",
     controls: "Control Center",
     system: "System Telemetry",
+    sys_hover_cpu: isTr ? "CPU Kullanan Uygulamalar" : "Top CPU Apps",
+    sys_hover_ram: isTr ? "RAM Kullanan Uygulamalar" : "Top Memory Apps",
     weather: "Weather",
     github: "GitHub Activity",
     calendar: "Notifications",
@@ -257,11 +302,20 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
   return (
     <div
-      key={activePopover}
-      className="widget-popover"
+      key={isHoverSys ? "sys_hover" : activePopover}
+      className={`widget-popover ${isHoverSys ? "is-sys-hover-card" : ""}`}
       data-popover={activePopover}
       role="dialog"
       aria-label={titleMap[activePopover]}
+      onMouseLeave={
+        isHoverSys
+          ? () => {
+              window.setTimeout(() => {
+                dockBridge.closeHoverPanelIfOutside().catch(() => {});
+              }, 140);
+            }
+          : undefined
+      }
     >
       {activePopover !== "calendar" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
@@ -926,67 +980,81 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         />
       )}
 
-      {activePopover === "system" && (
+      {isSysView && (
         <div className="popover-system-grid">
-          <div className="popover-rings-row">
-            <div className="popover-ring-card">
-              <div className="popover-ring-wrap">
-                <svg className="popover-ring-svg" viewBox="0 0 46 46">
-                  <circle className="widget-ring-track" cx="23" cy="23" r="18" />
-                  <circle
-                    className="widget-ring-fill"
-                    cx="23"
-                    cy="23"
-                    r="18"
-                    stroke="var(--at-accent, #6c6396)"
-                    strokeDasharray={113.1}
-                    strokeDashoffset={
-                      113.1 * (1 - Math.max(0, Math.min(100, system.cpuPercent)) / 100)
-                    }
-                  />
-                </svg>
-                <span className="popover-ring-pct">
-                  {Math.round(system.cpuPercent)}%
-                </span>
-              </div>
-              <div className="popover-ring-meta">
-                <span className="popover-ring-title">CPU</span>
-                <span className="popover-ring-sub">
-                  {system.cpuPercent.toFixed(1)}% load
-                </span>
-              </div>
-            </div>
+          <div className="sys-focus-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sysFocusMetric === "ram"}
+              className={`sys-focus-tab ${sysFocusMetric === "ram" ? "is-active" : ""}`}
+              onClick={() => setSysFocusMetric("ram")}
+            >
+              <MemoryStick size={12} />
+              <span>
+                RAM {(sysProcDetails?.ramUsedGb ?? system.ramUsedGb).toFixed(1)}/
+                {(sysProcDetails?.ramTotalGb ?? system.ramTotalGb).toFixed(0)}G
+              </span>
+              <b>{Math.round(sysProcDetails?.ramPercent ?? system.ramPercent)}%</b>
+            </button>
 
-            <div className="popover-ring-card">
-              <div className="popover-ring-wrap">
-                <svg className="popover-ring-svg" viewBox="0 0 46 46">
-                  <circle className="widget-ring-track" cx="23" cy="23" r="18" />
-                  <circle
-                    className="widget-ring-fill"
-                    cx="23"
-                    cy="23"
-                    r="18"
-                    stroke={system.ramPercent >= 70 ? "#fb923c" : "#a855f7"}
-                    strokeDasharray={113.1}
-                    strokeDashoffset={
-                      113.1 * (1 - Math.max(0, Math.min(100, system.ramPercent)) / 100)
-                    }
-                  />
-                </svg>
-                <span className="popover-ring-pct">
-                  {Math.round(system.ramPercent)}%
-                </span>
-              </div>
-              <div className="popover-ring-meta">
-                <span className="popover-ring-title">Memory</span>
-                <span className="popover-ring-sub">
-                  {system.ramUsedGb.toFixed(1)}/{system.ramTotalGb.toFixed(1)}G
-                </span>
-              </div>
-            </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sysFocusMetric === "cpu"}
+              className={`sys-focus-tab ${sysFocusMetric === "cpu" ? "is-active" : ""}`}
+              onClick={() => setSysFocusMetric("cpu")}
+            >
+              <Cpu size={12} />
+              <span>CPU ({sysProcDetails?.logicalCores ?? "-"}t)</span>
+              <b>{Math.round(sysProcDetails?.cpuPercent ?? system.cpuPercent)}%</b>
+            </button>
           </div>
 
-          {system.batteryPercent !== null && (
+          <div className="sys-proc-list">
+            {(sysFocusMetric === "cpu"
+              ? sysProcDetails?.topCpu ?? []
+              : sysProcDetails?.topRam ?? []
+            ).map((proc) => {
+              const barPct =
+                sysFocusMetric === "cpu"
+                  ? Math.min(100, Math.max(2, proc.cpuPercent))
+                  : Math.min(100, Math.max(3, proc.ramPercent * 2.2));
+              const metricText =
+                sysFocusMetric === "cpu"
+                  ? `${proc.cpuPercent.toFixed(1)}%`
+                  : proc.ramMb >= 1024
+                    ? `${(proc.ramMb / 1024).toFixed(2)} GB`
+                    : `${Math.round(proc.ramMb)} MB`;
+              return (
+                <div key={proc.name} className="sys-proc-row">
+                  <div className="sys-proc-meta">
+                    <span className="sys-proc-name">{proc.name}</span>
+                    {proc.pidCount > 1 && (
+                      <span className="sys-proc-count">×{proc.pidCount}</span>
+                    )}
+                    <span className="sys-proc-val">{metricText}</span>
+                  </div>
+                  <div className="sys-proc-track">
+                    <div
+                      className={`sys-proc-fill ${
+                        sysFocusMetric === "cpu" ? "is-cpu" : "is-ram"
+                      }`}
+                      style={{ width: `${barPct.toFixed(1)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+
+            {!sysProcDetails && (
+              <div className="popover-empty">
+                {isTr ? "İşlemler örnekleniyor..." : "Sampling running processes..."}
+              </div>
+            )}
+          </div>
+
+          {system.batteryPercent !== null && !isHoverSys && (
             <div className="popover-stat-card">
               <div className="popover-stat-head">
                 <span>
@@ -1002,6 +1070,30 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
               </div>
             </div>
           )}
+
+          <div className="sys-proc-footer">
+            <button
+              type="button"
+              className="settings-btn is-selected"
+              onClick={() => {
+                dockBridge.openTaskManager().catch(() => {});
+                onClose();
+              }}
+            >
+              <Activity size={12} />
+              <span>{isTr ? "Görev Yöneticisi" : "Task Manager"}</span>
+            </button>
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={() => {
+                dockBridge.openResourceMonitor().catch(() => {});
+                onClose();
+              }}
+            >
+              <span>{isTr ? "Kaynak İzleyicisi" : "ResMon"}</span>
+            </button>
+          </div>
         </div>
       )}
 

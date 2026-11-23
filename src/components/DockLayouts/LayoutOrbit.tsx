@@ -84,11 +84,15 @@ const DOCK_THEME_OPTIONS: ReadonlyArray<{ id: DockTheme; label: string; short: s
   { id: "aurora-glass", label: "Aurora Glass", short: "Aurora" },
 ];
 
-const DOCK_POSITION_OPTIONS: ReadonlyArray<{ id: "bottom" | "top" | "left" | "right"; label: string }> = [
-  { id: "bottom", label: "Alt" },
-  { id: "top", label: "Üst" },
-  { id: "left", label: "Sol" },
-  { id: "right", label: "Sağ" },
+const DOCK_POSITION_OPTIONS: ReadonlyArray<{
+  id: "bottom" | "top" | "left" | "right";
+  trLabel: string;
+  enLabel: string;
+}> = [
+  { id: "bottom", trLabel: "Alt", enLabel: "Bottom" },
+  { id: "top", trLabel: "Üst", enLabel: "Top" },
+  { id: "left", trLabel: "Sol", enLabel: "Left" },
+  { id: "right", trLabel: "Sağ", enLabel: "Right" },
 ];
 
 const DEFAULT_WIDGET_IDS = WIDGET_REGISTRY.filter((w) => w.defaultEnabled).map(
@@ -98,31 +102,39 @@ const DEFAULT_WIDGET_IDS = WIDGET_REGISTRY.filter((w) => w.defaultEnabled).map(
 const DESK_TEMPLATES = [
   {
     preset: "dev",
-    title: "Kodlama",
+    trTitle: "Kodlama",
+    enTitle: "Coding",
     icon: "⌘",
     color: "#38bdf8",
-    meta: "Monolith HUD · Diğerlerini küçült · Ajan/Git/Port",
+    trMeta: "Monolith HUD · Diğerlerini küçült · Ajan/Git/Port",
+    enMeta: "Monolith HUD · Minimize others · Agents/Git/Ports",
   },
   {
     preset: "focus",
-    title: "Derin Odak",
+    trTitle: "Derin Odak",
+    enTitle: "Deep Focus",
     icon: "✦",
     color: "#fbbf24",
-    meta: "Kinetic Shelf · Oto Deep Vibe · Sade masa",
+    trMeta: "Kinetic Shelf · Oto Deep Vibe · Sade masa",
+    enMeta: "Kinetic Shelf · Auto Deep Vibe · Minimal desk",
   },
   {
     preset: "research",
-    title: "Araştırma",
+    trTitle: "Araştırma",
+    enTitle: "Research",
     icon: "◈",
     color: "#a78bfa",
-    meta: "Editorial Mono · Mevcudu koru · Not/Snippet",
+    trMeta: "Editorial Mono · Mevcudu koru · Not/Snippet",
+    enMeta: "Editorial Mono · Keep open windows · Notes/Snippets",
   },
   {
     preset: "meeting",
-    title: "Sunum & Toplantı",
+    trTitle: "Sunum & Toplantı",
+    enTitle: "Presentation & Meeting",
     icon: "◎",
     color: "#34d399",
-    meta: "Split Islands · Diğerlerini küçült · Temiz sahne",
+    trMeta: "Split Islands · Diğerlerini küçült · Temiz sahne",
+    enMeta: "Split Islands · Minimize others · Clean stage",
   },
 ] as const;
 
@@ -195,16 +207,20 @@ function nextWindowMode(
   return "normal";
 }
 
-function windowModeLabel(mode: "normal" | "maximized" | "minimized"): string {
-  if (mode === "maximized") return "Tam Ekran";
-  if (mode === "minimized") return "Küçültülü";
+function windowModeLabel(
+  mode: "normal" | "maximized" | "minimized",
+  isTr: boolean
+): string {
+  if (mode === "maximized") return isTr ? "Tam Ekran" : "Maximized";
+  if (mode === "minimized") return isTr ? "Küçültülü" : "Minimized";
   return "Normal";
 }
 
 function buildSpatialBlueprint(
   layout: WorkLayout,
   monitors: MonitorInfo[],
-  previews: LayoutWindowPreview[]
+  previews: LayoutWindowPreview[],
+  isTr: boolean
 ): { screens: SpatialScreen[]; minimized: MinimizedWin[] } {
   const minimized: MinimizedWin[] = [];
   const rawVisible: Array<{
@@ -292,7 +308,7 @@ function buildSpatialBlueprint(
     const height = Math.max(720, maxY - minY + 64);
     return {
       index: 0,
-      name: "Ekran",
+      name: isTr ? "Ekran" : "Screen",
       x: minX - 32,
       y: minY - 32,
       width,
@@ -359,7 +375,7 @@ function buildSpatialBlueprint(
       key: `${m.index}-${m.x}-${m.y}`,
       label:
         targetMonitors.length > 1
-          ? `Ekran ${mIdx + 1}${m.isPrimary ? " ★" : ""} · ${m.width}×${m.height}`
+          ? `${isTr ? "Ekran" : "Screen"} ${mIdx + 1}${m.isPrimary ? " ★" : ""} · ${m.width}×${m.height}`
           : `${m.width}×${m.height}`,
       aspectRatio: ratio,
       flexGrow: ratio,
@@ -387,7 +403,8 @@ function loadShowBlueprintPref(): boolean {
 }
 
 export const LayoutOrbit: React.FC = () => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isTr = lang === "tr";
   const [file, setFile] = useState<WorkLayoutFile | null>(null);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [previews, setPreviews] = useState<LayoutWindowPreview[]>([]);
@@ -651,8 +668,8 @@ export const LayoutOrbit: React.FC = () => {
 
   const blueprint = useMemo(() => {
     if (!selected) return { screens: [], minimized: [] };
-    return buildSpatialBlueprint(selected, monitors, previews);
-  }, [selected, monitors, previews]);
+    return buildSpatialBlueprint(selected, monitors, previews, isTr);
+  }, [selected, monitors, previews, isTr]);
 
   const selectedWidgetIds = useMemo(() => {
     if (!selected) return DEFAULT_WIDGET_IDS;
@@ -666,7 +683,7 @@ export const LayoutOrbit: React.FC = () => {
       if (busy) return;
       setBusy(true);
       setError("");
-      setStatus("Masa hazırlanıyor…");
+      setStatus(isTr ? "Masa hazırlanıyor…" : "Preparing workspace…");
       try {
         const report = await dockBridge.applyWorkLayout(id);
         if (!mountedRef.current) return;
@@ -675,19 +692,19 @@ export const LayoutOrbit: React.FC = () => {
         setCreating(false);
         setDrift(false);
         const parts: string[] = [];
-        if (report.placed > 0) parts.push(`${report.placed} yerleşti`);
-        if (report.launched > 0) parts.push(`${report.launched} açıldı`);
-        if (report.minimized > 0) parts.push(`${report.minimized} küçültüldü`);
-        if (report.opened > 0) parts.push(`${report.opened} kayıt`);
-        if (report.missing > 0) parts.push(`${report.missing} eksik`);
-        setStatus(parts.length > 0 ? parts.join(" · ") : "Masa aktif");
+        if (report.placed > 0) parts.push(`${report.placed} ${isTr ? "yerleşti" : "placed"}`);
+        if (report.launched > 0) parts.push(`${report.launched} ${isTr ? "açıldı" : "launched"}`);
+        if (report.minimized > 0) parts.push(`${report.minimized} ${isTr ? "küçültüldü" : "minimized"}`);
+        if (report.opened > 0) parts.push(`${report.opened} ${isTr ? "kayıt" : "opened"}`);
+        if (report.missing > 0) parts.push(`${report.missing} ${isTr ? "eksik" : "missing"}`);
+        setStatus(parts.length > 0 ? parts.join(" · ") : isTr ? "Masa aktif" : "Workspace active");
       } catch (err) {
         if (mountedRef.current) setError(String(err));
       } finally {
         if (mountedRef.current) setBusy(false);
       }
     },
-    [busy]
+    [busy, isTr]
   );
 
   const handleOverwrite = useCallback(
@@ -897,7 +914,7 @@ export const LayoutOrbit: React.FC = () => {
       if (!mountedRef.current) return;
       setFile(next);
       setSelectedId(next.activeId || next.layouts[0]?.id || "");
-      setStatus("Masa silindi");
+      setStatus(isTr ? "Masa silindi" : "Workspace deleted");
     } catch (err) {
       if (mountedRef.current) setError(String(err));
     } finally {
@@ -914,7 +931,7 @@ export const LayoutOrbit: React.FC = () => {
       if (!mountedRef.current) return;
       setFile(next);
       setPreviews([]);
-      setStatus("Kayıtlı pencereler temizlendi");
+      setStatus(isTr ? "Kayıtlı pencereler temizlendi" : "Saved windows cleared");
     } catch (err) {
       if (mountedRef.current) setError(String(err));
     } finally {
@@ -932,7 +949,7 @@ export const LayoutOrbit: React.FC = () => {
       setFile(next);
       const added = next.layouts[next.layouts.length - 1];
       if (added) setSelectedId(added.id);
-      setStatus("Masa kopyalandı");
+      setStatus(isTr ? "Masa kopyalandı" : "Workspace duplicated");
     } catch (err) {
       if (mountedRef.current) setError(String(err));
     } finally {
@@ -943,12 +960,12 @@ export const LayoutOrbit: React.FC = () => {
   const handleSaveNew = async () => {
     const clean = newName.trim();
     if (!clean) {
-      setError("Yeni masa için bir ad girin");
+      setError(isTr ? "Yeni masa için bir ad girin" : "Enter a name for the new desk");
       return;
     }
     setBusy(true);
     setError("");
-    setStatus("Masa yakalanıyor…");
+    setStatus(isTr ? "Masa yakalanıyor…" : "Capturing desk…");
     try {
       const next = await dockBridge.saveWorkLayout(
         clean,
@@ -961,7 +978,7 @@ export const LayoutOrbit: React.FC = () => {
       setNewName("");
       setDraftPins([]);
       setDrift(false);
-      setStatus(`'${clean}' kaydedildi`);
+      setStatus(isTr ? `'${clean}' kaydedildi` : `Saved '${clean}'`);
     } catch (err) {
       if (mountedRef.current) setError(String(err));
     } finally {
@@ -983,7 +1000,11 @@ export const LayoutOrbit: React.FC = () => {
         setTab("windows");
       }
       setCreating(false);
-      setStatus("Şablon eklendi · 'Yaz' veya '+ Açık Pencere Ekle' ile doldurun");
+      setStatus(
+        isTr
+          ? "Şablon eklendi · 'Yaz' veya '+ Açık Pencere Ekle' ile doldurun"
+          : "Template added · Populate with 'Save' or '+ Add Open Window'"
+      );
     } catch (err) {
       if (mountedRef.current) setError(String(err));
     } finally {
@@ -998,7 +1019,7 @@ export const LayoutOrbit: React.FC = () => {
       const next = await dockBridge.addLiveWindowToLayout(selected.id, hwnd);
       if (mountedRef.current) {
         setFile(next);
-        setStatus("Pencere masaya eklendi");
+        setStatus(isTr ? "Pencere masaya eklendi" : "Window added to desk");
       }
     } catch (err) {
       if (mountedRef.current) setError(String(err));
@@ -1017,7 +1038,9 @@ export const LayoutOrbit: React.FC = () => {
       );
       if (mountedRef.current) {
         setFile(next);
-        setStatus(`Pencere durumu: ${windowModeLabel(nextMode)}`);
+        setStatus(
+          `${isTr ? "Pencere durumu" : "Window state"}: ${windowModeLabel(nextMode, isTr)}`
+        );
       }
     } catch (err) {
       if (mountedRef.current) setError(String(err));
@@ -1031,7 +1054,7 @@ export const LayoutOrbit: React.FC = () => {
       const next = await dockBridge.setWorkLayoutFocus(selected.id, index);
       if (mountedRef.current) {
         setFile(next);
-        setStatus("Odak penceresi güncellendi");
+        setStatus(isTr ? "Odak penceresi güncellendi" : "Focus window updated");
       }
     } catch (err) {
       if (mountedRef.current) setError(String(err));
@@ -1045,7 +1068,7 @@ export const LayoutOrbit: React.FC = () => {
       const next = await dockBridge.removeLayoutWindow(selected.id, index);
       if (mountedRef.current) {
         setFile(next);
-        setStatus("Pencere masadan çıkarıldı");
+        setStatus(isTr ? "Pencere masadan çıkarıldı" : "Window removed from desk");
       }
     } catch (err) {
       if (mountedRef.current) setError(String(err));
@@ -1080,7 +1103,7 @@ export const LayoutOrbit: React.FC = () => {
         const next = await dockBridge.addLayoutPins(selected.id, kind, paths);
         if (mountedRef.current) {
           setFile(next);
-          setStatus(`${paths.length} kayıt eklendi`);
+          setStatus(isTr ? `${paths.length} kayıt eklendi` : `${paths.length} items added`);
         }
       }
     } catch (err) {
@@ -1101,7 +1124,7 @@ export const LayoutOrbit: React.FC = () => {
       });
       if (mountedRef.current) {
         setFile(next);
-        setStatus("Git repo klasörü bağlandı");
+        setStatus(isTr ? "Git repo klasörü bağlandı" : "Git repo folder linked");
       }
     } catch (err) {
       if (mountedRef.current) setError(String(err));
@@ -1138,7 +1161,7 @@ export const LayoutOrbit: React.FC = () => {
         if (mountedRef.current) {
           setFile(next);
           setNewSite("");
-          setStatus("Web sitesi eklendi");
+          setStatus(isTr ? "Web sitesi eklendi" : "Website added");
         }
       }
     } catch (err) {
@@ -1179,7 +1202,10 @@ export const LayoutOrbit: React.FC = () => {
     const next = exists
       ? selectedWidgetIds.filter((id) => id !== widgetId)
       : [...selectedWidgetIds, widgetId];
-    void patchProfile({ enabledWidgets: next }, "Widget profili güncellendi");
+    void patchProfile(
+      { enabledWidgets: next },
+      isTr ? "Widget profili güncellendi" : "Widget profile updated"
+    );
   };
 
   const accent = selected?.color || activeLayout?.color || "#38bdf8";
@@ -1190,8 +1216,8 @@ export const LayoutOrbit: React.FC = () => {
     Boolean(selected) && userLayouts.length < 8;
 
   const selectedThemeLabel =
-    DOCK_THEME_OPTIONS.find((t) => t.id === selected?.theme)?.label ||
-    "Mevcut Tema";
+    DOCK_THEME_OPTIONS.find((item) => item.id === selected?.theme)?.label ||
+    (isTr ? "Mevcut Tema" : "Current Theme");
 
   const pinIcon = (kind: string) => {
     if (kind === "exe") return <AppWindow size={12} />;
@@ -1282,15 +1308,19 @@ export const LayoutOrbit: React.FC = () => {
             <button
               type="button"
               className="desk-icon-btn"
-              title={
-                studioSurface === "parchment"
-                  ? t("studio.surface.toNocturne")
-                  : t("studio.surface.toParchment")
-              }
-              aria-label="Toggle surface theme"
+              title={`${t("ring.theme")} (${
+                resolvedSurface === "aurora"
+                  ? "Aurora"
+                  : resolvedSurface === "nocturne"
+                    ? "Nocturne"
+                    : "Daylight"
+              })`}
+              aria-label={t("ring.theme")}
               onClick={() => void toggleStudioSurface()}
             >
-              {studioSurface === "parchment" ? (
+              {resolvedSurface === "aurora" ? (
+                <Sparkles size={13} />
+              ) : resolvedSurface === "nocturne" ? (
                 <Moon size={13} />
               ) : (
                 <Sun size={13} />
@@ -1373,7 +1403,9 @@ export const LayoutOrbit: React.FC = () => {
                         "--item-c": layout.color || "#38bdf8",
                       } as React.CSSProperties
                     }
-                    title="Seç · Çift tıkla uygula"
+                    title={
+                      isTr ? "Seç · Çift tıkla uygula" : "Select · Double-click to apply"
+                    }
                     onClick={() => {
                       setCreating(false);
                       setSelectedId(layout.id);
@@ -1388,7 +1420,7 @@ export const LayoutOrbit: React.FC = () => {
                       <small>{layout.windows.length}w</small>
                     </span>
                     {isActive && (
-                      <span className="desk-live-dot" title="Şu an aktif" />
+                      <span className="desk-live-dot" title={t("common.active")} />
                     )}
                   </button>
                 );
@@ -1419,10 +1451,11 @@ export const LayoutOrbit: React.FC = () => {
               <div className="desk-create-pane">
                 <div className="desk-create-top">
                   <div>
-                    <h3>Yeni Çalışma Masası</h3>
+                    <h3>{isTr ? "Yeni Çalışma Masası" : "New Workspace Desk"}</h3>
                     <p>
-                      Mevcut pencereleri kaydet veya rolüne özel hazır şablonla
-                      başla.
+                      {isTr
+                        ? "Mevcut pencereleri kaydet veya rolüne özel hazır şablonla başla."
+                        : "Save your open windows or start with a role-tailored preset template."}
                     </p>
                   </div>
                   {selected && (
@@ -1431,14 +1464,14 @@ export const LayoutOrbit: React.FC = () => {
                       className="desk-ghost-btn"
                       onClick={() => setCreating(false)}
                     >
-                      ← Geri dön
+                      {isTr ? "← Geri dön" : "← Back"}
                     </button>
                   )}
                 </div>
 
                 <div className="desk-create-box">
                   <label className="desk-field-label" htmlFor="desk-new-name">
-                    Anlık Masaüstünü Kaydet
+                    {isTr ? "Anlık Masaüstünü Kaydet" : "Save Current Desktop"}
                   </label>
                   <div className="desk-inline-form">
                     <input
@@ -1447,7 +1480,11 @@ export const LayoutOrbit: React.FC = () => {
                       className="desk-input"
                       maxLength={32}
                       autoFocus
-                      placeholder="Örn: Sabah Kodlama, Sprint Review..."
+                      placeholder={
+                        isTr
+                          ? "Örn: Sabah Kodlama, Sprint Review..."
+                          : "e.g. Morning Coding, Sprint Review..."
+                      }
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
                       onKeyDown={(e) => {
@@ -1464,7 +1501,11 @@ export const LayoutOrbit: React.FC = () => {
                       onClick={() => void handleSaveNew()}
                     >
                       <Check size={14} />
-                      <span>Mevcut Pencerelerle Kaydet</span>
+                      <span>
+                        {isTr
+                          ? "Mevcut Pencerelerle Kaydet"
+                          : "Save With Open Windows"}
+                      </span>
                     </button>
                   </div>
 
@@ -1474,21 +1515,21 @@ export const LayoutOrbit: React.FC = () => {
                       className="desk-mini-btn"
                       onClick={() => void handlePickPins("exe")}
                     >
-                      <AppWindow size={12} /> + Uygulama
+                      <AppWindow size={12} /> {isTr ? "+ Uygulama" : "+ App"}
                     </button>
                     <button
                       type="button"
                       className="desk-mini-btn"
                       onClick={() => void handlePickPins("folder")}
                     >
-                      <FolderOpen size={12} /> + Klasör
+                      <FolderOpen size={12} /> {isTr ? "+ Klasör" : "+ Folder"}
                     </button>
                     <button
                       type="button"
                       className="desk-mini-btn"
                       onClick={() => void handlePickPins("file")}
                     >
-                      <FileText size={12} /> + Dosya
+                      <FileText size={12} /> {isTr ? "+ Dosya" : "+ File"}
                     </button>
                     <div className="desk-site-inline">
                       <input
@@ -1509,7 +1550,7 @@ export const LayoutOrbit: React.FC = () => {
                         className="desk-mini-btn"
                         onClick={() => void handleAddSite()}
                       >
-                        <Globe size={12} /> Ekle
+                        <Globe size={12} /> {isTr ? "Ekle" : "Add"}
                       </button>
                     </div>
                   </div>
@@ -1522,7 +1563,7 @@ export const LayoutOrbit: React.FC = () => {
                           <span>{pin.label}</span>
                           <button
                             type="button"
-                            aria-label="Kaldır"
+                            aria-label={isTr ? "Kaldır" : "Remove"}
                             onClick={() => void handleRemovePin(idx)}
                           >
                             <X size={10} />
@@ -1535,7 +1576,7 @@ export const LayoutOrbit: React.FC = () => {
 
                 <div className="desk-template-section">
                   <span className="desk-field-label">
-                    Hazır Akıllı Şablonlar
+                    {isTr ? "Hazır Akıllı Şablonlar" : "Smart Preset Templates"}
                   </span>
                   <div className="desk-template-grid">
                     {DESK_TEMPLATES.map((tpl) => (
@@ -1549,8 +1590,8 @@ export const LayoutOrbit: React.FC = () => {
                       >
                         <span className="desk-template-icon">{tpl.icon}</span>
                         <span className="desk-template-copy">
-                          <strong>{tpl.title}</strong>
-                          <small>{tpl.meta}</small>
+                          <strong>{isTr ? tpl.trTitle : tpl.enTitle}</strong>
+                          <small>{isTr ? tpl.trMeta : tpl.enMeta}</small>
                         </span>
                       </button>
                     ))}
@@ -1575,14 +1616,16 @@ export const LayoutOrbit: React.FC = () => {
                       <Monitor size={12} />
                       <strong>{selected.name}</strong>
                       <span>
-                        {blueprint.screens.length} ekran ·{" "}
-                        {selected.windows.length} pencere
+                        {blueprint.screens.length}{" "}
+                        {isTr ? "ekran" : blueprint.screens.length === 1 ? "screen" : "screens"} ·{" "}
+                        {selected.windows.length}{" "}
+                        {isTr ? "pencere" : selected.windows.length === 1 ? "window" : "windows"}
                       </span>
                     </span>
                     <div className="desk-blueprint-tools">
                       {selected.focusLabel && (
                         <span className="desk-blueprint-hint">
-                          ★ Odak: {selected.focusLabel}
+                          ★ {isTr ? "Odak" : "Focus"}: {selected.focusLabel}
                         </span>
                       )}
                       <button
@@ -1591,8 +1634,12 @@ export const LayoutOrbit: React.FC = () => {
                         onClick={toggleBlueprint}
                         title={
                           showBlueprint
-                            ? "Mekânsal ön izlemeyi gizle"
-                            : "Mekânsal ön izlemeyi göster"
+                            ? isTr
+                              ? "Mekânsal ön izlemeyi gizle"
+                              : "Hide spatial preview"
+                            : isTr
+                              ? "Mekânsal ön izlemeyi göster"
+                              : "Show spatial preview"
                         }
                       >
                         {showBlueprint ? (
@@ -1602,8 +1649,12 @@ export const LayoutOrbit: React.FC = () => {
                         )}
                         <span>
                           {showBlueprint
-                            ? "Önizlemeyi Gizle"
-                            : "Önizlemeyi Göster"}
+                            ? isTr
+                              ? "Önizlemeyi Gizle"
+                              : "Hide Preview"
+                            : isTr
+                              ? "Önizlemeyi Göster"
+                              : "Show Preview"}
                         </span>
                       </button>
                     </div>
@@ -1627,7 +1678,7 @@ export const LayoutOrbit: React.FC = () => {
                             {screen.windows.length === 0 &&
                               blueprint.minimized.length === 0 && (
                                 <span className="desk-monitor-empty">
-                                  Kayıtlı pencere yok
+                                  {isTr ? "Kayıtlı pencere yok" : "No saved windows"}
                                 </span>
                               )}
                             {screen.windows.map((win) => (
@@ -1645,8 +1696,8 @@ export const LayoutOrbit: React.FC = () => {
                                   height: `${win.heightPct}%`,
                                 }}
                                 title={`${win.appName} — ${
-                                  win.title || "(başlıksız)"
-                                } · Odak yapmak için tıkla`}
+                                  win.title || (isTr ? "(başlıksız)" : "(untitled)")
+                                } · ${isTr ? "Odak yapmak için tıkla" : "Click to set focus"}`}
                                 onClick={() =>
                                   void handleSetFocusWindow(win.index)
                                 }
@@ -1671,8 +1722,16 @@ export const LayoutOrbit: React.FC = () => {
                                 <button
                                   type="button"
                                   className="desk-bp-remove"
-                                  aria-label={`${win.appName} penceresini çıkar`}
-                                  title="Bu pencereyi düzenden çıkar"
+                                  aria-label={
+                                    isTr
+                                      ? `${win.appName} penceresini çıkar`
+                                      : `Remove ${win.appName}`
+                                  }
+                                  title={
+                                    isTr
+                                      ? "Bu pencereyi düzenden çıkar"
+                                      : "Remove window from layout"
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     void handleRemoveWindow(win.index);
@@ -1688,7 +1747,9 @@ export const LayoutOrbit: React.FC = () => {
 
                       {blueprint.minimized.length > 0 && (
                         <div className="desk-min-tray">
-                          <span className="desk-min-tag">Küçültülmüş:</span>
+                          <span className="desk-min-tag">
+                            {isTr ? "Küçültülmüş:" : "Minimized:"}
+                          </span>
                           {blueprint.minimized.map((mw) => (
                             <span
                               key={`${mw.index}-${mw.appName}`}
@@ -1699,7 +1760,9 @@ export const LayoutOrbit: React.FC = () => {
                               <button
                                 type="button"
                                 className="desk-min-focus"
-                                title="Odak pencere yap"
+                                title={
+                                  isTr ? "Odak pencere yap" : "Set as focus window"
+                                }
                                 onClick={() =>
                                   void handleSetFocusWindow(mw.index)
                                 }
@@ -1709,7 +1772,7 @@ export const LayoutOrbit: React.FC = () => {
                               <button
                                 type="button"
                                 className="desk-min-del"
-                                aria-label="Çıkar"
+                                aria-label={isTr ? "Çıkar" : "Remove"}
                                 onClick={() =>
                                   void handleRemoveWindow(mw.index)
                                 }
@@ -1733,7 +1796,9 @@ export const LayoutOrbit: React.FC = () => {
                     onClick={() => setTab("windows")}
                   >
                     <AppWindow size={11} />
-                    <span>{selected.windows.length} Pencere</span>
+                    <span>
+                      {selected.windows.length} {isTr ? "Pencere" : "Windows"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1741,7 +1806,9 @@ export const LayoutOrbit: React.FC = () => {
                     onClick={() => setTab("pins")}
                   >
                     <FolderOpen size={11} />
-                    <span>{selected.pins.length} Kayıt</span>
+                    <span>
+                      {selected.pins.length} {isTr ? "Kayıt" : "Items"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1757,12 +1824,16 @@ export const LayoutOrbit: React.FC = () => {
                     type="button"
                     className="desk-sum-pill"
                     onClick={() => setTab("pins")}
-                    title="Masadaki sabit dock uygulamaları ve notlar"
+                    title={
+                      isTr
+                        ? "Masadaki sabit dock uygulamaları ve notlar"
+                        : "Pinned dock apps and notes on this desk"
+                    }
                   >
                     <StickyNote size={11} />
                     <span>
-                      {selected.pinnedApps.length} Sabit Uyg ·{" "}
-                      {selected.noteIds.length} Not
+                      {selected.pinnedApps.length} {isTr ? "Sabit Uyg" : "Pinned"} ·{" "}
+                      {selected.noteIds.length} {isTr ? "Not" : "Notes"}
                     </span>
                   </button>
                   <button
@@ -1776,8 +1847,12 @@ export const LayoutOrbit: React.FC = () => {
                     <span>
                       {selectedThemeLabel} ·{" "}
                       {selected.switchMode === "minimize_others"
-                        ? "Diğerlerini Küçült"
-                        : "Mevcudu Koru"}
+                        ? isTr
+                          ? "Diğerlerini Küçült"
+                          : "Minimize Others"
+                        : isTr
+                          ? "Mevcudu Koru"
+                          : "Keep Open"}
                     </span>
                   </button>
                 </div>
@@ -1845,8 +1920,12 @@ export const LayoutOrbit: React.FC = () => {
                           <Plus size={12} />
                           <span>
                             {livePickerOpen
-                              ? "Açık Pencere Seçiciyi Kapat"
-                              : "+ Açık Pencere Ekle"}
+                              ? isTr
+                                ? "Açık Pencere Seçiciyi Kapat"
+                                : "Close Open Window Picker"
+                              : isTr
+                                ? "+ Açık Pencere Ekle"
+                                : "+ Add Open Window"}
                           </span>
                         </button>
 
@@ -1864,7 +1943,7 @@ export const LayoutOrbit: React.FC = () => {
                             }
                           >
                             <Trash2 size={11} />
-                            <span>Tümünü Temizle</span>
+                            <span>{isTr ? "Tümünü Temizle" : "Clear All"}</span>
                           </button>
                         )}
                       </div>
@@ -1873,7 +1952,9 @@ export const LayoutOrbit: React.FC = () => {
                         <div className="desk-live-picker">
                           <div className="desk-live-picker-head">
                             <span>
-                              Masaüstündeki açık pencerelerden tek tıkla ekle
+                              {isTr
+                                ? "Masaüstündeki açık pencerelerden tek tıkla ekle"
+                                : "One-click add from currently open desktop windows"}
                             </span>
                             <div>
                               <button
@@ -1881,7 +1962,7 @@ export const LayoutOrbit: React.FC = () => {
                                 className="desk-mini-btn"
                                 onClick={() => void loadLiveWindows()}
                               >
-                                <RefreshCw size={11} /> Yenile
+                                <RefreshCw size={11} /> {isTr ? "Yenile" : "Refresh"}
                               </button>
                               <button
                                 type="button"
@@ -1895,7 +1976,9 @@ export const LayoutOrbit: React.FC = () => {
                           <div className="desk-live-picker-list">
                             {liveWindows.length === 0 ? (
                               <span className="desk-live-empty">
-                                Eklenebilir açık pencere bulunamadı.
+                                {isTr
+                                  ? "Eklenebilir açık pencere bulunamadı."
+                                  : "No eligible open windows found."}
                               </span>
                             ) : (
                               liveWindows.map((lw) => {
@@ -1914,8 +1997,12 @@ export const LayoutOrbit: React.FC = () => {
                                     <span className="desk-win-meta">
                                       <strong>
                                         {lw.appName || exeBaseName(lw.exePath)}
-                                        {lw.isMinimized && <em>Küçültülü</em>}
-                                        {lw.isActive && <em>Aktif</em>}
+                                        {lw.isMinimized && (
+                                          <em>{isTr ? "Küçültülü" : "Minimized"}</em>
+                                        )}
+                                        {lw.isActive && (
+                                          <em>{isTr ? "Aktif" : "Active"}</em>
+                                        )}
                                       </strong>
                                       <small>{lw.title || lw.exePath}</small>
                                     </span>
@@ -1929,7 +2016,13 @@ export const LayoutOrbit: React.FC = () => {
                                         void handleAddLiveWindow(lw.hwnd)
                                       }
                                     >
-                                      {alreadyIn ? "Güncelle" : "Ekle"}
+                                      {alreadyIn
+                                        ? isTr
+                                          ? "Güncelle"
+                                          : "Update"
+                                        : isTr
+                                          ? "Ekle"
+                                          : "Add"}
                                     </button>
                                   </div>
                                 );
@@ -1942,12 +2035,25 @@ export const LayoutOrbit: React.FC = () => {
                       <div className="desk-list">
                         {selected.windows.length === 0 ? (
                           <div className="desk-empty-state">
-                            <span>Bu masada kayıtlı pencere yok.</span>
+                            <span>
+                              {isTr
+                                ? "Bu masada kayıtlı pencere yok."
+                                : "No windows saved in this desk yet."}
+                            </span>
                             <small>
-                              Yukarıdan <strong>+ Açık Pencere Ekle</strong> ile
-                              tek tek ekleyebilir veya alttaki{" "}
-                              <strong>Yaz</strong> butonuyla tüm açık
-                              pencereleri yakalayabilirsiniz.
+                              {isTr ? (
+                                <>
+                                  Yukarıdan <strong>+ Açık Pencere Ekle</strong> ile tek
+                                  tek ekleyebilir veya alttaki <strong>Yaz</strong>{" "}
+                                  butonuyla tüm açık pencereleri yakalayabilirsiniz.
+                                </>
+                              ) : (
+                                <>
+                                  Add open apps above with{" "}
+                                  <strong>+ Add Open Window</strong> or capture all open
+                                  windows using <strong>{t("ring.save")}</strong> below.
+                                </>
+                              )}
                             </small>
                           </div>
                         ) : (
@@ -1973,7 +2079,9 @@ export const LayoutOrbit: React.FC = () => {
                                 >
                                   <strong>
                                     {win.appName || exeBaseName(win.exePath)}
-                                    {focused && <em>★ Odak</em>}
+                                    {focused && (
+                                      <em>★ {isTr ? "Odak" : "Focus"}</em>
+                                    )}
                                   </strong>
                                   <small>{win.title || win.exePath}</small>
                                 </span>
@@ -1982,12 +2090,16 @@ export const LayoutOrbit: React.FC = () => {
                                   <button
                                     type="button"
                                     className={`desk-state-pill is-${mode}`}
-                                    title="Durumu değiştir: Normal → Tam Ekran → Küçültülü"
+                                    title={
+                                      isTr
+                                        ? "Durumu değiştir: Normal → Tam Ekran → Küçültülü"
+                                        : "Cycle state: Normal → Maximized → Minimized"
+                                    }
                                     onClick={() =>
                                       void handleCycleWindowMode(index, win)
                                     }
                                   >
-                                    {windowModeLabel(mode)}
+                                    {windowModeLabel(mode, isTr)}
                                   </button>
                                   {!focused && (
                                     <button
@@ -1996,9 +2108,13 @@ export const LayoutOrbit: React.FC = () => {
                                       onClick={() =>
                                         void handleSetFocusWindow(index)
                                       }
-                                      title="Bu masaya geçince önce bunu odakla"
+                                      title={
+                                        isTr
+                                          ? "Bu masaya geçince önce bunu odakla"
+                                          : "Focus this window first when switching to desk"
+                                      }
                                     >
-                                      <Star size={11} /> Odak
+                                      <Star size={11} /> {isTr ? "Odak" : "Focus"}
                                     </button>
                                   )}
                                   <button
@@ -2007,7 +2123,11 @@ export const LayoutOrbit: React.FC = () => {
                                     onClick={() =>
                                       void handleRemoveWindow(index)
                                     }
-                                    title="Bu pencereyi masadan çıkar"
+                                    title={
+                                      isTr
+                                        ? "Bu pencereyi masadan çıkar"
+                                        : "Remove window from desk"
+                                    }
                                   >
                                     <X size={11} />
                                   </button>
@@ -2028,21 +2148,21 @@ export const LayoutOrbit: React.FC = () => {
                           className="desk-mini-btn"
                           onClick={() => void handlePickPins("exe")}
                         >
-                          <AppWindow size={12} /> + Uygulama
+                          <AppWindow size={12} /> {isTr ? "+ Uygulama" : "+ App"}
                         </button>
                         <button
                           type="button"
                           className="desk-mini-btn"
                           onClick={() => void handlePickPins("folder")}
                         >
-                          <FolderOpen size={12} /> + Klasör
+                          <FolderOpen size={12} /> {isTr ? "+ Klasör" : "+ Folder"}
                         </button>
                         <button
                           type="button"
                           className="desk-mini-btn"
                           onClick={() => void handlePickPins("file")}
                         >
-                          <FileText size={12} /> + Dosya
+                          <FileText size={12} /> {isTr ? "+ Dosya" : "+ File"}
                         </button>
                         <div className="desk-site-inline">
                           <input
@@ -2063,7 +2183,7 @@ export const LayoutOrbit: React.FC = () => {
                             className="desk-mini-btn"
                             onClick={() => void handleAddSite()}
                           >
-                            <Globe size={12} /> Ekle
+                            <Globe size={12} /> {isTr ? "Ekle" : "Add"}
                           </button>
                         </div>
                       </div>
@@ -2071,10 +2191,15 @@ export const LayoutOrbit: React.FC = () => {
                       <div className="desk-list">
                         {selected.pins.length === 0 ? (
                           <div className="desk-empty-state">
-                            <span>Bu masada ekli program, klasör veya URL yok.</span>
+                            <span>
+                              {isTr
+                                ? "Bu masada ekli program, klasör veya URL yok."
+                                : "No apps, folders, or URLs attached to this desk."}
+                            </span>
                             <small>
-                              Masaya geçtiğinizde otomatik açılmasını istediğiniz
-                              kayıtları yukarıdan ekleyin.
+                              {isTr
+                                ? "Masaya geçtiğinizde otomatik açılmasını istediğiniz kayıtları yukarıdan ekleyin."
+                                : "Add items above to launch automatically when switching to this desk."}
                             </small>
                           </div>
                         ) : (
@@ -2094,7 +2219,7 @@ export const LayoutOrbit: React.FC = () => {
                                 type="button"
                                 className="desk-mini-btn is-danger"
                                 onClick={() => void handleRemovePin(idx)}
-                                aria-label="Kaydı kaldır"
+                                aria-label={isTr ? "Kaydı kaldır" : "Remove item"}
                               >
                                 <X size={11} />
                               </button>
@@ -2105,16 +2230,19 @@ export const LayoutOrbit: React.FC = () => {
 
                       <div className="desk-dock-inventory">
                         <span className="desk-field-label">
-                          Masadaki Sabit Dock İçeriği
+                          {isTr ? "Masadaki Sabit Dock İçeriği" : "Pinned Dock Contents"}
                         </span>
                         <div className="desk-inv-grid">
                           <div className="desk-inv-box">
                             <strong>
-                              Sabit Uygulamalar ({selected.pinnedApps.length})
+                              {isTr ? "Sabit Uygulamalar" : "Pinned Apps"} (
+                              {selected.pinnedApps.length})
                             </strong>
                             <div className="desk-inv-chips">
                               {selected.pinnedApps.length === 0 ? (
-                                <span className="desk-inv-muted">Yok</span>
+                                <span className="desk-inv-muted">
+                                  {isTr ? "Yok" : "None"}
+                                </span>
                               ) : (
                                 selected.pinnedApps.map((app) => (
                                   <span
@@ -2131,9 +2259,10 @@ export const LayoutOrbit: React.FC = () => {
 
                           <div className="desk-inv-box">
                             <strong>
-                              Klasörler & Notlar (
-                              {(selected.appFolders?.length ?? 0)} klasör ·{" "}
-                              {selected.noteIds.length} not)
+                              {isTr ? "Klasörler & Notlar" : "Folders & Notes"} (
+                              {(selected.appFolders?.length ?? 0)}{" "}
+                              {isTr ? "klasör" : "folders"} · {selected.noteIds.length}{" "}
+                              {isTr ? "not" : "notes"})
                             </strong>
                             <div className="desk-inv-chips">
                               {(selected.appFolders ?? []).map((folder) => (
@@ -2146,7 +2275,10 @@ export const LayoutOrbit: React.FC = () => {
                               ))}
                               <span className="desk-chip">
                                 <StickyNote size={10} />
-                                <span>{selected.noteIds.length} bağlı not</span>
+                                <span>
+                                  {selected.noteIds.length}{" "}
+                                  {isTr ? "bağlı not" : "linked notes"}
+                                </span>
                               </span>
                             </div>
                           </div>
@@ -2159,8 +2291,10 @@ export const LayoutOrbit: React.FC = () => {
                     <div className="desk-widgets-pane">
                       <div className="desk-win-toolbar">
                         <span className="desk-field-label">
-                          Bu masada görünür olacak Dock widget&apos;ları (
-                          {selectedWidgetIds.length}/{WIDGET_REGISTRY.length})
+                          {isTr
+                            ? "Bu masada görünür olacak Dock widget'ları"
+                            : "Visible Dock widgets on this desk"}{" "}
+                          ({selectedWidgetIds.length}/{WIDGET_REGISTRY.length})
                         </span>
                         <button
                           type="button"
@@ -2168,11 +2302,13 @@ export const LayoutOrbit: React.FC = () => {
                           onClick={() =>
                             void patchProfile(
                               { enabledWidgets: DEFAULT_WIDGET_IDS },
-                              "Varsayılan widget'lar yüklendi"
+                              isTr
+                                ? "Varsayılan widget'lar yüklendi"
+                                : "Default widgets restored"
                             )
                           }
                         >
-                          Varsayılanlara Dön
+                          {isTr ? "Varsayılanlara Dön" : "Reset to Defaults"}
                         </button>
                       </div>
 
@@ -2205,7 +2341,9 @@ export const LayoutOrbit: React.FC = () => {
                   {tab === "profile" && (
                     <div className="desk-profile-pane">
                       <div className="desk-profile-row">
-                        <label className="desk-field-label">Masa Adı</label>
+                        <label className="desk-field-label">
+                          {isTr ? "Masa Adı" : "Desk Name"}
+                        </label>
                         <div className="desk-inline-form">
                           <input
                             type="text"
@@ -2219,7 +2357,7 @@ export const LayoutOrbit: React.FC = () => {
                                 e.preventDefault();
                                 void patchProfile(
                                   { name: nameDraft },
-                                  "Ad güncellendi"
+                                  isTr ? "Ad güncellendi" : "Name updated"
                                 );
                               }
                             }}
@@ -2235,18 +2373,20 @@ export const LayoutOrbit: React.FC = () => {
                             onClick={() =>
                               void patchProfile(
                                 { name: nameDraft },
-                                "Ad güncellendi"
+                                isTr ? "Ad güncellendi" : "Name updated"
                               )
                             }
                           >
-                            <Check size={12} /> Uygula
+                            <Check size={12} /> {isTr ? "Uygula" : "Apply"}
                           </button>
                         </div>
                       </div>
 
                       <div className="desk-profile-split">
                         <div className="desk-profile-row">
-                          <label className="desk-field-label">Vurgu Rengi</label>
+                          <label className="desk-field-label">
+                            {isTr ? "Vurgu Rengi" : "Accent Color"}
+                          </label>
                           <div className="desk-swatches">
                             {ACCENT_PALETTE.map((hex) => (
                               <button
@@ -2258,11 +2398,11 @@ export const LayoutOrbit: React.FC = () => {
                                     : ""
                                 }`}
                                 style={{ backgroundColor: hex }}
-                                aria-label={`Renk ${hex}`}
+                                aria-label={`${isTr ? "Renk" : "Color"} ${hex}`}
                                 onClick={() =>
                                   void patchProfile(
                                     { color: hex },
-                                    "Renk güncellendi"
+                                    isTr ? "Renk güncellendi" : "Color updated"
                                   )
                                 }
                               />
@@ -2271,7 +2411,9 @@ export const LayoutOrbit: React.FC = () => {
                         </div>
 
                         <div className="desk-profile-row">
-                          <label className="desk-field-label">Dock Simgesi</label>
+                          <label className="desk-field-label">
+                            {isTr ? "Dock Simgesi" : "Dock Icon"}
+                          </label>
                           <div className="desk-glyphs">
                             {GLYPH_PRESETS.map((g) => (
                               <button
@@ -2283,11 +2425,11 @@ export const LayoutOrbit: React.FC = () => {
                                 onClick={() =>
                                   void patchProfile(
                                     { icon: g },
-                                    "Simge güncellendi"
+                                    isTr ? "Simge güncellendi" : "Icon updated"
                                   )
                                 }
                               >
-                                {g || "Harf"}
+                                {g || (isTr ? "Harf" : "Auto")}
                               </button>
                             ))}
                           </div>
@@ -2297,7 +2439,9 @@ export const LayoutOrbit: React.FC = () => {
                       <div className="desk-profile-split">
                         <div className="desk-profile-row">
                           <label className="desk-field-label">
-                            Dock Tema Profili (bu masaya özel)
+                            {isTr
+                              ? "Dock Tema Profili (bu masaya özel)"
+                              : "Dock Theme Override (this desk)"}
                           </label>
                           <div className="desk-theme-pills">
                             {DOCK_THEME_OPTIONS.map((item) => (
@@ -2310,7 +2454,7 @@ export const LayoutOrbit: React.FC = () => {
                                 onClick={() =>
                                   void patchProfile(
                                     { theme: item.id },
-                                    `Tema: ${item.label}`
+                                    `${isTr ? "Tema" : "Theme"}: ${item.label}`
                                   )
                                 }
                               >
@@ -2321,7 +2465,9 @@ export const LayoutOrbit: React.FC = () => {
                         </div>
 
                         <div className="desk-profile-row">
-                          <label className="desk-field-label">Dock Konumu</label>
+                          <label className="desk-field-label">
+                            {isTr ? "Dock Konumu" : "Dock Position"}
+                          </label>
                           <div className="desk-seg-btns">
                             {DOCK_POSITION_OPTIONS.map((pos) => (
                               <button
@@ -2333,11 +2479,13 @@ export const LayoutOrbit: React.FC = () => {
                                 onClick={() =>
                                   void patchProfile(
                                     { position: pos.id },
-                                    `Konum: ${pos.label}`
+                                    `${isTr ? "Konum" : "Position"}: ${
+                                      isTr ? pos.trLabel : pos.enLabel
+                                    }`
                                   )
                                 }
                               >
-                                {pos.label}
+                                {isTr ? pos.trLabel : pos.enLabel}
                               </button>
                             ))}
                           </div>
@@ -2346,7 +2494,9 @@ export const LayoutOrbit: React.FC = () => {
 
                       <div className="desk-profile-split">
                         <div className="desk-profile-row">
-                          <label className="desk-field-label">Geçiş Modu</label>
+                          <label className="desk-field-label">
+                            {isTr ? "Geçiş Modu" : "Switch Mode"}
+                          </label>
                           <div className="desk-seg-btns">
                             <button
                               type="button"
@@ -2358,11 +2508,11 @@ export const LayoutOrbit: React.FC = () => {
                               onClick={() =>
                                 void patchProfile(
                                   { switchMode: "keep" },
-                                  "Geçiş: Mevcudu koru"
+                                  isTr ? "Geçiş: Mevcudu koru" : "Switch: Keep open"
                                 )
                               }
                             >
-                              Mevcudu Koru
+                              {isTr ? "Mevcudu Koru" : "Keep Open"}
                             </button>
                             <button
                               type="button"
@@ -2374,17 +2524,21 @@ export const LayoutOrbit: React.FC = () => {
                               onClick={() =>
                                 void patchProfile(
                                   { switchMode: "minimize_others" },
-                                  "Geçiş: Diğerlerini küçült"
+                                  isTr
+                                    ? "Geçiş: Diğerlerini küçült"
+                                    : "Switch: Minimize others"
                                 )
                               }
                             >
-                              Diğerlerini Küçült
+                              {isTr ? "Diğerlerini Küçült" : "Minimize Others"}
                             </button>
                           </div>
                         </div>
 
                         <div className="desk-profile-row">
-                          <label className="desk-field-label">Otomasyon</label>
+                          <label className="desk-field-label">
+                            {isTr ? "Otomasyon" : "Automation"}
+                          </label>
                           <button
                             type="button"
                             className={`desk-toggle-pill ${
@@ -2394,16 +2548,26 @@ export const LayoutOrbit: React.FC = () => {
                               void patchProfile(
                                 { autoVibe: !selected.autoVibe },
                                 !selected.autoVibe
-                                  ? "Masaya geçince Deep Vibe tetiklenecek"
-                                  : "Oto Deep Vibe kapalı"
+                                  ? isTr
+                                    ? "Masaya geçince Deep Vibe tetiklenecek"
+                                    : "Deep Vibe will start on desk switch"
+                                  : isTr
+                                    ? "Oto Deep Vibe kapalı"
+                                    : "Auto Deep Vibe disabled"
                               )
                             }
                           >
                             <Sparkles size={12} />
                             <span>
-                              Geçişte Deep Vibe:{" "}
+                              {isTr ? "Geçişte Deep Vibe" : "Auto Deep Vibe"}:{" "}
                               <strong>
-                                {selected.autoVibe ? "Açık" : "Kapalı"}
+                                {selected.autoVibe
+                                  ? isTr
+                                    ? "Açık"
+                                    : "On"
+                                  : isTr
+                                    ? "Kapalı"
+                                    : "Off"}
                               </strong>
                             </span>
                           </button>
@@ -2412,20 +2576,28 @@ export const LayoutOrbit: React.FC = () => {
 
                       <div className="desk-profile-row">
                         <label className="desk-field-label">
-                          Sahneye Bağlı Çalışma Kiti (Opsiyonel)
+                          {isTr
+                            ? "Sahneye Bağlı Çalışma Kiti (Opsiyonel)"
+                            : "Linked Workspace Kit (Optional)"}
                         </label>
-                        <div className="desk-seg-row" role="radiogroup" aria-label="Çalışma kiti geçersiz kılma">
+                        <div
+                          className="desk-seg-row"
+                          role="radiogroup"
+                          aria-label={isTr ? "Çalışma kiti geçersiz kılma" : "Workspace kit override"}
+                        >
                           <button
                             type="button"
                             className={!selected.kitOverride ? "is-on" : ""}
                             onClick={() =>
                               void patchProfile(
                                 { kitOverride: "" },
-                                "Varsayılan kit kullanılacak"
+                                isTr
+                                  ? "Varsayılan kit kullanılacak"
+                                  : "Using default workspace kit"
                               )
                             }
                           >
-                            Varsayılan
+                            {isTr ? "Varsayılan" : "Default"}
                           </button>
                           {WORKSPACE_KITS.map((kit) => (
                             <button
@@ -2435,11 +2607,13 @@ export const LayoutOrbit: React.FC = () => {
                               onClick={() =>
                                 void patchProfile(
                                   { kitOverride: kit.id },
-                                  `Sahne kiti: ${kit.trLabel}`
+                                  `${isTr ? "Sahne kiti" : "Desk kit"}: ${
+                                    isTr ? kit.trLabel : kit.label
+                                  }`
                                 )
                               }
                             >
-                              {kit.trLabel}
+                              {isTr ? kit.trLabel : kit.label}
                             </button>
                           ))}
                         </div>
@@ -2447,13 +2621,18 @@ export const LayoutOrbit: React.FC = () => {
 
                       <div className="desk-profile-row">
                         <label className="desk-field-label">
-                          <GitBranch size={11} /> Bağlı Git Repo Klasörü
+                          <GitBranch size={11} />{" "}
+                          {isTr ? "Bağlı Git Repo Klasörü" : "Linked Git Repo Folder"}
                         </label>
                         <div className="desk-inline-form">
                           <input
                             type="text"
                             className="desk-input is-compact"
-                            placeholder="Örn: C:\Users\...\Projects\veliq"
+                            placeholder={
+                              isTr
+                                ? "Örn: C:\\Users\\...\\Projects\\veliq"
+                                : "e.g. C:\\Users\\...\\Projects\\veliq"
+                            }
                             value={gitRepoDraft}
                             onChange={(e) => setGitRepoDraft(e.target.value)}
                             onKeyDown={(e) => {
@@ -2461,7 +2640,7 @@ export const LayoutOrbit: React.FC = () => {
                                 e.preventDefault();
                                 void patchProfile(
                                   { trackedGitRepo: gitRepoDraft },
-                                  "Git repo güncellendi"
+                                  isTr ? "Git repo güncellendi" : "Git repo updated"
                                 );
                               }
                             }}
@@ -2471,7 +2650,8 @@ export const LayoutOrbit: React.FC = () => {
                             className="desk-mini-btn"
                             onClick={() => void handlePickGitRepo()}
                           >
-                            <FolderOpen size={12} /> Klasör Seç
+                            <FolderOpen size={12} />{" "}
+                            {isTr ? "Klasör Seç" : "Pick Folder"}
                           </button>
                           <button
                             type="button"
@@ -2479,11 +2659,11 @@ export const LayoutOrbit: React.FC = () => {
                             onClick={() =>
                               void patchProfile(
                                 { trackedGitRepo: gitRepoDraft },
-                                "Git repo güncellendi"
+                                isTr ? "Git repo güncellendi" : "Git repo updated"
                               )
                             }
                           >
-                            <Check size={12} /> Kaydet
+                            <Check size={12} /> {isTr ? "Kaydet" : "Save"}
                           </button>
                         </div>
                       </div>
@@ -2495,10 +2675,16 @@ export const LayoutOrbit: React.FC = () => {
                   <div className="desk-confirm-bar">
                     <span>
                       {confirm.kind === "overwrite"
-                        ? `Açık pencerelerin güncel yerleşimi '${confirm.name}' üzerine yazılsın mı?`
+                        ? isTr
+                          ? `Açık pencerelerin güncel yerleşimi '${confirm.name}' üzerine yazılsın mı?`
+                          : `Overwrite '${confirm.name}' with your current open windows?`
                         : confirm.kind === "clearWindows"
-                        ? `'${confirm.name}' içindeki tüm kayıtlı pencereler temizlensin mi?`
-                        : `'${confirm.name}' masası kalıcı olarak silinsin mi?`}
+                          ? isTr
+                            ? `'${confirm.name}' içindeki tüm kayıtlı pencereler temizlensin mi?`
+                            : `Clear all saved windows from '${confirm.name}'?`
+                          : isTr
+                            ? `'${confirm.name}' masası kalıcı olarak silinsin mi?`
+                            : `Permanently delete desk '${confirm.name}'?`}
                     </span>
                     <div className="desk-confirm-btns">
                       <button
@@ -2520,17 +2706,23 @@ export const LayoutOrbit: React.FC = () => {
                         }}
                       >
                         {confirm.kind === "overwrite"
-                          ? "Evet, Üzerine Yaz"
+                          ? isTr
+                            ? "Evet, Üzerine Yaz"
+                            : "Yes, Overwrite"
                           : confirm.kind === "clearWindows"
-                          ? "Evet, Temizle"
-                          : "Evet, Sil"}
+                            ? isTr
+                              ? "Evet, Temizle"
+                              : "Yes, Clear"
+                            : isTr
+                              ? "Evet, Sil"
+                              : "Yes, Delete"}
                       </button>
                       <button
                         type="button"
                         className="desk-mini-btn"
                         onClick={() => setConfirm(null)}
                       >
-                        Vazgeç
+                        {isTr ? "Vazgeç" : "Cancel"}
                       </button>
                     </div>
                   </div>
@@ -2604,7 +2796,7 @@ export const LayoutOrbit: React.FC = () => {
               </>
             ) : (
               <div className="desk-empty-state">
-                <span>Masa yükleniyor…</span>
+                <span>{isTr ? "Masa yükleniyor…" : "Loading workspace…"}</span>
               </div>
             )}
           </main>
