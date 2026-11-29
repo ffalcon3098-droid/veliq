@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, HRGN};
+use windows::Win32::Graphics::Gdi::{SetWindowRgn, HRGN};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
@@ -30,127 +30,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
-// Reserve 40 logical px above the bar strictly for inline app-name tooltips and hover lift
-// so tooltips never clip at the top edge of the dock HWND on any DPI.
-const HOVER_OVERFLOW_LOGICAL: f64 = 40.0;
+// Keep HWND flush with the visible dock pill (only 6 logical px for hover lift & top border)
+// so buttons/links directly above the dock in Chrome/VS Code are never blocked by an invisible strip.
+const HOVER_OVERFLOW_LOGICAL: f64 = 6.0;
 const DOCK_HOVER_SUBCLASS_ID: usize = 0x5645_4C51; // "VELQ"
 
 static CREATING_DOCK_WINDOWS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static AGENT_CENTER_CREATING: AtomicBool = AtomicBool::new(false);
 static LAYOUT_ORBIT_CREATING: AtomicBool = AtomicBool::new(false);
 static PANEL_CREATING: AtomicBool = AtomicBool::new(false);
-// Per-dock HWND state: (edge_code, clip_band_px, last_clipped, last_w, last_h)
-static DOCK_HIT_REGIONS: Mutex<Option<HashMap<isize, (u8, i32, bool, i32, i32)>>> =
-    Mutex::new(None);
-
-fn apply_dock_hit_region_for_hwnd(
-    hwnd_val: isize,
-    edge_code: u8,
-    clip_band_px: i32,
-    cursor_pt: POINT,
-) -> bool {
-    let hwnd = HWND(hwnd_val as *mut _);
-    let mut rc = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
-        return false;
-    }
-    let w = (rc.right - rc.left).max(0);
-    let h = (rc.bottom - rc.top).max(0);
-    if w == 0 || h == 0 {
-        return false;
-    }
-
-    let band = clip_band_px.clamp(0, if edge_code >= 2 { w / 2 } else { h / 2 });
-    // Compute the visible dock bar rect (excluding the transparent tooltip headroom band)
-    let (bar_left, bar_top, bar_right, bar_bottom) = match edge_code {
-        1 => (rc.left, rc.top, rc.right, rc.bottom - band), // top dock: headroom at bottom
-        2 => (rc.left, rc.top, rc.right - band, rc.bottom), // left dock: headroom at right
-        3 => (rc.left + band, rc.top, rc.right, rc.bottom), // right dock: headroom at left
-        _ => (rc.left, rc.top + band, rc.right, rc.bottom), // bottom dock: headroom at top
-    };
-
-    let cursor_in_visible_bar = cursor_pt.x >= bar_left
-        && cursor_pt.x <= bar_right
-        && cursor_pt.y >= bar_top
-        && cursor_pt.y <= bar_bottom;
-
-    // When cursor is NOT inside the visible bar, strictly clip the HWND to the visible bar
-    // via Win32 SetWindowRgn so clicks & hover right above the dock pass cleanly to apps behind
-    // (Chrome, VS Code, etc.) even through WebView2 child HWNDs.
-    let want_clipped = band > 0 && !cursor_in_visible_bar;
-
-    let mut guard = DOCK_HIT_REGIONS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    let map = guard.get_or_insert_with(HashMap::new);
-    let prev = map.get(&hwnd_val).copied();
-    let unchanged = prev
-        .map(|(pe, pb, pc, pw, ph)| {
-            pe == edge_code && pb == band && pc == want_clipped && pw == w && ph == h
-        })
-        .unwrap_or(false);
-    if !unchanged {
-        unsafe {
-            if want_clipped {
-                let (rl, rt, rr, rb) = match edge_code {
-                    1 => (0, 0, w, h - band),
-                    2 => (0, 0, w - band, h),
-                    3 => (band, 0, w, h),
-                    _ => (0, band, w, h),
-                };
-                let rgn = CreateRectRgn(rl, rt, rr, rb);
-                if !rgn.is_invalid() && SetWindowRgn(hwnd, rgn, true) == 0 {
-                    let _ = DeleteObject(rgn);
-                }
-            } else {
-                let _ = SetWindowRgn(hwnd, HRGN::default(), true);
-            }
-        }
-        map.insert(hwnd_val, (edge_code, band, want_clipped, w, h));
-    }
-
-    cursor_in_visible_bar
-}
-
-/// Refreshes Win32 click-through regions for all open dock windows based on live cursor position.
-/// Returns `true` if the cursor is currently hovering inside any visible dock pill (caller should
-/// keep polling rapidly until the cursor leaves so the region snaps back immediately).
-pub fn refresh_dock_hit_regions(app: &AppHandle, position: &str) -> bool {
-    let mut pt = POINT::default();
-    if unsafe { GetCursorPos(&mut pt) }.is_err() {
-        return false;
-    }
-    let edge_code = match position {
-        "top" => 1u8,
-        "left" => 2,
-        "right" => 3,
-        _ => 0,
-    };
-    let mut any_hovered = false;
-    for (label, win) in app.webview_windows() {
-        if label != "dock" && !label.starts_with("dock-") {
-            continue;
-        }
-        if label == "dock-panel" {
-            continue;
-        }
-        if let Ok(hwnd) = win.hwnd() {
-            let hwnd_val = hwnd.0 as isize;
-            let band = DOCK_HIT_REGIONS
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().and_then(|m| m.get(&hwnd_val).map(|v| v.1)))
-                .unwrap_or_else(|| {
-                    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
-                    ((HOVER_OVERFLOW_LOGICAL - 4.0) * scale).round() as i32
-                });
-            if apply_dock_hit_region_for_hwnd(hwnd_val, edge_code, band, pt) {
-                any_hovered = true;
-            }
-        }
-    }
-    any_hovered
-}
 
 unsafe extern "system" fn dock_hover_subclass(
     hwnd: HWND,
@@ -194,22 +82,16 @@ unsafe extern "system" fn dock_hover_subclass(
 
 fn install_hover_hitband(hwnd_val: isize, edge: &str, band_px: i32) {
     let edge_code = match edge {
-        "top" => 1u8,
+        "top" => 1usize,
         "left" => 2,
         "right" => 3,
         _ => 0,
     };
-    let packed = (edge_code as usize) | ((band_px.max(0) as usize) << 8);
+    let packed = edge_code | ((band_px.max(0) as usize) << 8);
     let hwnd = HWND(hwnd_val as *mut _);
     // SAFETY: Subclasses our own dock HWND via SetWindowSubclass; calling again with
     // the same ID updates dwRefData without a global mutex or leak.
     let _ = unsafe { SetWindowSubclass(hwnd, Some(dock_hover_subclass), DOCK_HOVER_SUBCLASS_ID, packed) };
-    let mut pt = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut pt) };
-    // Leave 4px of top border/shadow breathing room while clipping the rest of the invisible
-    // tooltip headroom so apps behind the dock remain 100% clickable right up to the pill edge.
-    let clip_band = (band_px - 4).max(0);
-    let _ = apply_dock_hit_region_for_hwnd(hwnd_val, edge_code, clip_band, pt);
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
