@@ -300,7 +300,7 @@ pub fn run() {
 
                     while !cursor_stop.load(Ordering::Relaxed) {
                         ticks = ticks.wrapping_add(1);
-                        let (auto_hide, hide_on_fullscreen, is_replacement, edge_pinned, game_auto_sleep) = cursor_state
+                        let (auto_hide, hide_on_fullscreen, is_replacement, edge_pinned, game_auto_sleep, dock_pos) = cursor_state
                             .settings
                             .read()
                             .map(|s| {
@@ -310,9 +310,13 @@ pub fn run() {
                                     s.mode == "replacement",
                                     s.edge_panel_pinned,
                                     s.game_auto_sleep,
+                                    s.position.clone(),
                                 )
                             })
-                            .unwrap_or((false, true, false, true, true));
+                            .unwrap_or((false, true, false, true, true, "bottom".to_string()));
+
+                        let hovering_dock_bar =
+                            crate::dock::controller::refresh_dock_hit_regions(&cursor_app, &dock_pos);
 
                         if dismiss_outside_popups_if_needed(
                             &cursor_app,
@@ -481,14 +485,12 @@ pub fn run() {
                             }
                         }
 
-                        if has_transient {
-                            thread::sleep(Duration::from_millis(65));
+                        if hovering_dock_bar || has_transient {
+                            thread::sleep(Duration::from_millis(55));
                         } else if auto_hide {
-                            thread::sleep(Duration::from_millis(if is_replacement { 160 } else { 240 }));
-                        } else if is_replacement {
-                            thread::sleep(Duration::from_millis(400));
+                            thread::sleep(Duration::from_millis(if is_replacement { 140 } else { 180 }));
                         } else {
-                            thread::sleep(Duration::from_millis(1000));
+                            thread::sleep(Duration::from_millis(120));
                         }
                     }
                 });
