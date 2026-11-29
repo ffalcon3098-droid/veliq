@@ -1347,6 +1347,243 @@ impl AgentStore {
         self.list_macros()
     }
 
+    /// Universal CLI / OSC 7501 status reporter (`dockctl status set working|waiting|done|error|idle|clear`).
+    pub fn set_cli_status(
+        &self,
+        state: &str,
+        workspace_path: Option<&str>,
+        session_id: Option<&str>,
+        label: Option<&str>,
+        provider: Option<&str>,
+    ) -> Result<AgentCenterSnapshot, String> {
+        let now_ts = now_iso_utc();
+        let now_epoch = now_epoch_secs();
+        let ws_clean = workspace_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let prov = provider
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("cli-script")
+            .to_string();
+
+        let sid = session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                if let Some(ws) = ws_clean.as_deref() {
+                    format!("cli-{}", project_id_from_workspace(ws))
+                } else {
+                    "cli-default".to_string()
+                }
+            });
+
+        let normalized_state = state.trim().to_ascii_lowercase();
+        let target_status = match normalized_state.as_str() {
+            "working" | "busy" | "running" => AgentStatus::Working,
+            "waiting" | "blocked" | "needs_approval" | "approval" | "input" => {
+                AgentStatus::NeedsApproval
+            }
+            "done" | "finished" | "complete" | "completed" => AgentStatus::Done,
+            "error" | "failed" | "fail" => AgentStatus::Error,
+            "idle" => AgentStatus::Idle,
+            "clear" | "off" | "disconnected" | "stop" => AgentStatus::Disconnected,
+            other => {
+                return Err(format!(
+                    "Unknown status '{other}'. Use: working, waiting, blocked, done, error, idle, clear"
+                ));
+            }
+        };
+
+        {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let project_id = if let Some(ws) = ws_clean.as_deref() {
+                Some(upsert_project(&conn, None, ws, &now_ts)?)
+            } else {
+                None
+            };
+
+            if target_status == AgentStatus::Disconnected {
+                let _ = conn.execute(
+                    "UPDATE agent_work_spans SET ended_epoch = ?1 WHERE session_id = ?2 AND ended_epoch IS NULL",
+                    params![now_epoch, sid],
+                );
+                let _ = conn.execute("DELETE FROM agent_sessions WHERE id = ?1", params![sid]);
+            } else {
+                let task_label = label
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.chars().take(80).collect::<String>());
+                let prev_status: Option<String> = conn
+                    .query_row(
+                        "SELECT status FROM agent_sessions WHERE id = ?1",
+                        params![sid],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+
+                conn.execute(
+                    "INSERT INTO agent_sessions (id, provider, project_id, workspace_path, status, status_confidence, current_task, started_at, last_event_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'confirmed', ?6, ?7, ?7)
+                     ON CONFLICT(id) DO UPDATE SET
+                       provider = excluded.provider,
+                       project_id = COALESCE(excluded.project_id, agent_sessions.project_id),
+                       workspace_path = COALESCE(excluded.workspace_path, agent_sessions.workspace_path),
+                       status = excluded.status,
+                       status_confidence = 'confirmed',
+                       current_task = COALESCE(excluded.current_task, agent_sessions.current_task),
+                       last_event_at = excluded.last_event_at",
+                    params![
+                        sid,
+                        prov,
+                        project_id,
+                        ws_clean,
+                        target_status.as_str(),
+                        task_label,
+                        now_ts
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+
+                if target_status == AgentStatus::Working
+                    && prev_status.as_deref() != Some("working")
+                {
+                    let _ = conn.execute(
+                        "INSERT INTO agent_work_spans (session_id, provider, project_id, started_epoch, ended_epoch)
+                         VALUES (?1, ?2, ?3, ?4, NULL)",
+                        params![sid, prov, project_id, now_epoch],
+                    );
+                } else if target_status != AgentStatus::Working {
+                    let _ = conn.execute(
+                        "UPDATE agent_work_spans SET ended_epoch = ?1 WHERE session_id = ?2 AND ended_epoch IS NULL",
+                        params![now_epoch, sid],
+                    );
+                }
+            }
+        }
+
+        self.snapshot()
+    }
+
+    /// Focus-to-Clear: clears any green `done` badge for a specific workspace path.
+    pub fn acknowledge_done_for_workspace(
+        &self,
+        workspace_path: &str,
+    ) -> Result<Option<AgentCenterSnapshot>, String> {
+        let target = workspace_path
+            .trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        if target.is_empty() {
+            return Ok(None);
+        }
+        let changed = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare("SELECT id, workspace_path FROM agent_sessions WHERE status = 'done'")
+                .map_err(|e| e.to_string())?;
+            let ids: Vec<String> = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    ))
+                })
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .filter(|(_, ws)| {
+                    ws.trim()
+                        .replace('/', "\\")
+                        .trim_end_matches('\\')
+                        .to_ascii_lowercase()
+                        == target
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let mut updated = 0usize;
+            for id in ids {
+                updated += conn
+                    .execute(
+                        "UPDATE agent_sessions SET status = 'idle' WHERE id = ?1 AND status = 'done'",
+                        params![id],
+                    )
+                    .unwrap_or(0);
+            }
+            updated
+        };
+        if changed > 0 {
+            self.snapshot().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Focus-to-Clear: when the user focuses a desktop window matching a project with a `done` agent,
+    /// transition that session from `done` to `idle` automatically.
+    pub fn acknowledge_done_for_window(
+        &self,
+        window_title: &str,
+        exe_path: &str,
+    ) -> Result<Option<AgentCenterSnapshot>, String> {
+        let title_low = window_title.to_ascii_lowercase();
+        let exe_low = exe_path.to_ascii_lowercase();
+        if title_low.is_empty() && exe_low.is_empty() {
+            return Ok(None);
+        }
+
+        let changed = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, provider, workspace_path FROM agent_sessions WHERE status = 'done'",
+                )
+                .map_err(|e| e.to_string())?;
+            let candidates: Vec<(String, String, Option<String>)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .collect();
+
+            let mut updated = 0usize;
+            for (id, provider, ws_opt) in candidates {
+                let folder_match = ws_opt
+                    .as_deref()
+                    .map(project_name_from_workspace)
+                    .map(|n| n.to_ascii_lowercase())
+                    .filter(|n| n.len() >= 3)
+                    .is_some_and(|folder| title_low.contains(&folder));
+
+                let prov_low = provider.to_ascii_lowercase();
+                let provider_window_match = (prov_low.contains("claude")
+                    && (title_low.contains("claude") || exe_low.contains("claude")))
+                    || (prov_low.contains("cursor") && exe_low.contains("cursor"))
+                    || (prov_low.contains("antigravity")
+                        && (title_low.contains("antigravity") || exe_low.contains("antigravity")))
+                    || (prov_low.contains("codex") && title_low.contains("codex"));
+
+                if folder_match || provider_window_match {
+                    updated += conn
+                        .execute(
+                            "UPDATE agent_sessions SET status = 'idle' WHERE id = ?1 AND status = 'done'",
+                            params![id],
+                        )
+                        .unwrap_or(0);
+                }
+            }
+            updated
+        };
+
+        if changed > 0 {
+            self.snapshot().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     pub fn has_known_workspace(&self, ws: &str) -> bool {
         let target = ws
             .trim()
@@ -1580,5 +1817,39 @@ mod tests {
             store.claim_pending_approval(&apr_local.id, "allow", None, None, true).unwrap_err(),
             ApprovalClaimError::RemoteNotAllowed
         );
+    }
+
+    #[test]
+    fn cli_status_and_focus_to_clear_work_cleanly() {
+        let store = AgentStore::open_in_memory().unwrap();
+        let snap1 = store
+            .set_cli_status("working", Some("C:\\dev\\my-space"), None, Some("cargo build"), None)
+            .unwrap();
+        assert_eq!(snap1.sessions.len(), 1);
+        assert_eq!(snap1.sessions[0].status, AgentStatus::Working);
+
+        let snap2 = store
+            .set_cli_status("done", Some("C:\\dev\\my-space"), None, Some("build finished"), None)
+            .unwrap();
+        assert_eq!(snap2.sessions[0].status, AgentStatus::Done);
+
+        // Focusing an unrelated window must NOT clear the green done badge
+        assert!(store
+            .acknowledge_done_for_window("Spotify", "C:\\Spotify.exe")
+            .unwrap()
+            .is_none());
+
+        // Focusing a window whose title contains the project folder clears `done` -> `idle`
+        let cleared = store
+            .acknowledge_done_for_window("my-space - Visual Studio Code", "C:\\Code.exe")
+            .unwrap()
+            .expect("Focus-to-Clear should transition done -> idle");
+        assert_eq!(cleared.sessions[0].status, AgentStatus::Idle);
+
+        // `clear` removes the ephemeral CLI session
+        let after_clear = store
+            .set_cli_status("clear", Some("C:\\dev\\my-space"), None, None, None)
+            .unwrap();
+        assert!(after_clear.sessions.is_empty());
     }
 }

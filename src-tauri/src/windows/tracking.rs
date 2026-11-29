@@ -57,7 +57,7 @@ impl WindowTracker {
                 while !worker_shutdown.load(Ordering::Relaxed) {
                     let suppressing = SUPPRESS_NATIVE_TASKBAR.load(Ordering::Relaxed);
                     let wait_timeout = if suppressing {
-                        Duration::from_millis(120)
+                        Duration::from_millis(1500)
                     } else {
                         Duration::from_secs(5)
                     };
@@ -313,6 +313,14 @@ unsafe extern "system" fn win_event_proc(
                 return;
             }
         }
+    }
+
+    // On fullscreen exit or foreground changes, immediately re-enforce taskbar suppression
+    // without waiting for the 140ms reconciler debounce.
+    if (event == EVENT_SYSTEM_FOREGROUND || event == EVENT_OBJECT_HIDE)
+        && SUPPRESS_NATIVE_TASKBAR.load(Ordering::Relaxed)
+    {
+        TaskbarIntegrationController::enforce_taskbar_hidden_fast();
     }
 
     if let Ok(guard) = EVENT_TX.try_lock() {

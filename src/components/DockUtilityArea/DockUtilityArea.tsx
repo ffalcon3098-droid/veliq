@@ -17,7 +17,7 @@ export const DockClockButton: React.FC<{
   noticeCount: number;
   companionOffloaded?: boolean;
   onToggleCalendar: () => void;
-}> = ({
+}> = React.memo(({
   calendarOpen,
   noticeCount,
   companionOffloaded = false,
@@ -62,13 +62,13 @@ export const DockClockButton: React.FC<{
       </button>
     </div>
   );
-};
+});
 
 export const DockSettingsButton: React.FC<{
   iconSize: number;
   settingsOpen: boolean;
   onToggleSettings: () => void;
-}> = ({ iconSize, settingsOpen, onToggleSettings }) => (
+}> = React.memo(({ iconSize, settingsOpen, onToggleSettings }) => (
   <button
     type="button"
     className={`dock-utility-btn ${settingsOpen ? "is-active" : ""}`}
@@ -82,7 +82,7 @@ export const DockSettingsButton: React.FC<{
   >
     <SlidersHorizontal size={16} />
   </button>
-);
+));
 
 export const DockUtilityArea: React.FC<DockUtilityAreaProps> = ({
   iconSize,

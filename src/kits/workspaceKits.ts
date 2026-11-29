@@ -15,6 +15,9 @@ export interface WorkspaceKitMeta {
 }
 
 const SHARED_CORE_WIDGETS = [
+  "pico_ai",
+  "pico_voice",
+  "pico_docs",
   "controls",
   "system",
   "weather",
@@ -30,10 +33,10 @@ export const WORKSPACE_KITS: ReadonlyArray<WorkspaceKitMeta> = [
     id: "builder",
     label: "Builder",
     trLabel: "Geliştirici",
-    tagline: "AI Agents, Ports, Git, Docker & Logs",
-    trTagline: "AI Ajanlar, Portlar, Git, Docker & Loglar",
-    signatureWidgets: ["agents", "ports", "git"],
-    recommendedWidgets: ["agents", "vibe", "ports", "git", "controls", "system"],
+    tagline: "AI Agents, Pico Local AI, Ports, Git & Docker",
+    trTagline: "AI Ajanlar, Pico Yerel AI, Portlar, Git & Docker",
+    signatureWidgets: ["agents", "pico_ai", "ports"],
+    recommendedWidgets: ["agents", "pico_ai", "system", "controls", "notes"],
     allowedWidgets: new Set([
       ...SHARED_CORE_WIDGETS,
       "agents",

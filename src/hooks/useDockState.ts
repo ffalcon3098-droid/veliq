@@ -95,7 +95,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   companionMdnsEnabled: true,
   companionAllowRemoteApprovals: false,
   companionOffload: false,
-  enabledWidgets: ["agents", "system", "weather", "media", "pomodoro", "notes"],
+  enabledWidgets: ["agents", "pico_ai", "media", "system", "controls", "notes"],
   pinnedApps: [],
   appFolders: [],
   dockLayout: {

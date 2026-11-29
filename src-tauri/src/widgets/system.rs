@@ -139,7 +139,7 @@ impl SystemTelemetrySampler {
 
         let should_probe_net = self
             .last_net_probe
-            .map(|t| t.elapsed() >= Duration::from_secs(6))
+            .map(|t| t.elapsed() >= Duration::from_secs(30))
             .unwrap_or(true);
         if should_probe_net {
             let (wifi_ok, ssid) = probe_wifi_status();
@@ -541,7 +541,13 @@ fn set_ddc_brightness(percent: u8) -> bool {
     applied
 }
 
+// Cache whether WMI laptop brightness exists so desktop monitors never spawn powershell.exe repeatedly.
+static WMI_BRIGHTNESS_CAPABLE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+
 fn probe_wmi_brightness() -> Option<u8> {
+    if WMI_BRIGHTNESS_CAPABLE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
     let out = Command::new("powershell")
         .args([
             "-NoProfile",
@@ -553,10 +559,20 @@ fn probe_wmi_brightness() -> Option<u8> {
         .output()
         .ok()?;
     if !out.status.success() {
+        WMI_BRIGHTNESS_CAPABLE.store(0, Ordering::Relaxed);
         return None;
     }
     let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    txt.parse::<u8>().ok().map(|v| v.min(100))
+    match txt.parse::<u8>().ok().map(|v| v.min(100)) {
+        Some(v) => {
+            WMI_BRIGHTNESS_CAPABLE.store(1, Ordering::Relaxed);
+            Some(v)
+        }
+        None => {
+            WMI_BRIGHTNESS_CAPABLE.store(0, Ordering::Relaxed);
+            None
+        }
+    }
 }
 
 pub fn probe_display_brightness() -> (u8, bool) {

@@ -24,13 +24,15 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
     ShowWindow, GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    WM_NCDESTROY, WM_NCHITTEST, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
+    WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
-const HOVER_OVERFLOW_LOGICAL: f64 = 44.0;
+// Reserve 40 logical px above the bar strictly for inline app-name tooltips and hover lift
+// so tooltips never clip at the top edge of the dock HWND on any DPI.
+const HOVER_OVERFLOW_LOGICAL: f64 = 40.0;
 const DOCK_HOVER_SUBCLASS_ID: usize = 0x5645_4C51; // "VELQ"
 
 static CREATING_DOCK_WINDOWS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -108,6 +110,7 @@ pub struct DockSyncInput {
     pub panel_anchor_x: Option<i32>,
     pub panel_anchor_y: Option<i32>,
     pub agent_center_open: bool,
+    pub agent_center_detached: bool,
     pub agent_center_source_label: String,
     pub layout_orbit_open: bool,
     pub layout_orbit_studio: bool,
@@ -125,6 +128,7 @@ pub struct DockSyncInput {
 pub struct SharedDockState {
     pub manually_hidden: bool,
     pub agent_center_open: bool,
+    pub agent_center_detached: bool,
     pub agent_center_opened_at: Option<Instant>,
     pub agent_center_source_label: String,
     pub layout_orbit_open: bool,
@@ -172,6 +176,7 @@ impl SharedDockState {
             panel_anchor_x: self.panel_anchor_x,
             panel_anchor_y: self.panel_anchor_y,
             agent_center_open: self.agent_center_open,
+            agent_center_detached: self.agent_center_detached,
             agent_center_source_label: if self.agent_center_source_label.is_empty() {
                 "dock".to_string()
             } else {
@@ -322,12 +327,13 @@ impl MainThreadDockRuntime {
             let explorer_restarted = self.taskbar.take_tray_hwnd_change();
             let should_enforce = self
                 .last_taskbar_enforce
-                .map(|t| t.elapsed() >= Duration::from_secs(2))
+                .map(|t| t.elapsed() >= Duration::from_secs(15))
                 .unwrap_or(true);
-            if mode_changed || explorer_restarted || should_enforce {
+            // Only broadcast ABM_SETSTATE on mode switch or Explorer restart — calling it every 2s causes DWM/dock flicker.
+            if mode_changed || explorer_restarted {
                 self.taskbar.ensure_windows_taskbar_auto_hide(true);
             }
-            if explorer_restarted || should_enforce {
+            if mode_changed || explorer_restarted || should_enforce {
                 self.taskbar.enforce_native_taskbar_hidden(true);
                 self.last_taskbar_enforce = Some(Instant::now());
             }
@@ -429,7 +435,25 @@ impl MainThreadDockRuntime {
         }
 
         if input.manually_hidden || fullscreen || auto_hidden {
-            const HIDE_ANIM: Duration = Duration::from_millis(200);
+            // Hide immediately for fullscreen so games/videos are never overlapped for 200ms,
+            // and NEVER unregister the AppBar on fullscreen hide (prevents rcWork == rcMonitor
+            // feedback loops that keep maximized Electron/VS Code apps stuck as "fullscreen").
+            if fullscreen {
+                self.hide_after.remove(label);
+                self.faded_out_labels.remove(label);
+                if let Ok(raw) = window.hwnd() {
+                    // SAFETY: Hides our own dock HWND immediately when a fullscreen app covers this monitor.
+                    unsafe {
+                        let _ = ShowWindow(HWND(raw.0 as *mut _), SW_HIDE);
+                    }
+                }
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                    debug!(label, "Hid dock window immediately for fullscreen");
+                }
+                return;
+            }
+            const HIDE_ANIM: Duration = Duration::from_millis(160);
             match self.hide_after.get(label).copied() {
                 None if window.is_visible().unwrap_or(false) => {
                     self.faded_out_labels.insert(label.to_string());
@@ -470,7 +494,25 @@ impl MainThreadDockRuntime {
         self.apply_geometry(window, label, input, monitor);
 
         if !window.is_visible().unwrap_or(false) {
-            let _ = window.show();
+            // Restore without stealing foreground focus AND unconditionally re-assert HWND_TOPMOST
+            // so the dock never gets trapped behind windows after exiting fullscreen.
+            if let Ok(raw) = window.hwnd() {
+                let hwnd = HWND(raw.0 as *mut _);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                    );
+                }
+            } else {
+                let _ = window.show();
+            }
             self.ensure_dwm_clean(window);
             let _ = app.emit_to(
                 EventTarget::webview_window(label),
@@ -635,6 +677,15 @@ impl MainThreadDockRuntime {
             {
                 (318.0, max_panel_h.min(314.0))
             }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("pico_ai") => {
+                (444.0, max_panel_h.min(510.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("pico_docs") => {
+                (420.0, max_panel_h.min(480.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("pico_voice") => {
+                (388.0, max_panel_h.min(420.0))
+            }
             "popover"
                 if matches!(
                     input.panel_state.popover_id.as_deref(),
@@ -664,6 +715,20 @@ impl MainThreadDockRuntime {
         let dock_box = self.last_geometries.get(source).copied();
         let pad_x = (10.0 * scale).round() as i32;
         let pad_y = (10.0 * scale).round() as i32;
+        let anchor_bottom = self.anchor_bottom_px(&monitor);
+
+        // Strictly clamp `phys_h` in physical pixels so dock-panel NEVER overlaps the dock
+        // or hangs off the bottom edge of any monitor at any DPI scale (100% / 125% / 150%).
+        let max_phys_h = if is_vertical {
+            (monitor.height - pad_y * 2).max(260) as u32
+        } else if is_top {
+            (monitor.y + monitor.height - (monitor.y + phys_margin + dock_bar_thickness + gap) - pad_y)
+                .max(260) as u32
+        } else {
+            (anchor_bottom - monitor.y - phys_margin - dock_bar_thickness - gap - pad_y)
+                .max(260) as u32
+        };
+        let phys_h = phys_h.min(max_phys_h);
 
         let tx = if is_left {
             monitor.x + phys_margin + dock_bar_thickness + gap
@@ -710,11 +775,9 @@ impl MainThreadDockRuntime {
         } else if is_top {
             monitor.y + phys_margin + dock_bar_thickness + gap
         } else if is_settings {
-            let anchor_bottom = self.anchor_bottom_px(&monitor);
             let dock_top = anchor_bottom - phys_margin - dock_bar_thickness;
             (dock_top - gap - phys_h as i32).max(monitor.y + pad_y)
         } else {
-            let anchor_bottom = self.anchor_bottom_px(&monitor);
             (anchor_bottom - phys_margin - dock_bar_thickness - gap - phys_h as i32)
                 .max(monitor.y + pad_y)
         };
@@ -765,6 +828,16 @@ impl MainThreadDockRuntime {
                 let _ = panel_win.show();
                 self.ensure_dwm_clean(&panel_win);
                 if let Ok(hwnd) = panel_win.hwnd() {
+                    // Re-sync exact physical HWND + WebView2 SetBounds AFTER show so multi-DPI
+                    // monitors never keep the hidden initial 412x524 WebView2 viewport size.
+                    set_webview_bounds_clean(
+                        &panel_win,
+                        hwnd.0 as isize,
+                        target_x,
+                        target_y,
+                        phys_w,
+                        phys_h,
+                    );
                     crate::windows::activation::focus_owned_window(hwnd.0 as isize);
                 }
                 let _ = panel_win.set_focus();
@@ -824,7 +897,7 @@ impl MainThreadDockRuntime {
         let scale = monitor.scale_factor.max(1.0);
         let mon_logical_w = (monitor.width as f64 / scale).floor();
         let mon_logical_h = (monitor.height as f64 / scale).floor();
-        let logical_w = 368.0f64.min((mon_logical_w - 28.0).max(310.0));
+        let logical_w = 432.0f64.min((mon_logical_w - 28.0).max(340.0));
         let dock_clearance = if input.settings.auto_hide {
             24.0
         } else {
@@ -832,7 +905,7 @@ impl MainThreadDockRuntime {
                 + input.settings.bottom_margin as f64
                 + 24.0
         };
-        let logical_h = (mon_logical_h - dock_clearance - 20.0).clamp(360.0, 760.0);
+        let logical_h = (mon_logical_h - dock_clearance - 20.0).clamp(380.0, 920.0);
 
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
@@ -850,7 +923,10 @@ impl MainThreadDockRuntime {
         };
 
         let next_geom = (target_x, target_y, phys_w, phys_h);
-        if self.last_agent_center_geom != Some(next_geom) {
+        // Only enforce edge-docked bounds when NOT manually dragged/detached by the user
+        if input.agent_center_detached {
+            self.last_agent_center_geom = None;
+        } else if self.last_agent_center_geom != Some(next_geom) {
             if let Ok(hwnd) = win.hwnd() {
                 set_webview_bounds_clean(&win, hwnd.0 as isize, target_x, target_y, phys_w, phys_h);
                 self.last_agent_center_geom = Some(next_geom);
@@ -1040,7 +1116,7 @@ impl MainThreadDockRuntime {
         if just_opened || !win.is_visible().unwrap_or(false) {
             if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {
                 if let Ok(mut ds) = st.dock_state.lock() {
-                    ds.agent_center_opened_at = Some(Instant::now());
+                    ds.layout_orbit_opened_at = Some(Instant::now());
                 }
             }
             let _ = win.show();
@@ -1197,6 +1273,7 @@ impl MainThreadDockRuntime {
 
     fn anchor_bottom_px(&self, monitor: &MonitorInfo) -> i32 {
         let taskbar_hidden = self.taskbar.native_taskbar_hidden
+            || self.last_mode == "replacement"
             || TaskbarIntegrationController::is_windows_taskbar_auto_hide();
         if taskbar_hidden {
             monitor.y + monitor.height
@@ -1241,9 +1318,16 @@ impl MainThreadDockRuntime {
                     None
                 }
             };
-            if self.last_geometries.get(label) != Some(&next_geom)
-                || actual_geom != Some(next_geom)
-            {
+            let geom_drifted = actual_geom
+                .map(|a| {
+                    (a.0 - next_geom.0).abs() > 4
+                        || (a.1 - next_geom.1).abs() > 4
+                        || a.2.abs_diff(next_geom.2) > 4
+                        || a.3.abs_diff(next_geom.3) > 4
+                })
+                .unwrap_or(true);
+            let first_apply = !self.last_geometries.contains_key(label);
+            if first_apply || (self.last_geometries.get(label) != Some(&next_geom) && geom_drifted) {
                 set_webview_bounds_clean(
                     window,
                     hwnd.0 as isize,
@@ -1281,7 +1365,8 @@ impl MainThreadDockRuntime {
                     cli_h = cr.bottom - cr.top,
                     "Applied dock geometry"
                 );
-                self.last_geometries.insert(label.to_string(), applied);
+                // Store `next_geom` (the target) so minor Win32/DPI rounding deltas never trigger infinite resize loops.
+                self.last_geometries.insert(label.to_string(), next_geom);
             }
         }
     }
@@ -1424,23 +1509,19 @@ fn create_agent_center_window(
 }
 
 fn bar_logical_thickness(input: &DockSyncInput) -> f64 {
-    // Match the painted icon row. Kinetic Shelf adds 10px clickable headroom
-    // above its slimmer rail so elevated icons and live cards stay clickable.
+    // Match the actual painted bar height (icon_size + 10px slot + 10px padding/borders)
+    // so initial HWND height equals final height and WebView2 stays flush at y = monitor.bottom.
     if input.settings.theme == "kinetic-shelf" {
-        return (input.settings.icon_size as f64 + 18.0).clamp(50.0, 74.0);
+        return (input.settings.icon_size as f64 + 22.0).clamp(52.0, 78.0);
     }
     if input.settings.theme == "monolith-hud" {
-        return (input.settings.icon_size as f64 + 4.0).clamp(38.0, 60.0);
+        return (input.settings.icon_size as f64 + 16.0).clamp(46.0, 70.0);
     }
-    (input.settings.icon_size as f64 + 8.0).clamp(40.0, 64.0)
+    (input.settings.icon_size as f64 + 20.0).clamp(52.0, 76.0)
 }
 
-fn hover_overflow_logical(input: &DockSyncInput) -> f64 {
-    if input.settings.theme == "kinetic-shelf" {
-        34.0
-    } else {
-        HOVER_OVERFLOW_LOGICAL
-    }
+fn hover_overflow_logical(_input: &DockSyncInput) -> f64 {
+    HOVER_OVERFLOW_LOGICAL
 }
 
 fn model_bar_height(input: &DockSyncInput) -> f64 {
@@ -1467,22 +1548,24 @@ fn model_logical_width(input: &DockSyncInput) -> u32 {
     width += model_slot_count(input) * (icon + 18);
     for widget in &input.settings.enabled_widgets {
         width += match widget.as_str() {
-            "agents" => 158,
-            "media" => 158,
-            "notes" => 108,
+            "agents" => 152,
+            "pico_ai" => 108,
+            "pico_voice" | "pico_docs" => 44,
+            "media" => 104,
+            "notes" => 96,
             "weather" | "system" | "git" => 88,
             _ => 78,
         };
     }
     // Account for Macro Ring pill, clock & settings utility cluster + zone dividers.
-    width += 176;
+    width += 210;
     if !input.settings.dock_layout.center.is_empty() {
         width += 28;
     }
     if input.settings.theme == "split-islands" {
-        width += 56;
+        width += 88;
     }
-    width + icon + 36
+    width + icon + 48
 }
 
 fn logical_dock_size(
@@ -1515,10 +1598,12 @@ fn logical_dock_size(
             .get(label)
             .filter(|&&w| w >= 240)
         {
-            (measured_w as f64).clamp(280.0, screen_w - 16.0)
+            (measured_w as f64).clamp(280.0, screen_w - 8.0)
         } else {
-            (model_logical_width(input) as f64).clamp(280.0, screen_w - 16.0)
+            (model_logical_width(input) as f64).clamp(280.0, screen_w - 8.0)
         };
+        // Keep vertical span constant from creation onwards so WebView2's swap-chain height
+        // never desyncs from the HWND and never leaves a wallpaper gap at the bottom edge.
         (logical_w, model_window_span(input))
     }
 }
@@ -1769,15 +1854,29 @@ fn set_webview_bounds_clean(
     w: u32,
     h: u32,
 ) {
-    // Use Tauri's `set_position` and `set_size` with Physical coordinates so `tao` and `wry`
-    // explicitly synchronize WebView2 `ICoreWebView2Controller::put_Bounds` and DPI across monitors.
-    let _ = window.set_position(Position::Physical(PhysicalPosition::new(x, y)));
-    let _ = window.set_size(Size::Physical(PhysicalSize::new(w, h)));
-
     let hwnd = HWND(hwnd_val as *mut _);
     if hwnd.0.is_null() {
+        let _ = window.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+        let _ = window.set_size(Size::Physical(PhysicalSize::new(w, h)));
         return;
     }
+
+    // 1) Move + resize atomically in ONE Win32 SetWindowPos call BEFORE querying GetClientRect
+    //    or updating WebView2 Bounds. Avoids 3x intermediate DWM flashes and prevents stale
+    //    multi-DPI WebView2 SetBounds from clipping the right 20% of the dock on 125%+ monitors.
+    // SAFETY: `hwnd` belongs to our own `WebviewWindow`.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            w as i32,
+            h as i32,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+
     let mut cr = RECT::default();
     let (cli_w, cli_h) = unsafe {
         if GetClientRect(hwnd, &mut cr).is_ok() && cr.right > cr.left && cr.bottom > cr.top {
@@ -1786,36 +1885,31 @@ fn set_webview_bounds_clean(
             (w as i32, h as i32)
         }
     };
+
+    // 2) Sync WebView2 controller bounds to the exact final physical client rect.
     let _ = window.with_webview(move |wv| {
-        // SAFETY: `wv.controller()` is valid on the main thread; updating `Bounds` to actual `GetClientRect` keeps WebView2 DPI-accurate.
+        // SAFETY: `wv.controller()` is valid on the main thread.
         unsafe {
             let ctrl = wv.controller();
             let mut bounds = std::mem::zeroed();
             if ctrl.Bounds(&mut bounds).is_ok() {
-                bounds.left = 0;
-                bounds.top = 0;
-                bounds.right = cli_w;
-                bounds.bottom = cli_h;
-                if let Err(err) = ctrl.SetBounds(bounds) {
-                    warn!(error = ?err, cli_w, cli_h, "WebView2 SetBounds failed");
+                if bounds.left != 0
+                    || bounds.top != 0
+                    || bounds.right != cli_w
+                    || bounds.bottom != cli_h
+                {
+                    bounds.left = 0;
+                    bounds.top = 0;
+                    bounds.right = cli_w;
+                    bounds.bottom = cli_h;
+                    if let Err(err) = ctrl.SetBounds(bounds) {
+                        warn!(error = ?err, cli_w, cli_h, "WebView2 SetBounds failed");
+                    }
                 }
                 let _ = ctrl.NotifyParentWindowPositionChanged();
             }
         }
     });
-    // Ensure TOPMOST Z-order without stomping on `window.set_size`'s WebView2 WM_SIZE propagation.
-    // SAFETY: `hwnd` belongs to our own `WebviewWindow`.
-    unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1852,6 +1946,7 @@ mod tests {
             panel_anchor_x: None,
             panel_anchor_y: None,
             agent_center_open: false,
+            agent_center_detached: false,
             agent_center_source_label: String::new(),
             layout_orbit_open: false,
             layout_orbit_studio: false,
@@ -1890,6 +1985,7 @@ mod tests {
             panel_anchor_x: None,
             panel_anchor_y: None,
             agent_center_open: false,
+            agent_center_detached: false,
             agent_center_source_label: String::new(),
             layout_orbit_open: false,
             layout_orbit_studio: false,
@@ -1904,9 +2000,9 @@ mod tests {
         };
         input.content_logical_heights.insert("dock".to_string(), 68);
 
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 41);
-        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 51);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 53);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 66);
         input.settings.bottom_margin = 0;
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 41);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 53);
     }
 }

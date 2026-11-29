@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { dockBridge } from "../../bridge/dockBridge";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { dockBridge, type LocalAiStatusSnapshot } from "../../bridge/dockBridge";
 import {
   Bluetooth,
   Bot,
@@ -7,9 +7,13 @@ import {
   Cloud,
   CloudRain,
   Container,
+  FileSearch,
   FileWarning,
   GitBranch,
   Layers,
+  ListTodo,
+  Mic,
+  Music,
   Network,
   Pause,
   Pipette,
@@ -133,7 +137,7 @@ function WeatherGlyph({ code }: { code: number }) {
   return <Cloud size={13} className="widget-accent-cyan" />;
 }
 
-export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
+export const DockWidgetStrip: React.FC<DockWidgetStripProps> = React.memo(({
   enabledWidgets,
   renderMode = "all",
   agentAnalytics,
@@ -226,7 +230,12 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
 
   const hasMmoWidget =
     effectiveIds.includes("mmo_events") && mmoEventSchedule.length > 0;
+  const hasPicoWidget =
+    effectiveIds.includes("pico_ai") ||
+    effectiveIds.includes("pico_voice") ||
+    effectiveIds.includes("pico_docs");
   const [mmoNowMs, setMmoNowMs] = useState(() => Date.now());
+  const [picoStatus, setPicoStatus] = useState<LocalAiStatusSnapshot | null>(null);
 
   useEffect(() => {
     if (!hasMmoWidget) return;
@@ -234,6 +243,25 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
     const id = window.setInterval(() => setMmoNowMs(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, [hasMmoWidget]);
+
+  useEffect(() => {
+    if (!hasPicoWidget) return;
+    let alive = true;
+    const poll = () => {
+      dockBridge
+        .localAiStatus()
+        .then((s) => {
+          if (alive) setPicoStatus(s);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const id = window.setInterval(poll, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [hasPicoWidget]);
 
   if (effectiveIds.length === 0) return null;
 
@@ -250,9 +278,13 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       agentAnalytics.errorCount +
       agentAnalytics.idleCount
   );
-  const primaryAgent = pickPrimaryAgent(agentSessions);
-  const uniqueProviders = Array.from(
-    new Set(agentSessions.map((s) => providerShortName(s.provider)))
+  const primaryAgent = useMemo(
+    () => pickPrimaryAgent(agentSessions),
+    [agentSessions]
+  );
+  const uniqueProviders = useMemo(
+    () => Array.from(new Set(agentSessions.map((s) => providerShortName(s.provider)))),
+    [agentSessions]
   );
   const agentTileTitle =
     agentAnalytics.needsApprovalCount > 0
@@ -347,6 +379,72 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           )}
         </button>
         );
+      case "pico_ai": {
+        const codeOn = Boolean(picoStatus?.picocode?.online);
+        const docsOn = Boolean(picoStatus?.picodocs?.online);
+        const voiceOn = Boolean(picoStatus?.picovoice?.online);
+        const onlineCount = (codeOn ? 1 : 0) + (docsOn ? 1 : 0) + (voiceOn ? 1 : 0);
+        return (
+          <button
+            type="button"
+            className={`widget-pill widget-pill-pico ${
+              activePopover === "pico_ai" ? "is-active" : ""
+            } ${onlineCount > 0 ? "is-live" : ""}`}
+            onClick={() =>
+              onTogglePopover(activePopover === "pico_ai" ? null : "pico_ai")
+            }
+            title={`Pico Embedded AI (${onlineCount}/3 online) · Code: ${
+              codeOn ? "Live" : "Off"
+            } · Docs: ${docsOn ? "Live" : "Off"} · Voice: ${voiceOn ? "Live" : "Off"}`}
+          >
+            <Sparkles size={13} className="widget-pico-ico" />
+            <span className="widget-pico-label">Pico AI</span>
+            <span className="pico-dots" aria-hidden="true">
+              <i className={`pico-dot ${codeOn ? "is-on" : ""}`} title="PicoCode" />
+              <i className={`pico-dot ${docsOn ? "is-on" : ""}`} title="PicoDocs" />
+              <i className={`pico-dot ${voiceOn ? "is-on" : ""}`} title="PicoVoice" />
+            </span>
+          </button>
+        );
+      }
+      case "pico_voice": {
+        const voiceOn = Boolean(picoStatus?.picovoice?.online);
+        return (
+          <button
+            type="button"
+            className={`widget-pill widget-pill-pico-icon ${
+              activePopover === "pico_voice" ? "is-active" : ""
+            }`}
+            onClick={() =>
+              onTogglePopover(activePopover === "pico_voice" ? null : "pico_voice")
+            }
+            title={`PicoVoice (${voiceOn ? "Live · Whisper + Turkish TTS" : "Offline"})`}
+            aria-label="PicoVoice"
+          >
+            <Mic size={13} className="widget-pico-ico" />
+            <span className={`pico-dot ${voiceOn ? "is-on" : ""}`} aria-hidden="true" />
+          </button>
+        );
+      }
+      case "pico_docs": {
+        const docsOn = Boolean(picoStatus?.picodocs?.online);
+        return (
+          <button
+            type="button"
+            className={`widget-pill widget-pill-pico-icon ${
+              activePopover === "pico_docs" ? "is-active" : ""
+            }`}
+            onClick={() =>
+              onTogglePopover(activePopover === "pico_docs" ? null : "pico_docs")
+            }
+            title={`PicoDocs (${docsOn ? picoStatus?.picodocs?.detail ?? "Live" : "Offline"})`}
+            aria-label="PicoDocs"
+          >
+            <FileSearch size={13} className="widget-pico-ico" />
+            <span className={`pico-dot ${docsOn ? "is-on" : ""}`} aria-hidden="true" />
+          </button>
+        );
+      }
       case "vibe":
         return (
         <button
@@ -618,11 +716,15 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             <svg className="widget-ring-svg" viewBox="0 0 26 26">
               <circle className="widget-ring-track" cx="13" cy="13" r="10" />
               <circle
-                className="widget-ring-fill"
+                className={`widget-ring-fill ${ramPctClamped >= 75 ? "is-high" : ""}`}
                 cx="13"
                 cy="13"
                 r="10"
-                stroke={ramPctClamped >= 70 ? "#fb923c" : "#38bdf8"}
+                stroke={
+                  ramPctClamped >= 75
+                    ? "#f59e0b"
+                    : "var(--dock-ring-stroke, rgb(var(--veliq-accent-rgb, 56, 189, 248)))"
+                }
                 strokeDasharray={ringCircumference}
                 strokeDashoffset={ringOffset}
               />
@@ -717,18 +819,31 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
         </button>
         );
       case "media":
+        if (!media?.active) {
+          return (
+            <button
+              type="button"
+              className={`widget-pill widget-media-compact ${
+                activePopover === "media" ? "is-active" : ""
+              }`}
+              onClick={() =>
+                onTogglePopover(activePopover === "media" ? null : "media")
+              }
+              title="Media Player (Nothing playing)"
+              aria-label="Open Media Player"
+            >
+              <Music size={14} className="widget-media-idle-ico" />
+            </button>
+          );
+        }
         return (
         <div
           className={`widget-pill widget-media-pill ${
             activePopover === "media" ? "is-active" : ""
           } ${
-            media?.playing ? "is-media-playing is-elevated" : media?.active ? "is-media-active" : "is-media-idle"
+            media.playing ? "is-media-playing is-elevated" : "is-media-active"
           }`}
-          title={
-            media?.active
-              ? `${media.title}${media.artist ? ` — ${media.artist}` : ""}${media.sourceApp ? ` (${media.sourceApp})` : ""}`
-              : "Media Player"
-          }
+          title={`${media.title}${media.artist ? ` — ${media.artist}` : ""}${media.sourceApp ? ` (${media.sourceApp})` : ""}`}
         >
           <button
             type="button"
@@ -736,28 +851,29 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
             onClick={() => onTogglePopover(activePopover === "media" ? null : "media")}
             aria-label="Open Media Player"
           >
-            {media?.thumbnailDataUrl ? (
+            {media.thumbnailDataUrl ? (
               <img
                 src={media.thumbnailDataUrl}
                 alt=""
                 className="widget-media-art"
                 draggable={false}
               />
-            ) : media?.playing ? (
+            ) : media.playing ? (
               <span className="media-eq-bars" aria-hidden="true">
                 <i />
                 <i />
                 <i />
               </span>
-            ) : null}
+            ) : (
+              <Music size={13} className="widget-media-idle-ico" />
+            )}
             <span className="widget-media-title">
-              {media?.active && media.title ? media.title : "Media"}
+              {media.title || "Media"}
             </span>
           </button>
           <button
             type="button"
             className="widget-media-btn"
-            disabled={!media?.active}
             onClick={() => onMediaControl("prev")}
             aria-label="Previous Track"
           >
@@ -766,16 +882,14 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           <button
             type="button"
             className="widget-media-btn widget-media-play"
-            disabled={!media?.active}
             onClick={() => onMediaControl("play_pause")}
             aria-label="Play or Pause"
           >
-            {media?.playing ? <Pause size={12} /> : <Play size={12} />}
+            {media.playing ? <Pause size={12} /> : <Play size={12} />}
           </button>
           <button
             type="button"
             className="widget-media-btn"
-            disabled={!media?.active}
             onClick={() => onMediaControl("next")}
             aria-label="Next Track"
           >
@@ -803,35 +917,37 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
           <span className="widget-mono-val">{formatTimer(pomodoroSeconds)}</span>
         </button>
         );
-      case "notes":
+      case "notes": {
+        const hasOpenNote = openNotesCount > 0 || Boolean(latestNoteText);
         return (
         <button
           type="button"
           className={`widget-pill widget-pill-notes ${
-            activePopover === "notes" ? "is-active" : ""
-          }`}
+            hasOpenNote ? "" : "is-compact"
+          } ${activePopover === "notes" ? "is-active" : ""}`}
           onClick={() =>
             onTogglePopover(activePopover === "notes" ? null : "notes")
           }
-          title="Quick Notes"
+          title={latestNoteText ? `To-Do: ${latestNoteText}` : "Quick Notes & Tasks"}
         >
-          <span className="widget-notes-badge" aria-hidden="true">
-            <span className="widget-notes-badge-top" />
-            <span className="widget-notes-badge-lines">
-              <span />
-              <span />
-            </span>
+          <span className="widget-notes-icon" aria-hidden="true">
+            <ListTodo size={13} strokeWidth={2.1} />
           </span>
-          <div className="widget-tile-col">
-            <span className="widget-tile-title">
-              To-Do{openNotesCount > 0 ? ` (${openNotesCount})` : ""}
-            </span>
-            <span className="widget-tile-sub">
-              {latestNoteText || (openNotesCount > 0 ? `${openNotesCount} open` : "Add task...")}
-            </span>
-          </div>
+          {hasOpenNote ? (
+            <div className="widget-tile-col">
+              <span className="widget-tile-title">
+                To-Do{openNotesCount > 0 ? ` (${openNotesCount})` : ""}
+              </span>
+              <span className="widget-tile-sub">
+                {latestNoteText || `${openNotesCount} open`}
+              </span>
+            </div>
+          ) : (
+            <span className="widget-mono-val">Tasks</span>
+          )}
         </button>
         );
+      }
       default:
         return null;
     }
@@ -857,4 +973,4 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = ({
       )}
     </div>
   );
-};
+});

@@ -82,32 +82,49 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
     }
   };
 
+  const appsRef = useRef(apps);
+  appsRef.current = apps;
+  const prevHoveredRef = useRef<string | null>(null);
+
   useEffect(() => {
     clearPreviewTimers();
     if (drag?.active) return;
 
+    const prevHovered = prevHoveredRef.current;
+    prevHoveredRef.current = hoveredKey;
+
     if (hoveredKey && !hoveredKey.startsWith("folder:")) {
-      const hoveredGroup = apps.find((a) => a.appKey === hoveredKey);
+      const hoveredGroup = appsRef.current.find((a) => a.appKey === hoveredKey);
       if (hoveredGroup && hoveredGroup.windows.length > 0) {
         previewOpenTimerRef.current = window.setTimeout(() => {
+          const el = slotRefs.current.get(hoveredKey);
+          const rect = el?.getBoundingClientRect();
+          const anchorX = rect
+            ? Math.round(window.screenX + rect.left + rect.width / 2)
+            : undefined;
+          const anchorY = rect ? Math.round(window.screenY + rect.top) : undefined;
           dockBridge
             .openPanel(
               "app-preview",
               String(hoveredGroup.windows.length),
-              hoveredGroup.appKey
+              hoveredGroup.appKey,
+              anchorX,
+              anchorY
             )
             .catch(() => {});
-        }, 210);
+        }, 180);
         return () => clearPreviewTimers();
       }
     }
 
-    previewCloseTimerRef.current = window.setTimeout(() => {
-      dockBridge.closeHoverPanelIfOutside().catch(() => {});
-    }, 240);
+    if (prevHovered !== null && hoveredKey === null) {
+      previewCloseTimerRef.current = window.setTimeout(() => {
+        dockBridge.closeHoverPanelIfOutside().catch(() => {});
+      }, 220);
+    }
 
     return () => clearPreviewTimers();
-  }, [hoveredKey, drag?.active, apps]);
+  }, [hoveredKey, drag?.active]);
 
   const slots = useMemo<DockSlot[]>(() => {
     if (folders.length === 0) {

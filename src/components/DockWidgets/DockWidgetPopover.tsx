@@ -8,6 +8,7 @@ import {
   KeyRound,
   MemoryStick,
   Music,
+  PanelRightOpen,
   Pause,
   Pipette,
   Play,
@@ -23,7 +24,9 @@ import {
   Wind,
   X,
 } from "lucide-react";
+import { emit } from "@tauri-apps/api/event";
 import { dockBridge } from "../../bridge/dockBridge";
+import { requestEdgePanelTab } from "../../utils/picoStore";
 import { useI18n } from "../../i18n/useI18n";
 import type {
   AmbientLayerId,
@@ -59,6 +62,7 @@ import { AgentCenterPopover } from "./AgentCenterPopover";
 import { GamingPopover } from "./GamingPopover";
 import { IndustrialPopover } from "./IndustrialPopover";
 import { IosControlCenter } from "./IosControlCenter";
+import { PicoPopover } from "./PicoPopover";
 import { NotesBoard } from "../Notes/NotesBoard";
 import { TrayCenter } from "../TrayCenter/TrayCenter";
 
@@ -283,6 +287,9 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
   const titleMap: Record<Exclude<ActivePopover, null>, string> = {
     agents: "AI Agent Center",
+    pico_ai: isTr ? "Pico Yerel AI Merkezi" : "Pico Embedded AI",
+    pico_voice: isTr ? "PicoVoice · Ses & Konuşma" : "PicoVoice Studio",
+    pico_docs: isTr ? "PicoDocs · Belge Kasası" : "PicoDocs Vault",
     vibe: "Deep Vibe Mode",
     ports: "Dev Port Radar",
     git: "Git WIP Checkpoint",
@@ -326,6 +333,44 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
       {activePopover !== "calendar" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
         <div className="settings-header-actions">
+          {(activePopover === "pico_ai" ||
+            activePopover === "pico_docs" ||
+            activePopover === "pico_voice" ||
+            activePopover === "notes") && (
+            <button
+              type="button"
+              className="settings-icon-btn"
+              onClick={async () => {
+                const targetTab = activePopover === "notes" ? "notes" : "assist";
+                requestEdgePanelTab(targetTab);
+                try {
+                  await emit("dock://edge-tab", targetTab);
+                } catch {
+                  // ignore outside Tauri
+                }
+                await dockBridge.setAgentCenterDetached(false).catch(() => {});
+                if (settings && onUpdateSettings) {
+                  if (settings.edgePanelSide !== "right" || !settings.edgePanelPinned) {
+                    await onUpdateSettings({
+                      ...settings,
+                      edgePanelSide: "right",
+                      edgePanelPinned: true,
+                    });
+                  }
+                }
+                // Let Rust toggle_agent_center(true) atomically close dock-panel and show agent-center
+                // (calling onClose() before toggleAgentCenter kills this webview mid-invoke!).
+                await dockBridge.toggleAgentCenter(true);
+              }}
+              title={
+                isTr
+                  ? "Sağ kenara sabitle (Tüm pencerelerin üzerinde kalır)"
+                  : "Dock to Right Edge (Always on Top)"
+              }
+            >
+              <PanelRightOpen size={13} />
+            </button>
+          )}
           {(activePopover === "weather" || activePopover === "github") && (
             <button
               type="button"
@@ -393,6 +438,28 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           onDeleteTask={onDeleteAgentTask}
           onInstallHook={onInstallAgentHook}
           onUninstallHook={onUninstallAgentHook}
+        />
+      )}
+
+      {(activePopover === "pico_ai" ||
+        activePopover === "pico_docs" ||
+        activePopover === "pico_voice") && (
+        <PicoPopover
+          mode={
+            activePopover === "pico_docs"
+              ? "docs"
+              : activePopover === "pico_voice"
+              ? "voice"
+              : "hub"
+          }
+          notes={notes}
+          tasks={agentSnapshot.tasks}
+          weather={weather}
+          weatherCity={weatherCity}
+          agentSessions={agentSnapshot.sessions}
+          defaultWorkspacePath={agentSnapshot.projects[0]?.workspacePath ?? ""}
+          onAddNote={(txt) => onAddNote(txt)}
+          onAddTask={onAddAgentTask}
         />
       )}
 
@@ -1398,7 +1465,10 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           vibeActive={vibeActive}
           vibeSeconds={vibeSeconds}
           onOpenNotes={() => onSelectPopover?.("notes")}
-          onOpenAgents={() => onSelectPopover?.("agents")}
+          onOpenAgents={() => {
+            onClose();
+            void dockBridge.toggleAgentCenter(true);
+          }}
           onClose={onClose}
         />
       )}

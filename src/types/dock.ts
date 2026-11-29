@@ -560,6 +560,8 @@ export interface WorkLayout {
   switchMode: "keep" | "minimize_others" | string;
   trackedGitRepo?: string | null;
   autoVibe: boolean;
+  autoResumeAgent?: "terminal" | "claude" | "codex" | string | null;
+  spaceMeta?: Record<string, string>;
   appFolders?: DockFolder[] | null;
   pinnedApps: PinnedApp[];
   noteIds: string[];
@@ -586,6 +588,28 @@ export interface LayoutProfilePatch {
   switchMode?: string;
   trackedGitRepo?: string;
   autoVibe?: boolean;
+  autoResumeAgent?: string;
+}
+
+export type SpaceRollupStatus =
+  | "needs_approval"
+  | "error"
+  | "working"
+  | "done"
+  | "idle";
+
+export interface SpaceLiveMeta {
+  layoutId: string;
+  workspacePath: string;
+  gitBranch?: string | null;
+  gitDirty: number;
+  ports: number[];
+  agentCount: number;
+  rollupStatus: SpaceRollupStatus;
+  waitingCount: number;
+  workingCount: number;
+  doneCount: number;
+  customMeta: Record<string, string>;
 }
 
 export interface LayoutApplyReport {
@@ -612,6 +636,9 @@ export interface LayoutWindowPreview {
 
 export type ActivePopover =
   | "agents"
+  | "pico_ai"
+  | "pico_voice"
+  | "pico_docs"
   | "vibe"
   | "ports"
   | "git"

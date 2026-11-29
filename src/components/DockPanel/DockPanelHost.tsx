@@ -135,6 +135,7 @@ export const DockPanelHost: React.FC = () => {
     <div
       className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen ? " is-studio" : ""}${previewApp ? " is-preview" : ""}`}
       data-studio-surface={resolveEffectiveSurface(settings.studioSurface)}
+      data-dock-theme={settings.theme}
     >
       {settingsOpen && (
         <DockSettings

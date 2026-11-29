@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { AppWindow } from "lucide-react";
 import type { AgentSession, AppGroup } from "../../types/dock";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
@@ -41,7 +41,7 @@ function agentBadgeLabel(agent?: AgentSession | null): string | null {
   }
 }
 
-export const DockAppIcon: React.FC<DockAppIconProps> = ({
+export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
   group,
   iconSize,
   hoverScale,
@@ -57,18 +57,15 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
   onContextMenu,
   onPointerStart,
 }) => {
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [group.iconDataUrl]);
+
   const isRunning = group.windows.length > 0;
   const windowCount = group.windows.length;
-  const activeTitle =
-    group.windows.find((w) => w.isActive)?.title ??
-    group.windows[0]?.title ??
-    group.appName;
-
-  const tooltipText = !isRunning
-    ? `${group.appName}`
-    : windowCount > 1
-    ? `${group.appName} (${windowCount})`
-    : activeTitle;
+  const tooltipText =
+    windowCount > 1 ? `${group.appName} (${windowCount})` : group.appName;
 
   const slotSize = iconSize + 10;
   const liftY = hoverScale > 1.01 ? -Math.round((hoverScale - 1) * 26) : 0;
@@ -163,12 +160,13 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
             </span>
           ) : (
             <>
-              {group.iconDataUrl ? (
+              {group.iconDataUrl && !imgError ? (
                 <img
                   src={group.iconDataUrl}
                   alt={group.appName}
                   className="dock-icon-img"
                   draggable={false}
+                  onError={() => setImgError(true)}
                 />
               ) : (
                 <AppWindow
@@ -215,4 +213,4 @@ export const DockAppIcon: React.FC<DockAppIconProps> = ({
       )}
     </div>
   );
-};
+});

@@ -418,6 +418,17 @@ pub enum PipeRequest {
         #[serde(default)]
         workspace_path: Option<String>,
     },
+    SetStatus {
+        state: String,
+        #[serde(default)]
+        workspace_path: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

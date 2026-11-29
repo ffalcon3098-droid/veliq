@@ -18,7 +18,7 @@ import { useI18n } from "../../i18n/useI18n";
 import { groupModulesIntoIslands } from "../../utils/dockIslands";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
-const VIEWPORT_HORIZ_PADDING = 64;
+const VIEWPORT_HORIZ_PADDING = 44;
 
 export const DockShell: React.FC = () => {
   const state = useDockState();
@@ -209,30 +209,76 @@ export function DockShellView({ state, nativeChrome = false }: {
     const el = barRef.current;
     if (!el || !initialized) return;
 
-    const report = (targetW: number, targetH: number, key: string) => {
+    const report = (
+      neededW: number,
+      targetH: number,
+      keyPrefix: string,
+      asymmetric = false
+    ) => {
       const prev = lastSizeRef.current;
+      let finalW = neededW;
+      if (asymmetric) {
+        if (prev) {
+          // NEVER block growing (prevents right-edge clipping!); add 32px transparent slack so
+          // minor live telemetry/badge changes never trigger another OS resize.
+          // Only shrink if content shrank by >= 96px (eliminates grow/shrink jitter loops!).
+          if (neededW > prev.w - 8) {
+            finalW = Math.ceil((neededW + 32) / 32) * 32;
+          } else if (prev.w - neededW >= 96) {
+            finalW = Math.ceil((neededW + 24) / 32) * 32;
+          } else {
+            finalW = prev.w;
+          }
+        } else {
+          finalW = Math.ceil((neededW + 32) / 32) * 32;
+        }
+      }
+
       if (
         prev &&
-        Math.abs(prev.w - targetW) < 4 &&
-        Math.abs(prev.h - targetH) < 4
+        finalW === prev.w &&
+        Math.abs(prev.h - targetH) < 8
       ) {
         return;
       }
+      const key = `${keyPrefix}:${finalW}:${targetH}`;
       if (lastReportedRef.current === key) return;
       lastReportedRef.current = key;
-      lastSizeRef.current = { w: targetW, h: targetH };
-      syncContentWidth(targetW, targetH);
+      lastSizeRef.current = { w: finalW, h: targetH };
+      syncContentWidth(finalW, targetH);
+    };
+
+    const measureNaturalBarWidth = (bar: HTMLElement): number => {
+      // Sum direct child zones/islands + flex gap + horizontal padding so width is 100% accurate
+      // even when the OS window is narrower than the bar, while staying immune to hover tooltips.
+      const style = window.getComputedStyle(bar);
+      const padL = parseFloat(style.paddingLeft) || 0;
+      const padR = parseFloat(style.paddingRight) || 0;
+      const gap = parseFloat(style.columnGap || style.gap) || 0;
+      const children = Array.from(bar.children) as HTMLElement[];
+      if (children.length > 0) {
+        let sum = padL + padR;
+        let visibleCount = 0;
+        for (const child of children) {
+          const w = child.offsetWidth;
+          if (w > 0) {
+            sum += w;
+            visibleCount += 1;
+          }
+        }
+        if (visibleCount > 1) {
+          sum += gap * (visibleCount - 1);
+        }
+        return Math.ceil(Math.max(bar.offsetWidth || 0, sum));
+      }
+      return Math.ceil(bar.offsetWidth || 320);
     };
 
     const measureAndSync = () => {
       const isVertical =
         settings.position === "left" || settings.position === "right";
-      const naturalHeight = Math.ceil(
-        Math.max(el.offsetHeight || 54, el.scrollHeight || 54)
-      );
-      const naturalWidth = Math.ceil(
-        Math.max(el.offsetWidth || 320, el.scrollWidth || 320)
-      );
+      const naturalHeight = Math.ceil(el.offsetHeight || 54);
+      const naturalWidth = measureNaturalBarWidth(el);
 
       if (isVertical) {
         const vertBarW = Math.ceil(el.offsetWidth || 50);
@@ -248,13 +294,13 @@ export function DockShellView({ state, nativeChrome = false }: {
           settings.layoutStyle === "full-width"
             ? availH
             : Math.ceil(naturalHeight * vScale) + 32;
-        report(targetW, targetH, `vert:${settings.position}:${settings.layoutStyle}:${targetW}:${targetH}`);
+        report(targetW, targetH, `vert:${settings.position}:${settings.layoutStyle}`);
         return;
       }
 
       if (settings.layoutStyle === "full-width") {
         setFitScale(1);
-        report(Math.ceil(window.innerWidth), naturalHeight, `full:${naturalHeight}`);
+        report(Math.ceil(window.innerWidth), naturalHeight, "full");
         return;
       }
 
@@ -265,8 +311,14 @@ export function DockShellView({ state, nativeChrome = false }: {
         return;
       }
 
-      const availBarWidth = Math.max(240, window.innerWidth - VIEWPORT_HORIZ_PADDING);
-      const horizScale = naturalWidth > availBarWidth ? availBarWidth / naturalWidth : 1;
+      // Compute scale against the MONITOR's logical width (NEVER against the current small OS window!),
+      // eliminating the fitScale <-> window.innerWidth oscillation & right-edge clipping.
+      const monitorLogicalW = Math.max(
+        360,
+        (window.screen?.availWidth || window.screen?.width || 1920) - 16
+      );
+      const maxUnscaledBar = Math.max(240, monitorLogicalW - VIEWPORT_HORIZ_PADDING);
+      const horizScale = naturalWidth > maxUnscaledBar ? maxUnscaledBar / naturalWidth : 1;
       const screenH = window.screen?.height || 1080;
       const maxBarH = Math.max(54, screenH * 0.22);
       const vertScale = naturalHeight > maxBarH ? maxBarH / naturalHeight : 1;
@@ -274,34 +326,39 @@ export function DockShellView({ state, nativeChrome = false }: {
 
       setFitScale((prev) => (Math.abs(prev - nextScale) > 0.005 ? nextScale : prev));
 
-      const targetWindowWidth = naturalWidth + VIEWPORT_HORIZ_PADDING;
+      const neededWindowW = Math.min(
+        monitorLogicalW,
+        Math.ceil(naturalWidth * nextScale + VIEWPORT_HORIZ_PADDING)
+      );
       const scaledBarHeight = Math.ceil(naturalHeight * nextScale);
       report(
-        targetWindowWidth,
+        neededWindowW,
         scaledBarHeight,
-        `${targetWindowWidth}:${scaledBarHeight}:${window.devicePixelRatio}`,
+        `pill:${window.devicePixelRatio}`,
+        true
       );
     };
 
     let debounce = 0;
     const schedule = () => {
       window.clearTimeout(debounce);
-      debounce = window.setTimeout(measureAndSync, 160);
+      debounce = window.setTimeout(measureAndSync, 320);
     };
     const raf = window.requestAnimationFrame(schedule);
     const resizeObs = new ResizeObserver(schedule);
     resizeObs.observe(el);
-
-    const mutObs = new MutationObserver(schedule);
-    mutObs.observe(el, { childList: true, subtree: true });
-    window.addEventListener("resize", schedule);
+    const listenWinResize = settings.layoutStyle === "full-width";
+    if (listenWinResize) {
+      window.addEventListener("resize", schedule);
+    }
 
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(debounce);
       resizeObs.disconnect();
-      mutObs.disconnect();
-      window.removeEventListener("resize", schedule);
+      if (listenWinResize) {
+        window.removeEventListener("resize", schedule);
+      }
     };
   }, [
     nativeChrome,
@@ -316,24 +373,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     settings.enabledWidgets.length,
     settings.appFolders?.length,
     settings.companionOffload,
-    companionStatus?.activeDeviceCount,
-    agentSnapshot.pendingApprovals?.[0]?.id,
-    telemetry.system.batteryPercent,
-    telemetry.weather.status,
-    telemetry.github.events.length,
-    telemetry.ports.ports.length,
-    telemetry.git?.branch,
-    telemetry.git?.dirtyCount,
-    telemetry.docker.runningCount,
-    telemetry.docker.totalCount,
-    telemetry.logs.errorCount,
     vibeActive,
-    vibePaused,
-    vibeIntention,
-    agentSnapshot.analytics.workingCount,
-    agentSnapshot.analytics.needsApprovalCount,
-    agentSnapshot.analytics.doneCount,
-    agentSnapshot.sessions.length,
+    agentSnapshot.pendingApprovals?.[0]?.id,
     syncContentWidth,
   ]);
 

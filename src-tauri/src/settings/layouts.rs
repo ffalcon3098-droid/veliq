@@ -46,6 +46,10 @@ pub struct WorkLayout {
     #[serde(default)]
     pub auto_vibe: bool,
     #[serde(default)]
+    pub auto_resume_agent: Option<String>,
+    #[serde(default)]
+    pub space_meta: std::collections::HashMap<String, String>,
+    #[serde(default)]
     pub app_folders: Option<Vec<DockFolder>>,
     pub pinned_apps: Vec<PinnedApp>,
     pub note_ids: Vec<String>,
@@ -73,6 +77,7 @@ pub struct LayoutProfilePatch {
     pub switch_mode: Option<String>,
     pub tracked_git_repo: Option<String>,
     pub auto_vibe: Option<bool>,
+    pub auto_resume_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,6 +311,8 @@ fn capture(
         switch_mode: default_switch_mode(),
         tracked_git_repo: (!repo.is_empty()).then(|| repo.to_string()),
         auto_vibe: false,
+        auto_resume_agent: None,
+        space_meta: std::collections::HashMap::new(),
         app_folders: Some(settings.app_folders.clone()),
         pinned_apps: settings.pinned_apps.clone(),
         note_ids,
@@ -595,6 +602,16 @@ pub fn update_layout_profile(
     if let Some(auto_vibe) = patch.auto_vibe {
         layout.auto_vibe = auto_vibe;
     }
+    if let Some(resume_agent) = patch.auto_resume_agent {
+        let trimmed = resume_agent.trim().to_ascii_lowercase();
+        if trimmed.is_empty() || trimmed == "none" {
+            layout.auto_resume_agent = None;
+        } else if matches!(trimmed.as_str(), "terminal" | "claude" | "codex") {
+            layout.auto_resume_agent = Some(trimmed);
+        } else {
+            return Err("Geçersiz ajan devam modu".to_string());
+        }
+    }
     layout.updated_at = now_secs();
     save_layouts(dir, &file)?;
     Ok(file)
@@ -880,6 +897,79 @@ pub fn create_template_layout(
     layout.switch_mode = switch_mode.to_string();
     layout.enabled_widgets = Some(widgets.into_iter().map(str::to_string).collect());
     layout.auto_vibe = auto_vibe;
+    file.layouts.push(layout);
+    save_layouts(dir, &file)?;
+    Ok(file)
+}
+
+/// Creates a folder-bound Project Space (Omarchy Spaces inspired):
+/// auto-names from folder/repo basename, binds `tracked_git_repo`, sets `minimize_others`
+/// for virtual space isolation, pins the folder, and configures optional agent resume.
+pub fn create_project_space(
+    dir: &Path,
+    settings: &DockSettings,
+    folder_path: &str,
+    custom_name: Option<&str>,
+    auto_resume_agent: Option<&str>,
+    slot: Option<u8>,
+) -> Result<WorkLayoutFile, String> {
+    let trimmed_path = folder_path.trim().trim_end_matches(['\\', '/']);
+    if trimmed_path.is_empty() || trimmed_path.starts_with(r"\\") || trimmed_path.starts_with("//") {
+        return Err("Geçerli bir yerel proje klasörü seçin".to_string());
+    }
+    let path_obj = Path::new(trimmed_path);
+    if !path_obj.is_dir() {
+        return Err("Seçilen klasör bulunamadı".to_string());
+    }
+
+    let mut file = load_layouts(dir, settings);
+    if user_layout_count(&file) >= MAX_LAYOUTS {
+        return Err(format!("En fazla {MAX_LAYOUTS} çalışma alanı"));
+    }
+
+    let folder_name = path_obj
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Project".to_string());
+
+    let resolved_name = custom_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&folder_name);
+    let final_name = checked_name(resolved_name)?;
+
+    let id = next_layout_id();
+    let note_ids = claimed_notes(dir, &id);
+    let pins = vec![LayoutPin {
+        kind: "folder".to_string(),
+        path: trimmed_path.to_string(),
+        label: folder_name.clone(),
+    }];
+
+    let mut layout = capture(
+        &id,
+        &final_name,
+        file.layouts.len(),
+        settings,
+        note_ids,
+        "",
+        "",
+        "",
+        Vec::new(),
+        pins,
+    );
+    layout.slot = slot
+        .filter(|s| (1..=MAX_LAYOUTS as u8).contains(s))
+        .filter(|s| !file.layouts.iter().any(|l| l.slot == Some(*s)))
+        .or_else(|| first_free_slot(&file));
+    layout.icon = "⌘".to_string();
+    layout.switch_mode = "minimize_others".to_string();
+    layout.tracked_git_repo = Some(trimmed_path.to_string());
+    layout.auto_resume_agent = auto_resume_agent
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "terminal" | "claude" | "codex"));
+
     file.layouts.push(layout);
     save_layouts(dir, &file)?;
     Ok(file)
@@ -1208,6 +1298,7 @@ mod tests {
                 switch_mode: Some("minimize_others".into()),
                 tracked_git_repo: Some(r"C:\dev\veliq".into()),
                 auto_vibe: Some(true),
+                auto_resume_agent: Some("claude".into()),
             },
         )
         .unwrap();

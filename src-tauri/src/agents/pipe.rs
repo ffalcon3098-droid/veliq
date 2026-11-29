@@ -345,6 +345,33 @@ fn handle_pipe_client<F, R>(
                 data: None,
             },
         },
+        Ok(PipeRequest::SetStatus {
+            state,
+            workspace_path,
+            session_id,
+            label,
+            provider,
+        }) => match store.set_cli_status(
+            &state,
+            workspace_path.as_deref(),
+            session_id.as_deref(),
+            label.as_deref(),
+            provider.as_deref(),
+        ) {
+            Ok(snap) => {
+                on_snapshot(snap);
+                PipeResponse {
+                    ok: true,
+                    message: Some(format!("status={state}")),
+                    data: None,
+                }
+            }
+            Err(err) => PipeResponse {
+                ok: false,
+                message: Some(err),
+                data: None,
+            },
+        },
         Err(err) => PipeResponse {
             ok: false,
             message: Some(format!("Invalid pipe JSON: {err}")),

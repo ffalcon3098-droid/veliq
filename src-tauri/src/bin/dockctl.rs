@@ -379,7 +379,73 @@ fn main() {
     }
 
     let req: Option<Value> = match cmd {
-        "ping" | "status" => Some(json!({ "op": "ping" })),
+        "ping" => Some(json!({ "op": "ping" })),
+        "status" => match args.get(1).map(String::as_str) {
+            None => Some(json!({ "op": "ping" })),
+            Some("set") | Some("clear") => {
+                let is_clear = args[1] == "clear";
+                let state = if is_clear {
+                    "clear".to_string()
+                } else {
+                    args.get(2)
+                        .cloned()
+                        .unwrap_or_else(|| "working".to_string())
+                };
+                let mut workspace = std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string());
+                let mut session_id: Option<String> = None;
+                let mut label: Option<String> = None;
+                let mut provider: Option<String> = None;
+
+                let mut i = if is_clear { 2 } else { 3 };
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--workspace" | "-w" if i + 1 < args.len() => {
+                            workspace = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        "--session" | "-s" if i + 1 < args.len() => {
+                            session_id = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        "--label" | "-l" | "--task" | "-t" if i + 1 < args.len() => {
+                            label = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        "--provider" | "-p" if i + 1 < args.len() => {
+                            provider = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        other if !other.starts_with('-') && label.is_none() => {
+                            label = Some(other.to_string());
+                            i += 1;
+                        }
+                        _ => {
+                            i += 1;
+                        }
+                    }
+                }
+                Some(json!({
+                    "op": "set_status",
+                    "state": state,
+                    "workspace_path": workspace,
+                    "session_id": session_id,
+                    "label": label,
+                    "provider": provider
+                }))
+            }
+            Some(direct_state) => {
+                let workspace = std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string());
+                Some(json!({
+                    "op": "set_status",
+                    "state": direct_state,
+                    "workspace_path": workspace
+                }))
+            }
+        },
         "emit" => {
             let mut provider = "generic".to_string();
             let mut event_name: Option<String> = None;

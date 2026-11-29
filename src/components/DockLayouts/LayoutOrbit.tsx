@@ -48,11 +48,13 @@ import type {
   LayoutWindow,
   LayoutWindowPreview,
   MonitorInfo,
+  SpaceLiveMeta,
   StudioSurface,
   WindowInfo,
   WorkLayout,
   WorkLayoutFile,
 } from "../../types/dock";
+import { rollupStatusLabel } from "../../utils/spaceStatus";
 
 const RESUME_ID = "resume";
 const BLUEPRINT_STORAGE_KEY = "veliq.deskStudio.showBlueprint";
@@ -406,6 +408,8 @@ export const LayoutOrbit: React.FC = () => {
   const { t, lang } = useI18n();
   const isTr = lang === "tr";
   const [file, setFile] = useState<WorkLayoutFile | null>(null);
+  const [spacesMeta, setSpacesMeta] = useState<SpaceLiveMeta[]>([]);
+  const [newSpaceResumeAgent, setNewSpaceResumeAgent] = useState<string>("terminal");
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [previews, setPreviews] = useState<LayoutWindowPreview[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -494,19 +498,27 @@ export const LayoutOrbit: React.FC = () => {
     }
   }, []);
 
+  const spacesMetaMap = useMemo(() => {
+    const m = new Map<string, SpaceLiveMeta>();
+    for (const item of spacesMeta) m.set(item.layoutId, item);
+    return m;
+  }, [spacesMeta]);
+
   const refreshStudioData = useCallback(async () => {
     try {
-      const [ensured, mons, orig, isDirty] = await Promise.all([
+      const [ensured, mons, orig, isDirty, metaList] = await Promise.all([
         dockBridge.ensureResumeLayout().catch(() => dockBridge.listWorkLayouts()),
         dockBridge.getMonitors().catch(() => [] as MonitorInfo[]),
         dockBridge.layoutOrbitOrigin().catch(() => ({ x: 50, y: 100 })),
         dockBridge.workLayoutDrift().catch(() => false),
+        dockBridge.getSpacesMeta().catch(() => [] as SpaceLiveMeta[]),
       ]);
       if (!mountedRef.current) return;
       setFile(ensured);
       setMonitors(mons);
       setOrigin(orig);
       setDrift(isDirty);
+      setSpacesMeta(metaList);
       setSelectedId((prev) => {
         if (prev && ensured.layouts.some((l) => l.id === prev)) return prev;
         return ensured.activeId || ensured.layouts[0]?.id || "";
@@ -515,6 +527,39 @@ export const LayoutOrbit: React.FC = () => {
       if (mountedRef.current) setError(String(err));
     }
   }, []);
+
+  const handleCreateProjectSpace = useCallback(async () => {
+    if (busy) return;
+    setError("");
+    try {
+      const picked = await dockBridge.pickLayoutPaths("folder");
+      const folder = picked[0];
+      if (!folder) return;
+      setBusy(true);
+      const next = await dockBridge.createProjectSpace(
+        folder,
+        newName.trim() || undefined,
+        newSpaceResumeAgent === "none" ? undefined : newSpaceResumeAgent
+      );
+      if (!mountedRef.current) return;
+      setFile(next);
+      setCreating(false);
+      setNewName("");
+      const created = next.layouts[next.layouts.length - 1];
+      if (created) setSelectedId(created.id);
+      const metaList = await dockBridge.getSpacesMeta().catch(() => [] as SpaceLiveMeta[]);
+      if (mountedRef.current) setSpacesMeta(metaList);
+      setStatus(
+        isTr
+          ? `Proje alanı oluşturuldu: ${created?.name ?? ""}`
+          : `Created project space: ${created?.name ?? ""}`
+      );
+    } catch (err) {
+      if (mountedRef.current) setError(String(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }, [busy, isTr, newName, newSpaceResumeAgent]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1251,6 +1296,7 @@ export const LayoutOrbit: React.FC = () => {
           resumeLayout={resumeLayout}
           slotMap={slotMap}
           slotCount={slotCount}
+          spacesMetaMap={spacesMetaMap}
           t={t}
           onApply={(id) => void handleQuickApply(id)}
           onOverwrite={(id) => void handleOverwrite(id)}
@@ -1390,6 +1436,8 @@ export const LayoutOrbit: React.FC = () => {
                 const customGlyph = layout.icon?.trim();
                 const showCustomEmoji =
                   Boolean(customGlyph) && !/^[A-Za-z0-9⊞]$/.test(customGlyph!);
+                const meta = spacesMetaMap.get(layout.id);
+                const rollup = meta?.rollupStatus ?? "idle";
 
                 return (
                   <button
@@ -1404,7 +1452,13 @@ export const LayoutOrbit: React.FC = () => {
                       } as React.CSSProperties
                     }
                     title={
-                      isTr ? "Seç · Çift tıkla uygula" : "Select · Double-click to apply"
+                      rollup !== "idle"
+                        ? `${rollupStatusLabel(rollup, isTr)} · ${
+                            isTr ? "Çift tıkla uygula" : "Double-click to switch"
+                          }`
+                        : isTr
+                          ? "Seç · Çift tıkla uygula"
+                          : "Select · Double-click to apply"
                     }
                     onClick={() => {
                       setCreating(false);
@@ -1417,10 +1471,31 @@ export const LayoutOrbit: React.FC = () => {
                     </span>
                     <span className="desk-rail-info">
                       <strong>{layout.name}</strong>
-                      <small>{layout.windows.length}w</small>
+                      <small className="space-micro-strip">
+                        <span>{layout.windows.length}w</span>
+                        {meta?.gitBranch && (
+                          <span className="space-micro-git">
+                            {meta.gitBranch}
+                            {meta.gitDirty > 0 ? ` +${meta.gitDirty}` : ""}
+                          </span>
+                        )}
+                        {meta && meta.ports.length > 0 && (
+                          <span className="space-micro-port">:{meta.ports[0]}</span>
+                        )}
+                        {meta && meta.agentCount > 0 && (
+                          <span className="space-micro-agent">{meta.agentCount}a</span>
+                        )}
+                      </small>
                     </span>
-                    {isActive && (
-                      <span className="desk-live-dot" title={t("common.active")} />
+                    {rollup !== "idle" ? (
+                      <span
+                        className={`space-status-dot is-${rollup}`}
+                        title={rollupStatusLabel(rollup, isTr)}
+                      />
+                    ) : (
+                      isActive && (
+                        <span className="desk-live-dot" title={t("common.active")} />
+                      )
                     )}
                   </button>
                 );
@@ -1572,6 +1647,52 @@ export const LayoutOrbit: React.FC = () => {
                       ))}
                     </div>
                   )}
+                </div>
+
+                <div className="desk-create-box is-project-space">
+                  <label className="desk-field-label">
+                    <FolderOpen size={11} />{" "}
+                    {isTr
+                      ? "Klasör Odaklı Proje Alanı (Project Space)"
+                      : "Folder-Bound Project Space"}
+                  </label>
+                  <p className="space-create-hint">
+                    {isTr
+                      ? "Repo klasörünü seç; isim otomatik klasörden alınır, geçişte diğer pencereler küçültülür ve seçili ajan kaldığı yerden açılır."
+                      : "Pick a project folder — auto-named from the repo, isolates windows on switch, and resumes your preferred terminal/agent."}
+                  </p>
+                  <div className="desk-inline-form">
+                    <div className="desk-seg-row" role="radiogroup">
+                      {(
+                        [
+                          { id: "terminal", label: "Terminal" },
+                          { id: "claude", label: "Claude (--continue)" },
+                          { id: "codex", label: "Codex" },
+                          { id: "none", label: isTr ? "Sadece Klasör" : "Folder Only" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={newSpaceResumeAgent === opt.id ? "is-on" : ""}
+                          onClick={() => setNewSpaceResumeAgent(opt.id)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="desk-primary-btn"
+                      disabled={busy}
+                      onClick={() => void handleCreateProjectSpace()}
+                    >
+                      <FolderOpen size={13} />
+                      <span>
+                        {isTr ? "Klasör Seç & Space Oluştur" : "Pick Folder & Create Space"}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="desk-template-section">
@@ -2665,6 +2786,41 @@ export const LayoutOrbit: React.FC = () => {
                           >
                             <Check size={12} /> {isTr ? "Kaydet" : "Save"}
                           </button>
+                        </div>
+                      </div>
+
+                      <div className="desk-profile-row">
+                        <label className="desk-field-label">
+                          {isTr
+                            ? "Alana Geçerken Ajan / Terminal Devam Et (Resume)"
+                            : "Auto-Resume Agent / Terminal on Space Switch"}
+                        </label>
+                        <div className="desk-seg-row" role="radiogroup">
+                          {(
+                            [
+                              { id: "none", label: isTr ? "Kapalı" : "Off" },
+                              { id: "terminal", label: "Terminal" },
+                              { id: "claude", label: "Claude (--continue)" },
+                              { id: "codex", label: "Codex CLI" },
+                            ] as const
+                          ).map((opt) => {
+                            const currentVal = selected.autoResumeAgent || "none";
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={currentVal === opt.id ? "is-on" : ""}
+                                onClick={() =>
+                                  void patchProfile(
+                                    { autoResumeAgent: opt.id === "none" ? "" : opt.id },
+                                    `${isTr ? "Otomatik devam" : "Auto-resume"}: ${opt.label}`
+                                  )
+                                }
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

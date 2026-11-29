@@ -90,7 +90,15 @@ impl WindowRegistry {
     ) -> bool {
         let icons_added = !new_icons.is_empty();
         for (k, v) in new_icons {
-            self.icon_cache.entry(k).or_insert(v);
+            // Do not permanently cache `None` (window icons may appear after startup), and cap cache size.
+            if v.is_some() {
+                if self.icon_cache.len() >= 128 && !self.icon_cache.contains_key(&k) {
+                    if let Some(evict_k) = self.icon_cache.keys().next().cloned() {
+                        self.icon_cache.remove(&evict_k);
+                    }
+                }
+                self.icon_cache.insert(k, v);
+            }
         }
 
         let changed = icons_added || self.windows != scanned || self.active_hwnd != active_hwnd;
@@ -148,9 +156,14 @@ impl WindowRegistry {
             if let Some(wins) = grouped.remove(&norm) {
                 let first = &wins[0];
                 let is_active = wins.iter().any(|w| w.is_active);
+                let display_name = if !pinned.app_name.trim().is_empty() {
+                    pinned.app_name.clone()
+                } else {
+                    first.app_name.clone()
+                };
                 result.push(AppGroup {
                     app_key: norm,
-                    app_name: first.app_name.clone(),
+                    app_name: display_name,
                     exe_path: first.exe_path.clone(),
                     icon_data_url: icon,
                     windows: wins,

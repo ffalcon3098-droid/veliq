@@ -130,6 +130,12 @@ fn backup_file_if_exists(path: &Path) -> Result<(), String> {
 pub fn install_provider_hook(provider: &str) -> Result<Vec<ProviderHookStatus>, String> {
     let home = user_home();
     let cmd = resolve_dockctl_command();
+    if !Path::new(&cmd).is_file() {
+        return Err(
+            "dockctl.exe is not built beside veliq.exe yet — run `cargo build --bin dockctl` first so AI hooks won't block your IDE."
+                .to_string(),
+        );
+    }
     install_hook_in_home(&home, provider, &cmd)?;
     Ok(inspect_hooks_in_home(&home, &cmd))
 }

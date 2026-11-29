@@ -316,11 +316,10 @@ fn default_weather_city() -> String {
 fn default_enabled_widgets() -> Vec<String> {
     vec![
         "agents".to_string(),
-        "controls".to_string(),
-        "system".to_string(),
-        "weather".to_string(),
+        "pico_ai".to_string(),
         "media".to_string(),
-        "pomodoro".to_string(),
+        "system".to_string(),
+        "controls".to_string(),
         "notes".to_string(),
     ]
 }

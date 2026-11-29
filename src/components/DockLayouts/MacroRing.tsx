@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import type { TranslateFn } from "../../i18n/useI18n";
-import type { StudioSurface, WorkLayout } from "../../types/dock";
+import type { SpaceLiveMeta, StudioSurface, WorkLayout } from "../../types/dock";
 
 interface MacroRingProps {
   closing: boolean;
@@ -35,6 +35,7 @@ interface MacroRingProps {
   resumeLayout: WorkLayout | null;
   slotMap: Map<number, WorkLayout>;
   slotCount: number;
+  spacesMetaMap?: Map<string, SpaceLiveMeta>;
   t: TranslateFn;
   onApply: (id: string) => void;
   onOverwrite: (id: string) => void;
@@ -136,6 +137,7 @@ export const MacroRing: React.FC<MacroRingProps> = ({
   resumeLayout,
   slotMap,
   slotCount,
+  spacesMetaMap,
   t,
   onApply,
   onOverwrite,
@@ -438,6 +440,8 @@ export const MacroRing: React.FC<MacroRingProps> = ({
               node.kind === "resume"
                 ? t("ring.lastState")
                 : node.layout?.name || `Slot ${node.slotNum}`;
+            const nodeMeta = node.layout ? spacesMetaMap?.get(node.layout.id) : undefined;
+            const rollup = nodeMeta?.rollupStatus ?? "idle";
 
             return (
               <div
@@ -503,6 +507,13 @@ export const MacroRing: React.FC<MacroRingProps> = ({
                       <span className="macro-orb-glyph">
                         {renderOrbGlyph(node.layout, node.kind)}
                       </span>
+                      {rollup !== "idle" && (
+                        <span
+                          className={`space-status-dot is-${rollup} is-orb`}
+                          title={`${rollup}${nodeMeta?.gitBranch ? ` · ${nodeMeta.gitBranch}` : ""}`}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="macro-orb-title">{displayName}</span>
                       {!isDenseRing && renderMiniWireframe(node.layout, nodeColor)}
                       {isActive && (

@@ -280,10 +280,49 @@ pub fn canonical_app_key(exe_path: &str) -> String {
 }
 
 fn prettify_exe_name(stem: &str) -> String {
-    let mut chars = stem.chars();
-    match chars.next() {
-        None => "App".to_string(),
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+    match stem.to_lowercase().as_str() {
+        "msedge" => "Microsoft Edge".to_string(),
+        "chrome" => "Google Chrome".to_string(),
+        "brave" => "Brave".to_string(),
+        "firefox" => "Firefox".to_string(),
+        "opera" => "Opera".to_string(),
+        "explorer" => "File Explorer".to_string(),
+        "code" => "VS Code".to_string(),
+        "code - insiders" => "VS Code Insiders".to_string(),
+        "cursor" => "Cursor".to_string(),
+        "devenv" => "Visual Studio".to_string(),
+        "windowsterminal" | "wt" => "Terminal".to_string(),
+        "powershell" | "pwsh" => "PowerShell".to_string(),
+        "cmd" => "Command Prompt".to_string(),
+        "winword" => "Word".to_string(),
+        "excel" => "Excel".to_string(),
+        "powerpnt" => "PowerPoint".to_string(),
+        "olk" | "outlook" => "Outlook".to_string(),
+        "ms-teams" | "teams" => "Teams".to_string(),
+        "slack" => "Slack".to_string(),
+        "discord" => "Discord".to_string(),
+        "spotify" => "Spotify".to_string(),
+        "telegram" => "Telegram".to_string(),
+        "whatsapp" => "WhatsApp".to_string(),
+        "obs64" | "obs32" => "OBS Studio".to_string(),
+        "taskmgr" => "Task Manager".to_string(),
+        "notepad" => "Notepad".to_string(),
+        "notepad++" => "Notepad++".to_string(),
+        "mspaint" => "Paint".to_string(),
+        "snippingtool" => "Snipping Tool".to_string(),
+        "calc" | "calculatorapp" => "Calculator".to_string(),
+        "sldworks" => "SOLIDWORKS".to_string(),
+        "acad" => "AutoCAD".to_string(),
+        "blender" => "Blender".to_string(),
+        "steam" | "steamwebhelper" => "Steam".to_string(),
+        "vlc" => "VLC".to_string(),
+        _ => {
+            let mut chars = stem.chars();
+            match chars.next() {
+                None => "App".to_string(),
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        }
     }
 }
 

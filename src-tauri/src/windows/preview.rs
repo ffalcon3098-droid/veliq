@@ -1,12 +1,13 @@
 use image::imageops::FilterType;
 use image::ImageEncoder;
-use windows::Win32::Foundation::HWND;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{BOOL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY,
 };
-use windows::Win32::Foundation::BOOL;
-use windows::Win32::Graphics::Gdi::HDC;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsIconic, IsWindow, PW_RENDERFULLCONTENT,
 };
@@ -16,29 +17,76 @@ extern "system" {
     fn PrintWindow(hwnd: HWND, hdcblt: HDC, nflags: u32) -> BOOL;
 }
 
-const PREVIEW_LONG_EDGE: u32 = 280;
+const PREVIEW_LONG_EDGE: u32 = 320;
+const PREVIEW_CACHE_TTL: Duration = Duration::from_millis(2200);
+const PREVIEW_CACHE_MAX: usize = 24;
 
-/// Small PNG of a live window. Empty when the window is minimized or the capture is blank.
+struct CachedPreview {
+    bytes: Vec<u8>,
+    captured_at: Instant,
+}
+
+static PREVIEW_CACHE: OnceLock<Mutex<HashMap<isize, CachedPreview>>> = OnceLock::new();
+
+fn cache() -> &'static Mutex<HashMap<isize, CachedPreview>> {
+    PREVIEW_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Fast, cached JPEG/PNG preview of a live window.
+/// Returns a fresh cached frame within TTL, or last-known frame when minimized so thumbnails don't disappear.
 pub fn capture_window_png(hwnd_val: isize) -> Option<Vec<u8>> {
     let hwnd = HWND(hwnd_val as *mut _);
     unsafe {
-        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            if let Ok(mut guard) = cache().lock() {
+                guard.remove(&hwnd_val);
+            }
             return None;
         }
-        let mut rect = windows::Win32::Foundation::RECT::default();
+        let iconic = IsIconic(hwnd).as_bool();
+        if let Ok(guard) = cache().lock() {
+            if let Some(entry) = guard.get(&hwnd_val) {
+                if iconic || entry.captured_at.elapsed() < PREVIEW_CACHE_TTL {
+                    return Some(entry.bytes.clone());
+                }
+            }
+        }
+        if iconic {
+            return None;
+        }
+        let mut rect = RECT::default();
         if GetWindowRect(hwnd, &mut rect).is_err() {
             return None;
         }
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        if !(80..=3200).contains(&width) || !(60..=2200).contains(&height) {
+        // Support up to 8K / ultrawide monitors (previously capped at 3200x2200 which failed on 4K/3440p).
+        if !(80..=8192).contains(&width) || !(60..=4320).contains(&height) {
             return None;
         }
-        let pixels = grab_bgra(hwnd, width, height, true).or_else(|| grab_bgra(hwnd, width, height, false))?;
-        if frame_is_blank(&pixels) {
-            return None;
+        let pixels = grab_bgra(hwnd, width, height, true)
+            .filter(|p| !frame_is_blank(p))
+            .or_else(|| grab_bgra(hwnd, width, height, false).filter(|p| !frame_is_blank(p)))?;
+        let encoded = encode_preview(pixels, width as u32, height as u32)?;
+        if let Ok(mut guard) = cache().lock() {
+            if guard.len() >= PREVIEW_CACHE_MAX && !guard.contains_key(&hwnd_val) {
+                if let Some(oldest_k) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.captured_at)
+                    .map(|(k, _)| *k)
+                {
+                    guard.remove(&oldest_k);
+                }
+            }
+            guard.insert(
+                hwnd_val,
+                CachedPreview {
+                    bytes: encoded.clone(),
+                    captured_at: Instant::now(),
+                },
+            );
         }
-        encode_preview(&pixels, width as u32, height as u32)
+        Some(encoded)
     }
 }
 
@@ -106,11 +154,11 @@ unsafe fn grab_bgra(hwnd: HWND, width: i32, height: i32, print: bool) -> Option<
 
 fn frame_is_blank(pixels: &[u8]) -> bool {
     let mut seen = 0u8;
-    for chunk in pixels.chunks_exact(4).step_by(24) {
+    for chunk in pixels.chunks_exact(4).step_by(32) {
         let luma = chunk[0].max(chunk[1]).max(chunk[2]);
-        if luma > 18 {
+        if luma > 10 {
             seen = seen.saturating_add(1);
-            if seen > 6 {
+            if seen > 4 {
                 return false;
             }
         }
@@ -118,16 +166,24 @@ fn frame_is_blank(pixels: &[u8]) -> bool {
     true
 }
 
-fn encode_preview(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
-    let image = image::RgbaImage::from_raw(width, height, pixels.to_vec())?;
+fn encode_preview(pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    // Move `pixels` directly into RgbaImage without cloning (halves peak RAM during capture).
+    let image = image::RgbaImage::from_raw(width, height, pixels)?;
     let long = width.max(height).max(1);
     let scale = (PREVIEW_LONG_EDGE as f32 / long as f32).min(1.0);
     let target_w = ((width as f32 * scale).round() as u32).max(1);
     let target_h = ((height as f32 * scale).round() as u32).max(1);
     let small = image::imageops::resize(&image, target_w, target_h, FilterType::Triangle);
-    let mut png = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(small.as_raw(), target_w, target_h, image::ExtendedColorType::Rgba8)
+    // Convert RGBA -> RGB and encode as fast JPEG (5-10x faster and 4x smaller than PNG).
+    let mut rgb = Vec::with_capacity((target_w * target_h * 3) as usize);
+    for px in small.as_raw().chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut jpg = Vec::with_capacity(16 * 1024);
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 82)
+        .write_image(&rgb, target_w, target_h, image::ExtendedColorType::Rgb8)
         .ok()?;
-    Some(png)
+    Some(jpg)
 }

@@ -227,11 +227,32 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
             let state_for_tracker = Arc::clone(&state);
+            let comp_for_tracker = Arc::clone(&companion_mgr);
+            let last_focused_hwnd = Arc::new(std::sync::atomic::AtomicIsize::new(0));
 
             let tracker = WindowTracker::start(registry, exclude_pid, move || {
                 state_for_tracker.sync_dock_window(&app_handle);
                 let snapshot = state_for_tracker.build_snapshot();
                 emit_windows_updated(&app_handle, &snapshot);
+
+                // Focus-to-Clear: focusing a project's window automatically clears its green "done" badge.
+                if let Some(active) = snapshot
+                    .apps
+                    .iter()
+                    .flat_map(|app| app.windows.iter())
+                    .find(|w| w.is_active)
+                {
+                    let prev = last_focused_hwnd.swap(active.hwnd, Ordering::Relaxed);
+                    if prev != active.hwnd && active.pid != state_for_tracker.exclude_pid {
+                        if let Ok(Some(agent_snap)) = state_for_tracker
+                            .agent_store
+                            .acknowledge_done_for_window(&active.title, &active.exe_path)
+                        {
+                            emit_agents_updated(&app_handle, &agent_snap);
+                            comp_for_tracker.broadcast_agents_changed();
+                        }
+                    }
+                }
             });
 
             {
@@ -333,7 +354,7 @@ pub fn run() {
                                 needs_sync = true;
                             }
                             if cur_tray != 0
-                                && ticks % 4 == 0
+                                && ticks % 40 == 0
                                 && !TaskbarIntegrationController::is_windows_taskbar_auto_hide()
                             {
                                 needs_sync = true;
@@ -356,10 +377,7 @@ pub fn run() {
                                 .any_fullscreen_active
                                 .store(covered, Ordering::Relaxed);
                             if hide_on_fullscreen {
-                                let previous = cursor_state
-                                    .is_fullscreen_hidden
-                                    .load(Ordering::Relaxed);
-                                if fs_mask != last_fullscreen_mask || covered != previous {
+                                if fs_mask != last_fullscreen_mask {
                                     last_fullscreen_mask = fs_mask;
                                     needs_sync = true;
                                 }
@@ -511,12 +529,14 @@ pub fn run() {
                             continue;
                         }
 
-                        let (sys_enabled, weather_enabled, gh_enabled, ports_enabled, git_enabled, docker_enabled, logs_enabled, city, gh_user, tracked_repo, tracked_log) = widget_state
+                        let (sys_enabled, media_enabled, agents_enabled, weather_enabled, gh_enabled, ports_enabled, git_enabled, docker_enabled, logs_enabled, city, gh_user, tracked_repo, tracked_log) = widget_state
                             .settings
                             .read()
                             .map(|s| {
                                 (
                                     s.enabled_widgets.iter().any(|w| w == "system"),
+                                    s.enabled_widgets.iter().any(|w| w == "media"),
+                                    s.enabled_widgets.iter().any(|w| w == "agents"),
                                     s.enabled_widgets.iter().any(|w| w == "weather"),
                                     s.enabled_widgets.iter().any(|w| w == "github"),
                                     s.enabled_widgets.iter().any(|w| w == "ports"),
@@ -529,7 +549,7 @@ pub fn run() {
                                     s.tracked_log_file.clone(),
                                 )
                             })
-                            .unwrap_or((false, false, false, false, false, false, false, "Istanbul".to_string(), String::new(), String::new(), String::new()));
+                            .unwrap_or((false, false, false, false, false, false, false, false, false, "Istanbul".to_string(), String::new(), String::new(), String::new()));
 
                         let edge_open = widget_state
                             .dock_state
@@ -545,7 +565,7 @@ pub fn run() {
                             }
                             changed = true;
                         }
-                        if tick % 2 == 0 {
+                        if media_enabled && tick % 2 == 0 {
                             let media = crate::widgets::media::read_media_session();
                             if let Ok(mut guard) = widget_state.telemetry.write() {
                                 guard.media = media;
@@ -678,8 +698,8 @@ pub fn run() {
                             emit_widgets_updated(&widget_app, &snap);
                         }
 
-                        // Every ~3s (2 ticks), sync live discovered AI processes/windows (Grok, Antigravity, Cursor, Codex, Claude)
-                        if tick % 2 == 0 {
+                        // Every ~3s (2 ticks), sync live discovered AI processes/windows only when Agents widget or Edge Panel is active
+                        if (agents_enabled || edge_open) && tick % 2 == 0 {
                             let wins = widget_state
                                 .registry
                                 .read()
@@ -891,6 +911,7 @@ pub fn run() {
             commands::record_focus_session,
             commands::toggle_agent_center,
             commands::get_agent_center_open,
+            commands::set_agent_center_detached,
             commands::kill_dev_port,
             commands::trigger_git_checkpoint,
             commands::refresh_dev_telemetry,
@@ -963,6 +984,28 @@ pub fn run() {
             commands::remove_layout_pin,
             commands::work_layout_drift,
             commands::toggle_layout_orbit,
+            commands::local_ai_status,
+            commands::local_ai_quick_assist,
+            commands::local_ai_docs_search,
+            commands::local_ai_voice_speak,
+            commands::local_ai_voice_transcribe,
+            commands::local_ai_docs_upload,
+            commands::local_ai_docs_analyze,
+            commands::local_ai_docs_convert,
+            commands::local_ai_warmup,
+            commands::local_ai_chat_stream,
+            commands::local_ai_chat_cancel,
+            commands::local_ai_models,
+            commands::local_ai_switch_model,
+            commands::local_ai_control,
+            commands::local_ai_docs_list,
+            commands::local_ai_docs_delete,
+            commands::local_ai_desktop_context,
+            commands::local_ai_ecosystem_status,
+            commands::local_ai_ecosystem_control,
+            commands::create_project_space,
+            commands::get_spaces_meta,
+            commands::acknowledge_space_done,
             commands::set_layout_orbit_studio,
             commands::layout_orbit_origin,
             commands::finish_layout_orbit,

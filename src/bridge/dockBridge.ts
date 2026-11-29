@@ -28,6 +28,7 @@ import type {
   ProviderHookStatus,
   QuickNote,
   RecentClipsSnapshot,
+  SpaceLiveMeta,
   TaskbarStateInfo,
   WallpaperAccentInfo,
   WatchdogSnapshotResult,
@@ -49,6 +50,116 @@ const EVENT_SNIPPETS_UPDATED = "dock://snippets-updated";
 const EVENT_HOOKS_UPDATED = "dock://hooks-updated";
 const EVENT_COMPANION_UPDATED = "dock://companion-updated";
 const EVENT_WORK_LAYOUT = "dock://work-layout";
+
+export interface LocalServiceState {
+  online: boolean;
+  detail: string;
+  url: string;
+}
+
+export interface LocalAiStatusSnapshot {
+  picocode: LocalServiceState;
+  picovoice: LocalServiceState;
+  picodocs: LocalServiceState;
+}
+
+export interface QuickAssistResponse {
+  answer: string;
+  model: string;
+  preset: string;
+  elapsedMs: number;
+}
+
+export interface DocsSearchHit {
+  docName: string;
+  page: number;
+  snippet: string;
+  score: number;
+}
+
+export interface VoiceSpeakResponse {
+  wavFile: string;
+  audioUrl: string;
+  sizeBytes: number;
+}
+
+export interface VoiceTranscribeResponse {
+  text: string;
+  summary: string;
+  txtFile: string;
+  srtFile: string;
+}
+
+export interface DocsUploadResponse {
+  docId: number;
+  name: string;
+  chunks: number;
+  pages: number;
+  words: number;
+  readMinutes: number;
+  topKeywords: string[];
+  headings: string[];
+}
+
+export interface DocsConvertResponse {
+  outputName: string;
+  downloadUrl: string;
+  sizeBytes: number;
+}
+
+export interface InstalledLocalModel {
+  id: string;
+  label: string;
+  sizeGb: number;
+  installed: boolean;
+  active: boolean;
+  arch: string;
+}
+
+export interface DocsLibraryItem {
+  id: number;
+  name: string;
+  pages: number;
+  words: number;
+  chunks: number;
+}
+
+export interface ChatStreamDeltaEvent {
+  requestId: string;
+  threadId: string;
+  delta: string;
+  done: boolean;
+  cancelled: boolean;
+  model: string;
+  elapsedMs: number;
+}
+
+export interface DesktopAiContext {
+  clipboardText: string;
+  clipboardPreview: string;
+  clipboardChars: number;
+  activeAppName: string;
+  activeWindowTitle: string;
+  workspacePath: string;
+  projectName: string;
+  gitBranch?: string | null;
+  gitDirty: number;
+  gitSummary: string;
+  activePorts: number[];
+  agentSummary: string;
+}
+
+export interface EcosystemAppStatus {
+  id: string;
+  name: string;
+  tagline: string;
+  port: number;
+  url: string;
+  installed: boolean;
+  online: boolean;
+  detail: string;
+  repoUrl: string;
+}
 
 export const dockBridge = {
   getSnapshot(): Promise<DockSnapshot> {
@@ -148,9 +259,17 @@ export const dockBridge = {
   openPanel(
     kind: PanelState["kind"],
     popoverId: string | null = null,
-    contextAppKey: string | null = null
+    contextAppKey: string | null = null,
+    anchorX: number | null = null,
+    anchorY: number | null = null
   ): Promise<void> {
-    return invoke<void>("open_panel", { kind, popoverId, contextAppKey });
+    return invoke<void>("open_panel", {
+      kind,
+      popoverId,
+      contextAppKey,
+      anchorX,
+      anchorY,
+    });
   },
 
   getWidgetTelemetry(): Promise<WidgetTelemetrySnapshot> {
@@ -681,6 +800,34 @@ export const dockBridge = {
     return invoke<WorkLayoutFile>("create_template_work_layout", { preset });
   },
 
+  createProjectSpace(
+    folderPath: string,
+    customName?: string,
+    autoResumeAgent?: string,
+    slot?: number
+  ): Promise<WorkLayoutFile> {
+    return invoke<WorkLayoutFile>("create_project_space", {
+      folderPath,
+      customName: customName ?? null,
+      autoResumeAgent: autoResumeAgent ?? null,
+      slot: slot ?? null,
+    });
+  },
+
+  getSpacesMeta(): Promise<SpaceLiveMeta[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<SpaceLiveMeta[]>("get_spaces_meta");
+  },
+
+  acknowledgeSpaceDone(workspacePath: string): Promise<boolean> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(false);
+    }
+    return invoke<boolean>("acknowledge_space_done", { workspacePath });
+  },
+
   addLiveWindowToLayout(id: string, hwnd: number): Promise<WorkLayoutFile> {
     return invoke<WorkLayoutFile>("add_live_window_to_layout", { id, hwnd });
   },
@@ -757,6 +904,198 @@ export const dockBridge = {
         handler(event.payload);
       }
     );
+  },
+
+  localAiStatus(): Promise<LocalAiStatusSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        picocode: { online: false, detail: "browser preview", url: "http://127.0.0.1:8080/v1" },
+        picovoice: { online: false, detail: "browser preview", url: "http://127.0.0.1:7880" },
+        picodocs: { online: false, detail: "browser preview", url: "http://127.0.0.1:7890" },
+      });
+    }
+    return invoke<LocalAiStatusSnapshot>("local_ai_status");
+  },
+
+  localAiQuickAssist(
+    prompt: string,
+    preset: string,
+    context = "",
+    history: Array<{ role: "user" | "assistant"; content: string }> = []
+  ): Promise<QuickAssistResponse> {
+    return invoke<QuickAssistResponse>("local_ai_quick_assist", {
+      prompt,
+      preset,
+      context,
+      history,
+    });
+  },
+
+  localAiDocsSearch(query: string, topK = 5): Promise<DocsSearchHit[]> {
+    return invoke<DocsSearchHit[]>("local_ai_docs_search", { query, topK });
+  },
+
+  localAiVoiceSpeak(
+    text: string,
+    voice = "tr-dfki",
+    speed = 1.0
+  ): Promise<VoiceSpeakResponse> {
+    return invoke<VoiceSpeakResponse>("local_ai_voice_speak", {
+      text,
+      voice,
+      speed,
+    });
+  },
+
+  localAiVoiceTranscribe(
+    filename: string,
+    dataB64: string,
+    language = "tr",
+    summarize = false
+  ): Promise<VoiceTranscribeResponse> {
+    return invoke<VoiceTranscribeResponse>("local_ai_voice_transcribe", {
+      filename,
+      dataB64,
+      language,
+      summarize,
+    });
+  },
+
+  localAiDocsUpload(filename: string, dataB64: string): Promise<DocsUploadResponse> {
+    return invoke<DocsUploadResponse>("local_ai_docs_upload", { filename, dataB64 });
+  },
+
+  localAiDocsAnalyze(docId: number, mode = "brief"): Promise<QuickAssistResponse> {
+    return invoke<QuickAssistResponse>("local_ai_docs_analyze", { docId, mode });
+  },
+
+  localAiDocsConvert(
+    docId: number,
+    format = "docx",
+    aiSummary = ""
+  ): Promise<DocsConvertResponse> {
+    return invoke<DocsConvertResponse>("local_ai_docs_convert", {
+      docId,
+      format,
+      aiSummary,
+    });
+  },
+
+  localAiDocsList(): Promise<DocsLibraryItem[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<DocsLibraryItem[]>("local_ai_docs_list");
+  },
+
+  localAiDocsDelete(docId: number): Promise<void> {
+    return invoke<void>("local_ai_docs_delete", { docId });
+  },
+
+  localAiWarmup(
+    service: "picocode" | "picodocs" | "picovoice" | "all" = "picocode"
+  ): Promise<LocalAiStatusSnapshot> {
+    return invoke<LocalAiStatusSnapshot>("local_ai_warmup", { service });
+  },
+
+  localAiChatStream(params: {
+    requestId: string;
+    threadId: string;
+    prompt: string;
+    preset: string;
+    context?: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    attachedDocName?: string | null;
+  }): Promise<QuickAssistResponse> {
+    return invoke<QuickAssistResponse>("local_ai_chat_stream", {
+      requestId: params.requestId,
+      threadId: params.threadId,
+      prompt: params.prompt,
+      preset: params.preset,
+      context: params.context ?? "",
+      history: params.history ?? [],
+      attachedDocName: params.attachedDocName ?? null,
+    });
+  },
+
+  localAiChatCancel(requestId: string): Promise<void> {
+    return invoke<void>("local_ai_chat_cancel", { requestId });
+  },
+
+  onPicoChatDelta(
+    handler: (ev: ChatStreamDeltaEvent) => void
+  ): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
+    return listen<ChatStreamDeltaEvent>("pico://chat-delta", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  localAiModels(): Promise<InstalledLocalModel[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<InstalledLocalModel[]>("local_ai_models");
+  },
+
+  localAiSwitchModel(modelId: string): Promise<LocalAiStatusSnapshot> {
+    return invoke<LocalAiStatusSnapshot>("local_ai_switch_model", { modelId });
+  },
+
+  localAiControl(
+    service: "picocode" | "picodocs" | "picovoice" | "all",
+    action: "start" | "stop" | "restart"
+  ): Promise<LocalAiStatusSnapshot> {
+    return invoke<LocalAiStatusSnapshot>("local_ai_control", {
+      service,
+      action,
+    });
+  },
+
+  localAiDesktopContext(): Promise<DesktopAiContext> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        clipboardText: "",
+        clipboardPreview: "",
+        clipboardChars: 0,
+        activeAppName: "",
+        activeWindowTitle: "",
+        workspacePath: "",
+        projectName: "",
+        gitBranch: null,
+        gitDirty: 0,
+        gitSummary: "",
+        activePorts: [],
+        agentSummary: "",
+      });
+    }
+    return invoke<DesktopAiContext>("local_ai_desktop_context");
+  },
+
+  localAiEcosystemStatus(): Promise<EcosystemAppStatus[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<EcosystemAppStatus[]>("local_ai_ecosystem_status");
+  },
+
+  localAiEcosystemControl(
+    appId: string,
+    action: "start" | "stop"
+  ): Promise<EcosystemAppStatus[]> {
+    return invoke<EcosystemAppStatus[]>("local_ai_ecosystem_control", {
+      appId,
+      action,
+    });
+  },
+
+  setAgentCenterDetached(detached: boolean): Promise<void> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve();
+    }
+    return invoke<void>("set_agent_center_detached", { detached });
   },
 
   onWorkLayout(handler: (notice: WorkLayoutNotice) => void): Promise<UnlistenFn> {

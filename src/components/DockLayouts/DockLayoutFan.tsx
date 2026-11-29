@@ -139,8 +139,8 @@ export const DockLayoutFan: React.FC = () => {
     normalizedRaw === "last state" ||
     normalizedRaw === "work layouts";
   const shortName = isDefaultResumeLabel
-    ? t("dockFan.workLayouts")
-    : rawName || t("dockFan.workLayouts");
+    ? "Layouts"
+    : rawName || "Layouts";
 
   return (
     <div className="layout-fan">

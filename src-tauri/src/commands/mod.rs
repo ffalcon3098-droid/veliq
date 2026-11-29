@@ -344,7 +344,7 @@ pub async fn capture_window_preview(
         use base64::Engine as _;
         crate::windows::preview::capture_window_png(hwnd).map(|bytes| {
             format!(
-                "data:image/png;base64,{}",
+                "data:image/jpeg;base64,{}",
                 base64::engine::general_purpose::STANDARD.encode(bytes)
             )
         })
@@ -645,6 +645,8 @@ pub fn open_panel(
     kind: String,
     popover_id: Option<String>,
     context_app_key: Option<String>,
+    anchor_x: Option<i32>,
+    anchor_y: Option<i32>,
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
@@ -717,13 +719,19 @@ pub fn open_panel(
                         Some("sys_hover_cpu" | "sys_hover_ram")
                     ));
             if next.kind == "dock-menu" || next.kind == "context" || is_hover {
-                let mut pt = windows::Win32::Foundation::POINT::default();
-                let ok = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt).is_ok()
-                };
-                if ok {
-                    ds.panel_anchor_x = Some(pt.x);
-                    ds.panel_anchor_y = Some(pt.y);
+                if let (Some(ax), Some(ay)) = (anchor_x, anchor_y) {
+                    let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
+                    ds.panel_anchor_x = Some((ax as f64 * scale).round() as i32);
+                    ds.panel_anchor_y = Some((ay as f64 * scale).round() as i32);
+                } else {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let ok = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt).is_ok()
+                    };
+                    if ok {
+                        ds.panel_anchor_x = Some(pt.x);
+                        ds.panel_anchor_y = Some(pt.y);
+                    }
                 }
             } else {
                 ds.panel_anchor_x = None;
@@ -1338,6 +1346,9 @@ pub fn toggle_agent_center(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let target = open.unwrap_or(!ds.agent_center_open);
         ds.agent_center_open = target;
+        if !target {
+            ds.agent_center_detached = false;
+        }
         ds.agent_center_opened_at = if target {
             Some(std::time::Instant::now())
         } else {
@@ -1369,6 +1380,20 @@ pub fn get_agent_center_open(state: State<'_, Arc<AppState>>) -> bool {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .agent_center_open
+}
+
+#[tauri::command]
+pub fn set_agent_center_detached(
+    detached: bool,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) {
+    if let Ok(mut ds) = state.dock_state.lock() {
+        ds.agent_center_detached = detached;
+    }
+    if !detached {
+        state.sync_dock_window(&app);
+    }
 }
 
 #[tauri::command]
@@ -1739,11 +1764,12 @@ pub fn close_hover_panel_if_outside(app: AppHandle, state: State<'_, Arc<AppStat
         .lock()
         .ok()
         .and_then(|mut ds| {
-            let still_hover = ds.panel_state.kind == "popover"
-                && matches!(
-                    ds.panel_state.popover_id.as_deref(),
-                    Some("sys_hover_cpu" | "sys_hover_ram")
-                );
+            let still_hover = ds.panel_state.kind == "app-preview"
+                || (ds.panel_state.kind == "popover"
+                    && matches!(
+                        ds.panel_state.popover_id.as_deref(),
+                        Some("sys_hover_cpu" | "sys_hover_ram")
+                    ));
             if !still_hover {
                 return None;
             }
@@ -2977,6 +3003,25 @@ pub async fn apply_work_layout(
             let _ = activation::activate_window(hwnd);
         }
         let opened = open_layout_pins(&state_arc, &layout.pins, 8u32.saturating_sub(launched));
+
+        // Focus-to-Clear & Resume-Aware Agent/Terminal Restore for Project Spaces
+        if let Some(repo_dir) = layout
+            .tracked_git_repo
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Ok(Some(agent_snap)) = state_arc
+                .agent_store
+                .acknowledge_done_for_workspace(repo_dir)
+            {
+                crate::events::emit_agents_updated(&app, &agent_snap);
+            }
+            if let Some(resume_kind) = layout.auto_resume_agent.as_deref() {
+                maybe_resume_space_agent(&state_arc, repo_dir, resume_kind);
+            }
+        }
+
         tracing::info!(
             id = %layout.id,
             placed,
@@ -3436,6 +3481,609 @@ pub async fn copy_clip_image_to_clipboard(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || copy_image_file_to_clipboard(&path))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn local_ai_status() -> crate::integrations::local_ai::LocalAiStatusSnapshot {
+    tokio::task::spawn_blocking(crate::integrations::local_ai::probe_local_ai_status)
+        .await
+        .unwrap_or_else(|_| crate::integrations::local_ai::LocalAiStatusSnapshot {
+            picocode: crate::integrations::local_ai::LocalServiceState {
+                online: false,
+                detail: "offline".to_string(),
+                url: "http://127.0.0.1:8080/v1".to_string(),
+            },
+            picovoice: crate::integrations::local_ai::LocalServiceState {
+                online: false,
+                detail: "offline".to_string(),
+                url: "http://127.0.0.1:7880".to_string(),
+            },
+            picodocs: crate::integrations::local_ai::LocalServiceState {
+                online: false,
+                detail: "offline".to_string(),
+                url: "http://127.0.0.1:7890".to_string(),
+            },
+        })
+}
+
+#[tauri::command]
+pub async fn local_ai_quick_assist(
+    prompt: String,
+    preset: String,
+    context: String,
+    history: Option<Vec<crate::integrations::local_ai::ChatTurn>>,
+) -> Result<crate::integrations::local_ai::QuickAssistResponse, String> {
+    let hist = history.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::run_quick_assist(&prompt, &preset, &context, &hist)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_search(
+    query: String,
+    top_k: Option<usize>,
+) -> Result<Vec<crate::integrations::local_ai::DocsSearchHit>, String> {
+    let k = top_k.unwrap_or(5);
+    tokio::task::spawn_blocking(move || crate::integrations::local_ai::search_picodocs(&query, k))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_voice_speak(
+    text: String,
+    voice: String,
+    speed: Option<f32>,
+) -> Result<crate::integrations::local_ai::VoiceSpeakResponse, String> {
+    let spd = speed.unwrap_or(1.0);
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::speak_via_picovoice(&text, &voice, spd)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_voice_transcribe(
+    filename: String,
+    data_b64: String,
+    language: String,
+    summarize: bool,
+) -> Result<crate::integrations::local_ai::VoiceTranscribeResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::transcribe_via_picovoice(
+            &filename, &data_b64, &language, summarize,
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_upload(
+    filename: String,
+    data_b64: String,
+) -> Result<crate::integrations::local_ai::DocsUploadResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::upload_doc_to_picodocs(&filename, &data_b64)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_analyze(
+    doc_id: i64,
+    mode: String,
+) -> Result<crate::integrations::local_ai::QuickAssistResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::analyze_doc_in_picodocs(doc_id, &mode)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_convert(
+    doc_id: i64,
+    format: String,
+    ai_summary: String,
+) -> Result<crate::integrations::local_ai::DocsConvertResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::convert_doc_in_picodocs(doc_id, &format, &ai_summary)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_warmup(
+    service: String,
+) -> Result<crate::integrations::local_ai::LocalAiStatusSnapshot, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::warmup_local_service(&service)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_chat_stream(
+    app: AppHandle,
+    request_id: String,
+    thread_id: String,
+    prompt: String,
+    preset: String,
+    context: String,
+    history: Option<Vec<crate::integrations::local_ai::ChatTurn>>,
+    attached_doc_name: Option<String>,
+) -> Result<crate::integrations::local_ai::QuickAssistResponse, String> {
+    let hist = history.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::run_quick_assist_stream(
+            &app,
+            &request_id,
+            &thread_id,
+            &prompt,
+            &preset,
+            &context,
+            &hist,
+            attached_doc_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub fn local_ai_chat_cancel(request_id: String) {
+    crate::integrations::local_ai::cancel_chat_stream(&request_id);
+}
+
+#[tauri::command]
+pub async fn local_ai_models() -> Vec<crate::integrations::local_ai::InstalledLocalModel> {
+    tokio::task::spawn_blocking(crate::integrations::local_ai::list_installed_models)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn local_ai_switch_model(
+    model_id: String,
+) -> Result<crate::integrations::local_ai::LocalAiStatusSnapshot, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::switch_picocode_model(&model_id)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_control(
+    service: String,
+    action: String,
+) -> Result<crate::integrations::local_ai::LocalAiStatusSnapshot, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::control_local_service(&service, &action)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_list() -> Result<Vec<crate::integrations::local_ai::DocsLibraryItem>, String> {
+    tokio::task::spawn_blocking(crate::integrations::local_ai::list_picodocs_documents)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceLiveMeta {
+    pub layout_id: String,
+    pub workspace_path: String,
+    pub git_branch: Option<String>,
+    pub git_dirty: usize,
+    pub ports: Vec<u16>,
+    pub agent_count: usize,
+    pub rollup_status: String,
+    pub waiting_count: usize,
+    pub working_count: usize,
+    pub done_count: usize,
+    pub custom_meta: std::collections::HashMap<String, String>,
+}
+
+fn norm_space_path(p: &str) -> String {
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn maybe_resume_space_agent(state: &Arc<AppState>, folder: &str, kind: &str) {
+    let dir = std::path::Path::new(folder);
+    if !dir.is_dir() {
+        return;
+    }
+    let norm_target = norm_space_path(folder);
+    let already_live = state
+        .agent_store
+        .snapshot()
+        .ok()
+        .map(|snap| {
+            snap.sessions.iter().any(|s| {
+                s.status != crate::agents::model::AgentStatus::Disconnected
+                    && s.workspace_path
+                        .as_deref()
+                        .map(norm_space_path)
+                        .is_some_and(|w| w == norm_target)
+            })
+        })
+        .unwrap_or(false);
+    if already_live && kind != "terminal" {
+        return;
+    }
+
+    let folder_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Space".to_string());
+
+    let wt_res = match kind {
+        "claude" => std::process::Command::new("wt.exe")
+            .args([
+                "-w",
+                "0",
+                "nt",
+                "--title",
+                &format!("{folder_name} · Claude"),
+                "-d",
+                folder,
+                "cmd",
+                "/k",
+                "claude --continue || claude",
+            ])
+            .spawn(),
+        "codex" => std::process::Command::new("wt.exe")
+            .args([
+                "-w",
+                "0",
+                "nt",
+                "--title",
+                &format!("{folder_name} · Codex"),
+                "-d",
+                folder,
+                "cmd",
+                "/k",
+                "codex",
+            ])
+            .spawn(),
+        _ => std::process::Command::new("wt.exe")
+            .args(["-w", "0", "nt", "--title", &folder_name, "-d", folder])
+            .spawn(),
+    };
+
+    if wt_res.is_err() {
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/c", "start", "", "/D", folder, "cmd.exe"])
+            .spawn();
+    }
+}
+
+#[tauri::command]
+pub async fn create_project_space(
+    folder_path: String,
+    custom_name: Option<String>,
+    auto_resume_agent: Option<String>,
+    slot: Option<u8>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WorkLayoutFile, String> {
+    let state_arc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = state_arc
+            .settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let file = crate::settings::layouts::create_project_space(
+            &state_arc.app_data_dir,
+            &settings,
+            &folder_path,
+            custom_name.as_deref(),
+            auto_resume_agent.as_deref(),
+            slot,
+        )?;
+        publish_work_layout(&app, &file);
+        Ok(file)
+    })
+    .await
+    .map_err(|err| format!("Proje alanı oluşturma hatası: {err}"))?
+}
+
+#[tauri::command]
+pub async fn get_spaces_meta(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SpaceLiveMeta>, String> {
+    let state_arc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = state_arc
+            .settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let file = load_layouts(&state_arc.app_data_dir, &settings);
+        let agent_snap = state_arc.agent_store.snapshot().unwrap_or_default();
+        let active_ports: Vec<(u16, String)> = state_arc
+            .telemetry
+            .read()
+            .ok()
+            .map(|t| {
+                t.ports
+                    .ports
+                    .iter()
+                    .map(|p| (p.port, p.process_name.to_ascii_lowercase()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut out = Vec::with_capacity(file.layouts.len());
+        for layout in &file.layouts {
+            let ws = layout
+                .tracked_git_repo
+                .clone()
+                .unwrap_or_default();
+            let ws_norm = norm_space_path(&ws);
+
+            let (git_branch, git_dirty) = if !ws.trim().is_empty() {
+                let g = crate::widgets::git::probe_git_workspace(&ws);
+                if g.is_git_repo {
+                    (Some(g.branch), g.dirty_count)
+                } else {
+                    (None, 0)
+                }
+            } else {
+                (None, 0)
+            };
+
+            let mut waiting_count = 0usize;
+            let mut working_count = 0usize;
+            let mut done_count = 0usize;
+            let mut error_count = 0usize;
+            let mut agent_count = 0usize;
+
+            if !ws_norm.is_empty() {
+                for s in &agent_snap.sessions {
+                    if s.status == crate::agents::model::AgentStatus::Disconnected {
+                        continue;
+                    }
+                    let matches = s
+                        .workspace_path
+                        .as_deref()
+                        .map(norm_space_path)
+                        .is_some_and(|w| w == ws_norm);
+                    if matches {
+                        agent_count += 1;
+                        match s.status {
+                            crate::agents::model::AgentStatus::NeedsApproval => waiting_count += 1,
+                            crate::agents::model::AgentStatus::Error => error_count += 1,
+                            crate::agents::model::AgentStatus::Working => working_count += 1,
+                            crate::agents::model::AgentStatus::Done => done_count += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            let rollup_status = if waiting_count > 0 {
+                "needs_approval"
+            } else if error_count > 0 {
+                "error"
+            } else if working_count > 0 {
+                "working"
+            } else if done_count > 0 {
+                "done"
+            } else {
+                "idle"
+            }
+            .to_string();
+
+            // Surface up to 3 active dev ports on active/repo spaces
+            let ports: Vec<u16> = if !ws_norm.is_empty() && file.active_id == layout.id {
+                active_ports.iter().take(3).map(|(p, _)| *p).collect()
+            } else {
+                Vec::new()
+            };
+
+            out.push(SpaceLiveMeta {
+                layout_id: layout.id.clone(),
+                workspace_path: ws,
+                git_branch,
+                git_dirty,
+                ports,
+                agent_count,
+                rollup_status,
+                waiting_count,
+                working_count,
+                done_count,
+                custom_meta: layout.space_meta.clone(),
+            });
+        }
+
+        Ok(out)
+    })
+    .await
+    .map_err(|err| format!("Space meta görevi başarısız: {err}"))?
+}
+
+#[tauri::command]
+pub async fn acknowledge_space_done(
+    workspace_path: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<bool, String> {
+    let state_arc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(snap) = state_arc
+            .agent_store
+            .acknowledge_done_for_workspace(&workspace_path)?
+        {
+            crate::events::emit_agents_updated(&app, &snap);
+            return Ok(true);
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(|err| format!("Focus-to-Clear hatası: {err}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_desktop_context(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::local_ai::DesktopAiContext, String> {
+    let state_arc = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let clipboard_text = crate::integrations::local_ai::read_clipboard_text(4000);
+        let clipboard_chars = clipboard_text.chars().count();
+        let clipboard_preview: String = clipboard_text
+            .replace(['\r', '\n'], " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(64)
+            .collect();
+
+        // Find the most recent active non-Veliq window
+        let (active_app_name, active_window_title) = state_arc
+            .registry
+            .read()
+            .ok()
+            .and_then(|reg| {
+                reg.windows
+                    .iter()
+                    .find(|w| w.is_active && w.pid != state_arc.exclude_pid)
+                    .or_else(|| {
+                        reg.windows
+                            .iter()
+                            .find(|w| !w.is_minimized && w.pid != state_arc.exclude_pid)
+                    })
+                    .map(|w| (w.app_name.clone(), w.title.clone()))
+            })
+            .unwrap_or_default();
+
+        // Resolve active project workspace from active Space -> tracked_git_repo -> latest agent project
+        let settings = state_arc
+            .settings
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let layouts = load_layouts(&state_arc.app_data_dir, &settings);
+        let agent_snap = state_arc.agent_store.snapshot().unwrap_or_default();
+
+        let workspace_path = layouts
+            .layouts
+            .iter()
+            .find(|l| l.id == layouts.active_id)
+            .and_then(|l| l.tracked_git_repo.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                let r = settings.tracked_git_repo.trim();
+                (!r.is_empty()).then(|| r.to_string())
+            })
+            .or_else(|| {
+                agent_snap
+                    .sessions
+                    .iter()
+                    .find(|s| s.status != crate::agents::model::AgentStatus::Disconnected)
+                    .and_then(|s| s.workspace_path.clone())
+            })
+            .unwrap_or_default();
+
+        let project_name = if !workspace_path.trim().is_empty() {
+            crate::agents::adapters::project_name_from_workspace(&workspace_path)
+        } else {
+            String::new()
+        };
+
+        let (git_branch, git_dirty, git_summary) =
+            crate::integrations::local_ai::build_git_diff_summary(&workspace_path);
+
+        let active_ports: Vec<u16> = state_arc
+            .telemetry
+            .read()
+            .ok()
+            .map(|t| t.ports.ports.iter().take(6).map(|p| p.port).collect())
+            .unwrap_or_default();
+
+        let agent_summary = agent_snap
+            .sessions
+            .iter()
+            .filter(|s| s.status != crate::agents::model::AgentStatus::Disconnected)
+            .take(5)
+            .map(|s| {
+                format!(
+                    "- {} ({}): {}",
+                    s.provider,
+                    s.status.as_str(),
+                    s.current_task
+                        .as_deref()
+                        .or(s.project_name.as_deref())
+                        .unwrap_or("active")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Ok(crate::integrations::local_ai::DesktopAiContext {
+            clipboard_text,
+            clipboard_preview,
+            clipboard_chars,
+            active_app_name,
+            active_window_title,
+            workspace_path,
+            project_name,
+            git_branch,
+            git_dirty,
+            git_summary,
+            active_ports,
+            agent_summary,
+        })
+    })
+    .await
+    .map_err(|err| format!("Desktop context error: {err}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_ecosystem_status(
+) -> Vec<crate::integrations::local_ai::EcosystemAppStatus> {
+    tokio::task::spawn_blocking(crate::integrations::local_ai::probe_ecosystem_apps)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn local_ai_ecosystem_control(
+    app_id: String,
+    action: String,
+) -> Result<Vec<crate::integrations::local_ai::EcosystemAppStatus>, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::control_ecosystem_app(&app_id, &action)
+    })
+    .await
+    .map_err(|e| format!("Ecosystem task error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn local_ai_docs_delete(doc_id: i64) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        crate::integrations::local_ai::delete_picodocs_document(doc_id)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]

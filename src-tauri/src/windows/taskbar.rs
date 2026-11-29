@@ -9,16 +9,17 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE,
     ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, IsWindow, IsWindowVisible, SetWindowPos,
-    ShowWindowAsync, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WM_USER,
+    EnumWindows, FindWindowW, GetClassNameW, GetWindowLongW, IsWindow, IsWindowVisible,
+    SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindowAsync, GWL_EXSTYLE,
+    LWA_ALPHA, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WM_USER, WS_EX_LAYERED,
 };
 
 pub static SUPPRESS_NATIVE_TASKBAR: AtomicBool = AtomicBool::new(false);
@@ -82,6 +83,7 @@ pub fn restore_taskbar_from_crash_if_needed() {
     if marker.hidden_by_veliq {
         for hwnd in find_all_taskbar_windows() {
             TaskbarIntegrationController::set_window_cloaked(hwnd, false);
+            TaskbarIntegrationController::set_taskbar_alpha(hwnd, 255);
             // SAFETY: Restores native taskbar visibility asynchronously after crash.
             unsafe {
                 let _ = ShowWindowAsync(hwnd, SW_SHOW);
@@ -207,11 +209,29 @@ impl TaskbarIntegrationController {
         }
     }
 
-    /// Immediately hides and DWM-cloaks a taskbar HWND asynchronously without blocking Explorer's message pump.
+    /// Sets layered alpha on a taskbar HWND (`0` = completely transparent even if Explorer briefly
+    /// calls `SW_SHOW` on fullscreen exit; `255` = fully opaque on restore).
+    pub fn set_taskbar_alpha(hwnd: HWND, alpha: u8) {
+        if hwnd.0.is_null() {
+            return;
+        }
+        // SAFETY: Validated non-null taskbar HWND; toggles `WS_EX_LAYERED` and updates alpha.
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let layered_bit = WS_EX_LAYERED.0 as i32;
+            if (ex & layered_bit) == 0 {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex | layered_bit);
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
+
+    /// Immediately hides, DWM-cloaks, and zero-alphas a taskbar HWND asynchronously without blocking Explorer.
     pub fn hide_taskbar_hwnd_now(hwnd: HWND) {
         if hwnd.0.is_null() {
             return;
         }
+        Self::set_taskbar_alpha(hwnd, 0);
         Self::set_window_cloaked(hwnd, true);
         // SAFETY: Both `ShowWindowAsync` and `SetWindowPos(..., SWP_ASYNCWINDOWPOS)` are thread-safe and non-blocking.
         unsafe {
@@ -284,6 +304,7 @@ impl TaskbarIntegrationController {
             unsafe {
                 let vis = IsWindowVisible(hwnd).as_bool();
                 if hide {
+                    Self::set_taskbar_alpha(hwnd, 0);
                     Self::set_window_cloaked(hwnd, true);
                     if vis {
                         Self::hide_taskbar_hwnd_now(hwnd);
@@ -291,6 +312,7 @@ impl TaskbarIntegrationController {
                     }
                 } else {
                     Self::set_window_cloaked(hwnd, false);
+                    Self::set_taskbar_alpha(hwnd, 255);
                     if !vis {
                         let _ = ShowWindowAsync(hwnd, SW_SHOW);
                         changed = true;

@@ -49,11 +49,27 @@ impl Drop for ComGuard {
 }
 
 impl NativeIconService {
-    /// Extracts a crisp high-resolution (128x128) PNG data URL for an application.
-    /// Prefers `IShellItemImageFactory` on `exe_path`, falling back to `SHGetFileInfoW` and `WM_GETICON`.
+    /// Extracts a crisp (64x64) PNG data URL for an application.
+    /// For generic host executables (UWP, Electron, Java, Python), prefers per-window `WM_GETICON` first.
     pub fn extract_app_icon(hwnd: Option<HWND>, exe_path: &str) -> Option<String> {
+        let lower = exe_path.to_lowercase();
+        let is_generic_host = lower.ends_with("\\applicationframehost.exe")
+            || lower.ends_with("\\javaw.exe")
+            || lower.ends_with("\\java.exe")
+            || lower.ends_with("\\pythonw.exe")
+            || lower.ends_with("\\electron.exe")
+            || lower.ends_with("\\rundll32.exe");
+
+        if is_generic_host {
+            if let Some(h) = hwnd {
+                if let Some(url) = Self::extract_via_window_handle(h) {
+                    return Some(url);
+                }
+            }
+        }
+
         if !exe_path.is_empty() {
-            if let Some(url) = Self::extract_via_shell_image_factory(exe_path, 128) {
+            if let Some(url) = Self::extract_via_shell_image_factory(exe_path, 64) {
                 return Some(url);
             }
             if let Some(url) = Self::extract_via_shgetfileinfo(exe_path) {
@@ -61,9 +77,11 @@ impl NativeIconService {
             }
         }
 
-        if let Some(h) = hwnd {
-            if let Some(url) = Self::extract_via_window_handle(h) {
-                return Some(url);
+        if !is_generic_host {
+            if let Some(h) = hwnd {
+                if let Some(url) = Self::extract_via_window_handle(h) {
+                    return Some(url);
+                }
             }
         }
 

@@ -21,17 +21,21 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
   const [thumbs, setThumbs] = useState<Record<number, string | null>>({});
   const leaveTimerRef = useRef<number | null>(null);
 
-  const visibleWindows = group.windows.slice(0, 6);
+  const visibleWindows = group.windows.slice(0, 4);
   const hwndKey = visibleWindows.map((w) => w.hwnd).join(",");
 
   useEffect(() => {
     let alive = true;
-    setThumbs({});
-    for (const win of visibleWindows) {
-      if (win.isMinimized) {
-        setThumbs((prev) => ({ ...prev, [win.hwnd]: null }));
-        continue;
+    const validHwnds = new Set(visibleWindows.map((w) => w.hwnd));
+    setThumbs((prev) => {
+      const next: Record<number, string | null> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const num = Number(k);
+        if (validHwnds.has(num)) next[num] = v;
       }
+      return next;
+    });
+    for (const win of visibleWindows) {
       onCapturePreview(win.hwnd)
         .then((url) => {
           if (alive) {
@@ -40,7 +44,7 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
         })
         .catch(() => {
           if (alive) {
-            setThumbs((prev) => ({ ...prev, [win.hwnd]: null }));
+            setThumbs((prev) => ({ ...prev, [win.hwnd]: prev[win.hwnd] ?? null }));
           }
         });
     }

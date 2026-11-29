@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE,
     MONITORINFOF_PRIMARY, WS_CAPTION, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
+    WS_EX_TRANSPARENT, WS_THICKFRAME,
 };
 
 pub fn get_monitors() -> Vec<MonitorInfo> {
@@ -179,21 +179,45 @@ unsafe extern "system" fn enum_fullscreen_on_monitor_proc(hwnd: HWND, lparam: LP
         return BOOL(1);
     }
 
-    let covers_monitor = rect.left <= mon.x + 6
-        && rect.top <= mon.y + 6
-        && rect.right >= mon_right - 6
-        && rect.bottom >= mon_bottom - 6;
+    let covers_monitor = rect.left <= mon.x + 8
+        && rect.top <= mon.y + 8
+        && rect.right >= mon_right - 8
+        && rect.bottom >= mon_bottom - 8;
     if !covers_monitor {
+        // Ignore non-fullscreen floating topmost overlays (e.g. PiP, game HUD, OSD) so we still see a fullscreen app underneath.
+        if (ex_style & windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST.0) != 0 {
+            return BOOL(1);
+        }
         search.found_fullscreen = false;
         return BOOL(0);
     }
 
-    // Browsers (Chrome/Edge/Firefox) often keep `WS_MAXIMIZE` (`IsZoomed == true`)
-    // when entering HTML5 video fullscreen or F11 from a maximized state, while
-    // stripping `WS_CAPTION` to go borderless. Only treat a maximized window with
-    // a normal titlebar caption as a regular maximized app (not exclusive fullscreen).
-    let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
-    search.found_fullscreen = !(IsZoomed(hwnd).as_bool() && has_caption);
+    // If the monitor has a reserved taskbar/AppBar work area, regular maximized windows are strictly
+    // constrained to `rcWork` and cannot cover full `rcMonitor`. Therefore any window covering full
+    // `rcMonitor` IS genuinely fullscreen.
+    // When `rcWork == rcMonitor` (e.g. secondary monitor or hidden taskbar without AppBar),
+    // standard maximized windows on Windows 10/11 ALWAYS keep BOTH WS_CAPTION & WS_THICKFRAME
+    // and have `-8px` invisible resize-border overhang in raw `GetWindowRect`, whereas browser
+    // HTML5/F11 fullscreen and borderless/exclusive games drop WS_THICKFRAME and/or snap flush
+    // to `rcMonitor` with zero overhang.
+    let has_work_area_margin =
+        mon.work_height < mon.height - 8 || mon.work_width < mon.width - 8;
+    if has_work_area_margin {
+        search.found_fullscreen = true;
+    } else {
+        let mut raw_rect = RECT::default();
+        let raw_ok = GetWindowRect(hwnd, &mut raw_rect).is_ok();
+        let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+        let has_thickframe = (style & WS_THICKFRAME.0) == WS_THICKFRAME.0;
+        let is_zoomed = IsZoomed(hwnd).as_bool();
+        let has_maximized_overhang = raw_ok
+            && raw_rect.left <= mon.x - 4
+            && raw_rect.top <= mon.y - 4
+            && raw_rect.right >= mon_right + 4;
+        let is_normal_maximized =
+            is_zoomed && has_caption && has_thickframe && has_maximized_overhang;
+        search.found_fullscreen = !is_normal_maximized;
+    }
     BOOL(0)
 }
 
