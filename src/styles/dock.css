@@ -15296,9 +15296,33 @@ body,
 }
 
 .dock-bar.theme-pastel-chalk .widget-pill-agents {
-  background: linear-gradient(135deg, rgba(246, 224, 232, 0.92), rgba(232, 227, 246, 0.92));
-  border-color: rgba(196, 134, 158, 0.52);
+  background: linear-gradient(135deg, rgba(246, 224, 232, 0.96), rgba(232, 227, 246, 0.96));
+  border-color: rgba(196, 134, 158, 0.58);
   color: #3d2837;
+}
+
+.dock-bar.theme-pastel-chalk .widget-tile-title,
+.dock-bar.theme-pastel-chalk .widget-mono-val,
+.dock-bar.theme-pastel-chalk .widget-pill-notes,
+.dock-bar.theme-pastel-chalk .widget-pill-pico,
+.dock-bar.theme-pastel-chalk .dock-settings-btn,
+.dock-bar.theme-pastel-chalk .dock-util-btn,
+.dock-bar.theme-pastel-chalk .sys-metric-val,
+.dock-bar.theme-pastel-chalk .sys-ring-val,
+.dock-bar.theme-pastel-chalk .widget-pill-agents .agent-tile-title {
+  color: #2f252c !important;
+}
+
+.dock-bar.theme-pastel-chalk .widget-tile-sub,
+.dock-bar.theme-pastel-chalk .sys-metric-lbl,
+.dock-bar.theme-pastel-chalk .widget-pill-agents .agent-tile-sub {
+  color: #6b5a63 !important;
+}
+
+.dock-bar.theme-pastel-chalk .dock-settings-btn,
+.dock-bar.theme-pastel-chalk .dock-util-btn {
+  background: rgba(255, 252, 248, 0.9);
+  border: 1px solid rgba(209, 187, 174, 0.72);
 }
 
 .dock-bar.theme-pastel-chalk .dock-clock-time {
@@ -15398,6 +15422,11 @@ body,
 .dock-bar.theme-pixel-bit .dock-clock-date {
   color: #7e93ad;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.dock-bar.theme-pixel-bit .widget-pill {
+  padding-left: 9px;
+  padding-right: 10px;
 }
 
 .dock-bar.theme-pixel-bit .dock-divider,
