@@ -14,7 +14,7 @@
 [![React + TS](https://img.shields.io/badge/React-18%20%2B%20TypeScript-3178C6?style=flat-square&logo=typescript)](https://react.dev)
 [![Website](https://img.shields.io/badge/Website-veliq.online-34D399?style=flat-square)](https://veliq.online)
 
-[Website & Download](https://veliq.online) · [Project Spaces](#-project-spaces--layout-orbit) · [Local AI Copilot](#-os-aware-local-copilot) · [AI Agent Center](#-ai-agent-center--dockctl) · [Optional Ecosystem](#-optional-local-ai-ecosystem)
+[Website & Download](https://veliq.online) · [Local AI Copilot](#-1-os-aware-local-copilot) · [Local Flows](#-4-100-local-automations-flows--dockctl-approve) · [Project Spaces](#-2-project-spaces--layout-orbit-ctrlaltl) · [AI Agent Center](#-3-ai-agent-center--dockctl-cli-ctrlalta) · [Optional Ecosystem](#-optional-local-ai-ecosystem)
 
 </div>
 
@@ -31,7 +31,8 @@ Modern developers run multiple AI coding agents, local dev servers, terminals, P
 **veliq.** replaces or augments the Windows taskbar with a native, GPU-composited **command shell** that actually understands what you are building:
 
 - **11 Signature Dock Themes** — including `Split Islands`, `Monolith HUD`, `Kinetic Shelf`, `Editorial Mono`, `Aurora Glass`, and `Light Glass`, with true per-monitor DPI scaling (`GetDpiForMonitor`) and automatic fullscreen hiding.
-- **OS-Aware Local Copilot** — embedded streaming local AI (`~2.8s` cold start) that can attach your **Clipboard**, **Active Window**, **Git Diff / Project**, or **Private PDF/DOCX Vault** in one click — 100% offline.
+- **OS-Aware Local Copilot (`Pico AI`)** — embedded streaming local AI (`~2.8s` cold start) that can attach your **Clipboard**, **Active Window**, **Git Diff / Project**, or **Private PDF/DOCX Vault** in one click — 100% offline.
+- **100% Local Automations (`Flows`) & Human-in-the-Loop Gate** — built-in **Scheduled Morning Brief**, **Drop-Folder PDF/DOCX Analyzer** (`Inbox_Docs`), **Voice Note → Dock To-Do** (`Inbox_Voice`), and universal `dockctl approve` so any local script can ask for **Allow / Deny** right on your dock or phone.
 - **Project Spaces & Layout Orbit (`Ctrl+Alt+L`)** — folder-bound workspaces with live git branch/dirty badges, dev port badges, priority agent status roll-up dots, **Focus-to-Clear**, and **Resume-Aware** terminal/agent restoration.
 - **Multi-Provider AI Agent Center (`Ctrl+Alt+A`)** — always-on-top draggable edge panel tracking **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI**, **Antigravity**, and any custom script via `dockctl status`.
 
@@ -66,10 +67,6 @@ Not a generic web wrapper — an embedded desktop assistant wired directly into 
 - **2-Surface Simplicity**: `Chat` + `Vault` (Private Document RAG), with a collapsible **`●●●` Engine Drawer** for 1-click `Wake All`, `Sleep All (Free RAM/VRAM)`, and `~3s` local GGUF model hot-swapping.
 - **Zero-Latency Persistence**: Multi-thread chat history with search, pin, and inline rename persists seamlessly across compact popover and extended side-panel modes.
 
-<p align="center">
-  <img src="docs/assets/veliq-agent-center.png" alt="veliq Always-on-Top Edge Agent Center & Private Document Vault" width="380" />
-</p>
-
 ### 2. Project Spaces & Layout Orbit (`Ctrl+Alt+L`)
 Inspired by desktop multiplexers like Omarchy Spaces, engineered natively for Windows Win32:
 - **Folder-Bound Project Spaces**: Pick any repository folder — auto-named from the folder, isolates other windows on switch (`minimize_others`), and pins your workspace.
@@ -91,6 +88,17 @@ Inspired by desktop multiplexers like Omarchy Spaces, engineered natively for Wi
   ```
 - **Built-In Local MCP Server (`dockctl mcp`)**: Stdio JSON-RPC 2.0 MCP server exposing `veliq_list_tasks`, `veliq_add_task`, `veliq_complete_task`, and `veliq_emit_status`.
 - **Developer Telemetry Built In**: Live **Dev Port Radar** (`GetExtendedTcpTable` + LAN IP + guarded process stop), **Git WIP Stash/Commit**, **Docker Containers**, **Live Log Tailer**, **Screen Eyedropper** (`#HEX` + Tailwind token match), and **Deep Vibe Flow Timer (`Ctrl+Alt+V`)** with procedural Web Audio ambient layers.
+
+### 4. 100% Local Automations (`Flows`) & `dockctl approve`
+No Zapier, no cloud webhooks, no monthly fees — built right into **Agent Center → Flows (`⚡`)**:
+- **Scheduled Morning Brief**: Runs daily at your chosen time (`08:45`) or on-demand — scans every Project Space's git status, open dev ports, Dock To-Dos, and SQLite agent tasks, generates a local Markdown report (`Documents\VELIQ\Reports\morning_brief_*.md`), optionally reads it aloud offline, and lights up a green Focus-to-Clear badge.
+- **Drop-Folder Document Analyzer (`Inbox_Docs`)**: Drop any `.pdf`, `.docx`, `.txt`, or `.md` into your watched folder → 2-second settling guard prevents partial reads → indexes & writes `<file>_veliq_brief.md` locally.
+- **Voice Note → Dock To-Do (`Inbox_Voice`)**: Drop a voice recording → offline transcription → extracts crisp action items → syncs directly to your Dock **To-Do (`dock_notes.json`)** and SQLite task board (with optional Allow/Deny approval first).
+- **Universal Human-in-the-Loop Gate (`dockctl approve`)**: Pause any PowerShell, Python, Rust, or Docker automation until you click **Allow** or **Deny** on the VELIQ dock or LAN Companion phone:
+  ```powershell
+  dockctl approve --title "Deploy release?" --command "git push origin main"
+  if ($LASTEXITCODE -eq 0) { git push origin main }
+  ```
 
 ---
 
