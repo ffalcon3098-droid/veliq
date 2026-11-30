@@ -15943,3 +15943,183 @@ body,
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Persistent Chat History & Interrupted Recovery UI */
+.pico-history-ico {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.pico-history-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--at-rule-strong, rgba(255, 255, 255, 0.14));
+  background: var(--at-vellum, rgba(255, 255, 255, 0.04));
+  color: var(--at-ink, #e2e8f0);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.pico-history-toggle-btn:hover,
+.pico-history-toggle-btn.is-active {
+  border-color: var(--at-accent, #7aa2f7);
+  background: var(--at-tint, rgba(122, 162, 247, 0.16));
+}
+
+.pico-history-toggle-btn em {
+  font-style: normal;
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pico-drawer-item-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pico-drawer-time {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--at-muted, #94a3b8);
+  white-space: nowrap;
+}
+
+.pico-drawer-preview {
+  font-size: 10.5px;
+  color: var(--at-muted, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-recent-chats {
+  width: 100%;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--at-rule, rgba(255, 255, 255, 0.09));
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pico-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--at-muted, #94a3b8);
+}
+
+.pico-recent-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pico-recent-all-btn {
+  border: none;
+  background: transparent;
+  color: var(--at-accent, #7aa2f7);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pico-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pico-recent-card {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--at-rule, rgba(255, 255, 255, 0.09));
+  background: var(--at-vellum, rgba(255, 255, 255, 0.03));
+  color: var(--at-ink, #f1f5f9);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.pico-recent-card:hover {
+  border-color: var(--at-accent, #7aa2f7);
+  background: var(--at-tint, rgba(122, 162, 247, 0.1));
+}
+
+.pico-recent-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pico-recent-card-top strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pico-recent-card-top small {
+  font-size: 10px;
+  color: var(--at-muted, #94a3b8);
+  white-space: nowrap;
+}
+
+.pico-recent-card p {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--at-muted, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-interrupted-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--at-muted, #cbd5e1);
+}
+
+.pico-retry-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--at-rule-strong, rgba(255, 255, 255, 0.16));
+  background: var(--at-tint, rgba(122, 162, 247, 0.16));
+  color: var(--at-ink, #f8fafc);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}

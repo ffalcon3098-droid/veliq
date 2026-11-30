@@ -523,7 +523,16 @@ export const AgentCenterWindow: React.FC = () => {
           </div>
         ))}
 
-        {tab === "assist" && (
+        {/* Keep PicoPopover mounted once opened so tab switches NEVER lose scroll, draft, or chat state */}
+        <div
+          style={{
+            display: tab === "assist" ? "flex" : "none",
+            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+          }}
+          aria-hidden={tab !== "assist"}
+        >
           <PicoPopover
             mode="hub"
             expanded
@@ -536,7 +545,7 @@ export const AgentCenterWindow: React.FC = () => {
             onAddNote={handleAssistAddNote}
             onAddTask={handleAssistAddTask}
           />
-        )}
+        </div>
 
         {tab === "notes" && (
           <NotesBoard

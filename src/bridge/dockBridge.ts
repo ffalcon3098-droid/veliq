@@ -127,11 +127,26 @@ export interface DocsLibraryItem {
 export interface ChatStreamDeltaEvent {
   requestId: string;
   threadId: string;
+  msgId?: string;
   delta: string;
   done: boolean;
   cancelled: boolean;
   model: string;
   elapsedMs: number;
+}
+
+export interface ActiveChatStreamSnapshot {
+  requestId: string;
+  threadId: string;
+  msgId: string;
+  text: string;
+  done: boolean;
+  cancelled: boolean;
+  error?: string | null;
+  model: string;
+  elapsedMs: number;
+  startedAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface DesktopAiContext {
@@ -1130,6 +1145,7 @@ export const dockBridge = {
   localAiChatStream(params: {
     requestId: string;
     threadId: string;
+    msgId?: string;
     prompt: string;
     preset: string;
     context?: string;
@@ -1139,6 +1155,7 @@ export const dockBridge = {
     return invoke<QuickAssistResponse>("local_ai_chat_stream", {
       requestId: params.requestId,
       threadId: params.threadId,
+      msgId: params.msgId ?? null,
       prompt: params.prompt,
       preset: params.preset,
       context: params.context ?? "",
@@ -1149,6 +1166,36 @@ export const dockBridge = {
 
   localAiChatCancel(requestId: string): Promise<void> {
     return invoke<void>("local_ai_chat_cancel", { requestId });
+  },
+
+  localAiChatActiveStreams(): Promise<ActiveChatStreamSnapshot[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<ActiveChatStreamSnapshot[]>("local_ai_chat_active_streams");
+  },
+
+  picoChatLoad(): Promise<unknown | null> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(null);
+    }
+    return invoke<unknown | null>("pico_chat_load");
+  },
+
+  picoChatSave(payload: unknown): Promise<void> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve();
+    }
+    return invoke<void>("pico_chat_save", { payload });
+  },
+
+  onPicoChatsSynced(handler: () => void): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
+    return listen("pico://chats-synced", () => {
+      handler();
+    });
   },
 
   onPicoChatDelta(

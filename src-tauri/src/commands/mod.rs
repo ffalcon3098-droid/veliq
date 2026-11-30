@@ -3616,6 +3616,7 @@ pub async fn local_ai_chat_stream(
     app: AppHandle,
     request_id: String,
     thread_id: String,
+    msg_id: Option<String>,
     prompt: String,
     preset: String,
     context: String,
@@ -3623,11 +3624,13 @@ pub async fn local_ai_chat_stream(
     attached_doc_name: Option<String>,
 ) -> Result<crate::integrations::local_ai::QuickAssistResponse, String> {
     let hist = history.unwrap_or_default();
+    let mid = msg_id.unwrap_or_default();
     tokio::task::spawn_blocking(move || {
         crate::integrations::local_ai::run_quick_assist_stream(
             &app,
             &request_id,
             &thread_id,
+            &mid,
             &prompt,
             &preset,
             &context,
@@ -3642,6 +3645,28 @@ pub async fn local_ai_chat_stream(
 #[tauri::command]
 pub fn local_ai_chat_cancel(request_id: String) {
     crate::integrations::local_ai::cancel_chat_stream(&request_id);
+}
+
+#[tauri::command]
+pub fn local_ai_chat_active_streams() -> Vec<crate::integrations::local_ai::ActiveChatStreamSnapshot> {
+    crate::integrations::local_ai::list_active_chat_streams()
+}
+
+#[tauri::command]
+pub fn pico_chat_load(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    crate::integrations::local_ai::load_pico_chats(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn pico_chat_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    crate::integrations::local_ai::save_pico_chats(&state.app_data_dir, &payload)?;
+    let _ = app.emit("pico://chats-synced", ());
+    Ok(())
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,6 +27,7 @@ static PICOCODE_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PICODOCS_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PICOVOICE_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static ACTIVE_STREAMS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+static ACTIVE_STREAM_STATES: OnceLock<Mutex<HashMap<String, ActiveChatStreamSnapshot>>> = OnceLock::new();
 static INSTALL_CANCEL: OnceLock<AtomicBool> = OnceLock::new();
 static INSTALL_IN_PROGRESS: OnceLock<AtomicBool> = OnceLock::new();
 static ACTIVE_INSTALL_STATE: OnceLock<Mutex<Option<InstallProgressPayload>>> = OnceLock::new();
@@ -128,11 +130,28 @@ pub struct DocsLibraryItem {
 pub struct ChatStreamDeltaEvent {
     pub request_id: String,
     pub thread_id: String,
+    pub msg_id: String,
     pub delta: String,
     pub done: bool,
     pub cancelled: bool,
     pub model: String,
     pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveChatStreamSnapshot {
+    pub request_id: String,
+    pub thread_id: String,
+    pub msg_id: String,
+    pub text: String,
+    pub done: bool,
+    pub cancelled: bool,
+    pub error: Option<String>,
+    pub model: String,
+    pub elapsed_ms: u64,
+    pub started_at_ms: u64,
+    pub updated_at_ms: u64,
 }
 
 fn short_agent() -> ureq::Agent {
@@ -1464,6 +1483,45 @@ pub fn delete_picodocs_document(doc_id: i64) -> Result<(), String> {
     Ok(())
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn list_active_chat_streams() -> Vec<ActiveChatStreamSnapshot> {
+    let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = now_ms();
+    if let Ok(mut guard) = states.lock() {
+        // Keep active streams + recently completed streams for 5 minutes so reopened windows recover effortlessly
+        guard.retain(|_, v| !v.done || now.saturating_sub(v.updated_at_ms) < 300_000);
+        return guard.values().cloned().collect();
+    }
+    Vec::new()
+}
+
+pub fn load_pico_chats(data_dir: &Path) -> Option<serde_json::Value> {
+    let path = data_dir.join("pico_chats.json");
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn save_pico_chats(data_dir: &Path, payload: &serde_json::Value) -> Result<(), String> {
+    fs::create_dir_all(data_dir).map_err(|e| format!("create_dir_all failed: {e}"))?;
+    let path = data_dir.join("pico_chats.json");
+    let tmp = data_dir.join("pico_chats.json.tmp");
+    let serialized = serde_json::to_string_pretty(payload)
+        .map_err(|e| format!("Failed to serialize chats: {e}"))?;
+    fs::write(&tmp, serialized).map_err(|e| format!("Failed to write chat tmp: {e}"))?;
+    if let Err(_) = fs::rename(&tmp, &path) {
+        fs::write(&path, fs::read(&tmp).unwrap_or_default())
+            .map_err(|e| format!("Failed to save pico_chats.json: {e}"))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
 pub fn cancel_chat_stream(request_id: &str) {
     let map = ACTIVE_STREAMS.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = map.lock() {
@@ -1477,6 +1535,7 @@ pub fn run_quick_assist_stream(
     app: &AppHandle,
     request_id: &str,
     thread_id: &str,
+    msg_id: &str,
     prompt: &str,
     preset: &str,
     context: &str,
@@ -1488,11 +1547,33 @@ pub fn run_quick_assist_stream(
         return Err("Prompt is empty.".to_string());
     }
     let t0 = Instant::now();
+    let started_ms = now_ms();
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let map = ACTIVE_STREAMS.get_or_init(|| Mutex::new(HashMap::new()));
         if let Ok(mut guard) = map.lock() {
             guard.insert(request_id.to_string(), Arc::clone(&cancel_flag));
+        }
+    }
+    {
+        let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = states.lock() {
+            guard.insert(
+                request_id.to_string(),
+                ActiveChatStreamSnapshot {
+                    request_id: request_id.to_string(),
+                    thread_id: thread_id.to_string(),
+                    msg_id: msg_id.to_string(),
+                    text: String::new(),
+                    done: false,
+                    cancelled: false,
+                    error: None,
+                    model: String::new(),
+                    elapsed_ms: 0,
+                    started_at_ms: started_ms,
+                    updated_at_ms: started_ms,
+                },
+            );
         }
     }
 
@@ -1503,13 +1584,35 @@ pub fn run_quick_assist_stream(
         }
     };
 
+    let mark_state_error = |err_msg: &str| {
+        let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = states.lock() {
+            if let Some(st) = guard.get_mut(request_id) {
+                st.done = true;
+                st.error = Some(err_msg.to_string());
+                st.elapsed_ms = t0.elapsed().as_millis() as u64;
+                st.updated_at_ms = now_ms();
+            }
+        }
+    };
+
     let (llm_base, model) = match resolve_active_llm_endpoint() {
         Ok(pair) => pair,
         Err(e) => {
+            mark_state_error(&e);
             cleanup();
             return Err(e);
         }
     };
+    {
+        let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = states.lock() {
+            if let Some(st) = guard.get_mut(request_id) {
+                st.model = model.clone();
+                st.updated_at_ms = now_ms();
+            }
+        }
+    }
 
     let (sys_prompt, max_tokens) = preset_system_prompt(preset);
     let mut enriched_context = context.trim().to_string();
@@ -1601,8 +1704,10 @@ pub fn run_quick_assist_stream(
     {
         Ok(r) => r,
         Err(e) => {
+            let err_str = format!("Local AI stream failed: {e}");
+            mark_state_error(&err_str);
             cleanup();
-            return Err(format!("Local AI stream failed: {e}"));
+            return Err(err_str);
         }
     };
 
@@ -1635,16 +1740,28 @@ pub fn run_quick_assist_stream(
             {
                 if !delta.is_empty() {
                     full_answer.push_str(delta);
+                    let elapsed = t0.elapsed().as_millis() as u64;
+                    {
+                        let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+                        if let Ok(mut guard) = states.lock() {
+                            if let Some(st) = guard.get_mut(request_id) {
+                                st.text.push_str(delta);
+                                st.elapsed_ms = elapsed;
+                                st.updated_at_ms = now_ms();
+                            }
+                        }
+                    }
                     let _ = app.emit(
                         "pico://chat-delta",
                         ChatStreamDeltaEvent {
                             request_id: request_id.to_string(),
                             thread_id: thread_id.to_string(),
+                            msg_id: msg_id.to_string(),
                             delta: delta.to_string(),
                             done: false,
                             cancelled: false,
                             model: model.clone(),
-                            elapsed_ms: t0.elapsed().as_millis() as u64,
+                            elapsed_ms: elapsed,
                         },
                     );
                 }
@@ -1654,11 +1771,23 @@ pub fn run_quick_assist_stream(
 
     cleanup();
     let elapsed_ms = t0.elapsed().as_millis() as u64;
+    {
+        let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = states.lock() {
+            if let Some(st) = guard.get_mut(request_id) {
+                st.done = true;
+                st.cancelled = was_cancelled;
+                st.elapsed_ms = elapsed_ms;
+                st.updated_at_ms = now_ms();
+            }
+        }
+    }
     let _ = app.emit(
         "pico://chat-delta",
         ChatStreamDeltaEvent {
             request_id: request_id.to_string(),
             thread_id: thread_id.to_string(),
+            msg_id: msg_id.to_string(),
             delta: String::new(),
             done: true,
             cancelled: was_cancelled,
@@ -2891,6 +3020,24 @@ mod tests {
         let (mb, _) = preset_system_prompt("morning_brief");
         assert!(tr.contains("translator"));
         assert!(mb.to_lowercase().contains("brief") || mb.contains("brifing") || mb.contains("Günlük"));
+    }
+
+    #[test]
+    fn saves_and_loads_pico_chats_atomically() {
+        let dir = std::env::temp_dir().join(format!("veliq-chats-test-{}", now_ms()));
+        let payload = serde_json::json!({
+            "activeThreadId": "chat_1",
+            "threads": [{
+                "id": "chat_1",
+                "title": "Test Thread",
+                "messages": [{ "id": "u1", "role": "user", "content": "Merhaba" }]
+            }]
+        });
+        save_pico_chats(&dir, &payload).expect("save chats");
+        let loaded = load_pico_chats(&dir).expect("load chats");
+        assert_eq!(loaded["activeThreadId"], "chat_1");
+        assert_eq!(loaded["threads"][0]["messages"][0]["content"], "Merhaba");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

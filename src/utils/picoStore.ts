@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import type { DocsSearchHit, DocsUploadResponse } from "../bridge/dockBridge";
+import {
+  dockBridge,
+  type ActiveChatStreamSnapshot,
+  type DocsSearchHit,
+  type DocsUploadResponse,
+} from "../bridge/dockBridge";
 
 export type PicoAssistPreset = "ask" | "translate" | "reply" | "summarize" | "actions";
 export type PicoSubTab = "ask" | "docs";
@@ -26,6 +31,13 @@ export interface PicoAttachedDoc {
   name: string;
 }
 
+export interface PicoActiveStreamMeta {
+  requestId: string;
+  threadId: string;
+  msgId: string;
+  startMs: number;
+}
+
 export interface PicoPersistedState {
   threads: PicoChatThread[];
   activeThreadId: string;
@@ -45,8 +57,8 @@ export interface PicoPersistedState {
 
 const STORAGE_KEY = "veliq.pico.store.v1";
 const EDGE_TAB_KEY = "veliq.edge.requestedTab";
-const MAX_THREADS = 24;
-const MAX_MESSAGES_PER_THREAD = 100;
+const MAX_THREADS = 60;
+const MAX_MESSAGES_PER_THREAD = 200;
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -97,6 +109,8 @@ function sanitizeState(raw: unknown): PicoPersistedState {
             ...t,
             pinned: Boolean(t.pinned),
             title: typeof t.title === "string" && t.title.trim() ? t.title : "Chat",
+            createdAt: typeof t.createdAt === "number" ? t.createdAt : Date.now(),
+            updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : Date.now(),
             messages: t.messages.slice(-MAX_MESSAGES_PER_THREAD),
           }))
       : base.threads;
@@ -140,7 +154,7 @@ function sanitizeState(raw: unknown): PicoPersistedState {
   };
 }
 
-function loadFromStorage(): PicoPersistedState {
+function loadFromLocalStorage(): PicoPersistedState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
@@ -150,36 +164,345 @@ function loadFromStorage(): PicoPersistedState {
   }
 }
 
-let cachedState: PicoPersistedState = loadFromStorage();
+let cachedState: PicoPersistedState = loadFromLocalStorage();
 const listeners = new Set<() => void>();
+
+// Module-level active stream registry — survives tab switches & popover unmounts!
+let activeStreamsMap: Record<string, PicoActiveStreamMeta> = {};
+const streamAccByRequest = new Map<
+  string,
+  { threadId: string; msgId: string; text: string; lastFlushMs: number }
+>();
+const streamListeners = new Set<() => void>();
+
+let diskSaveTimer: number | null = null;
+let lastDiskWriteMs = 0;
+let runtimeInitialized = false;
 
 function notifyAll() {
   for (const fn of listeners) fn();
 }
 
+function notifyStreams() {
+  for (const fn of streamListeners) fn();
+}
+
+function scheduleDiskSave(stateToSave: PicoPersistedState) {
+  if (typeof window === "undefined") return;
+  if (diskSaveTimer !== null) {
+    window.clearTimeout(diskSaveTimer);
+  }
+  diskSaveTimer = window.setTimeout(() => {
+    diskSaveTimer = null;
+    lastDiskWriteMs = Date.now();
+    void dockBridge.picoChatSave(stateToSave).catch(() => {});
+  }, 120);
+}
+
 function saveToStorage(next: PicoPersistedState, persistDisk = true) {
   cachedState = next;
-  if (persistDisk) {
+  if (persistDisk && typeof window !== "undefined") {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
       // ignore quota errors
     }
+    scheduleDiskSave(next);
   }
   notifyAll();
 }
 
-if (typeof window !== "undefined") {
+function mergeThreads(
+  diskThreads: PicoChatThread[],
+  localThreads: PicoChatThread[]
+): PicoChatThread[] {
+  const byId = new Map<string, PicoChatThread>();
+  for (const t of diskThreads) byId.set(t.id, t);
+  for (const lt of localThreads) {
+    const existing = byId.get(lt.id);
+    if (!existing) {
+      // Only pull non-empty local threads or keep if disk has nothing
+      if (lt.messages.length > 0 || byId.size === 0) {
+        byId.set(lt.id, lt);
+      }
+    } else if (
+      lt.updatedAt > existing.updatedAt ||
+      lt.messages.length > existing.messages.length
+    ) {
+      byId.set(lt.id, lt);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.updatedAt - a.updatedAt;
+    })
+    .slice(0, MAX_THREADS);
+}
+
+function applyBackendStreamSnapshots(snapshots: ActiveChatStreamSnapshot[]) {
+  const activeByThread: Record<string, PicoActiveStreamMeta> = {};
+  const liveMsgIds = new Set<string>();
+  let stateChanged = false;
+
+  // Apply every active or recently-completed backend stream into cachedState
+  let nextState = cachedState;
+  for (const snap of snapshots) {
+    if (!snap.threadId || !snap.msgId) continue;
+    if (!snap.done) {
+      liveMsgIds.add(snap.msgId);
+      activeByThread[snap.threadId] = {
+        requestId: snap.requestId,
+        threadId: snap.threadId,
+        msgId: snap.msgId,
+        startMs: snap.startedAtMs || Date.now(),
+      };
+      streamAccByRequest.set(snap.requestId, {
+        threadId: snap.threadId,
+        msgId: snap.msgId,
+        text: snap.text,
+        lastFlushMs: Date.now(),
+      });
+    } else {
+      streamAccByRequest.delete(snap.requestId);
+    }
+
+    const threadExists = nextState.threads.some((t) => t.id === snap.threadId);
+    if (!threadExists) continue;
+
+    nextState = {
+      ...nextState,
+      threads: nextState.threads.map((t) => {
+        if (t.id !== snap.threadId) return t;
+        let found = false;
+        const nextMsgs = t.messages.map((m) => {
+          if (m.id !== snap.msgId) return m;
+          found = true;
+          if (snap.done) {
+            if (snap.error) {
+              if (m.meta !== "error" || !m.content) {
+                stateChanged = true;
+                return {
+                  ...m,
+                  content: snap.text || `Error: ${snap.error}`,
+                  meta: "error",
+                };
+              }
+              return m;
+            }
+            const finalText =
+              snap.text.trim() ||
+              m.content.trim() ||
+              (snap.cancelled ? "(Stopped)" : "(Empty response)");
+            const finalMeta = snap.cancelled
+              ? `stopped · ${(snap.elapsedMs / 1000).toFixed(1)}s`
+              : `${snap.model || "local"} · ${(snap.elapsedMs / 1000).toFixed(1)}s`;
+            if (m.content !== finalText || m.meta === "streaming") {
+              stateChanged = true;
+              return { ...m, content: finalText, meta: finalMeta };
+            }
+            return m;
+          } else {
+            // Live in-progress stream catch-up
+            if (snap.text && snap.text.length >= m.content.length && m.content !== snap.text) {
+              stateChanged = true;
+              return { ...m, content: snap.text, meta: "streaming" };
+            }
+            return m;
+          }
+        });
+
+        if (!found && snap.text) {
+          stateChanged = true;
+          nextMsgs.push({
+            id: snap.msgId,
+            role: "assistant",
+            content: snap.text,
+            createdAt: snap.startedAtMs || Date.now(),
+            meta: snap.done
+              ? `${snap.model || "local"} · ${(snap.elapsedMs / 1000).toFixed(1)}s`
+              : "streaming",
+          });
+        }
+        return { ...t, messages: nextMsgs };
+      }),
+    };
+  }
+
+  // Auto-heal any orphaned "streaming" bubble that has NO live backend stream (e.g. from prior crash/close)
+  const now = Date.now();
+  nextState = {
+    ...nextState,
+    threads: nextState.threads.map((t) => ({
+      ...t,
+      messages: t.messages.map((m) => {
+        if (m.meta !== "streaming") return m;
+        if (liveMsgIds.has(m.id)) return m;
+        if (activeStreamsMap[t.id]?.msgId === m.id) return m;
+        // Grace period 2.5s in case local_ai_chat_stream is still registering
+        if (now - m.createdAt < 2500) return m;
+        stateChanged = true;
+        return {
+          ...m,
+          content: m.content.trim()
+            ? m.content
+            : "Yanıt tamamlanamadı — yeniden denemek için ↻ butonuna tıklayın.",
+          meta: "interrupted",
+        };
+      }),
+    })),
+  };
+
+  activeStreamsMap = { ...activeByThread };
+  notifyStreams();
+
+  if (stateChanged) {
+    saveToStorage(sanitizeState(nextState), true);
+  }
+}
+
+export async function syncPicoStreamsFromBackend(): Promise<void> {
+  try {
+    const snapshots = await dockBridge.localAiChatActiveStreams();
+    applyBackendStreamSnapshots(snapshots);
+  } catch {
+    // Ignore when running outside Tauri
+  }
+}
+
+export async function hydratePicoStoreFromDisk(): Promise<void> {
+  try {
+    const diskRaw = await dockBridge.picoChatLoad();
+    if (diskRaw && typeof diskRaw === "object") {
+      const diskState = sanitizeState(diskRaw);
+      const localState = cachedState;
+      const mergedThreads = mergeThreads(diskState.threads, localState.threads);
+      const activeId = mergedThreads.some((t) => t.id === localState.activeThreadId)
+        ? localState.activeThreadId
+        : mergedThreads.some((t) => t.id === diskState.activeThreadId)
+          ? diskState.activeThreadId
+          : mergedThreads[0].id;
+      const merged: PicoPersistedState = {
+        ...diskState,
+        ...localState,
+        threads: mergedThreads,
+        activeThreadId: activeId,
+      };
+      cachedState = sanitizeState(merged);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedState));
+      } catch {
+        // ignore
+      }
+      notifyAll();
+    } else if (cachedState.threads.some((t) => t.messages.length > 0)) {
+      // First-time migration: persist existing localStorage chats to %APPDATA%\veliq\pico_chats.json
+      void dockBridge.picoChatSave(cachedState).catch(() => {});
+    }
+  } catch {
+    // Ignore outside Tauri
+  }
+  await syncPicoStreamsFromBackend();
+}
+
+export function ensurePicoRuntimeListeners(): void {
+  if (runtimeInitialized || typeof window === "undefined") return;
+  runtimeInitialized = true;
+
+  // 1. Cross-window localStorage sync
   window.addEventListener("storage", (ev) => {
     if (ev.key === STORAGE_KEY) {
-      cachedState = loadFromStorage();
+      cachedState = loadFromLocalStorage();
       notifyAll();
     }
   });
+
+  // 2. Cross-window Tauri disk sync event (from dock-panel <-> agent-center)
+  void dockBridge
+    .onPicoChatsSynced(() => {
+      // Ignore our own echo within 250ms
+      if (Date.now() - lastDiskWriteMs < 250) return;
+      void hydratePicoStoreFromDisk();
+    })
+    .catch(() => {});
+
+  // 3. Global persistent SSE token listener (NEVER unsubscribes on tab/popover unmount!)
+  void dockBridge
+    .onPicoChatDelta((ev) => {
+      let entry = streamAccByRequest.get(ev.requestId);
+      const resolvedMsgId = entry?.msgId || ev.msgId || "";
+      if (!entry && resolvedMsgId && ev.threadId) {
+        // Another window started this stream — attach seamlessly!
+        const existingThread = cachedState.threads.find((t) => t.id === ev.threadId);
+        const existingMsg = existingThread?.messages.find((m) => m.id === resolvedMsgId);
+        entry = {
+          threadId: ev.threadId,
+          msgId: resolvedMsgId,
+          text: existingMsg?.content ?? "",
+          lastFlushMs: Date.now(),
+        };
+        streamAccByRequest.set(ev.requestId, entry);
+        if (!ev.done && !activeStreamsMap[ev.threadId]) {
+          activeStreamsMap = {
+            ...activeStreamsMap,
+            [ev.threadId]: {
+              requestId: ev.requestId,
+              threadId: ev.threadId,
+              msgId: resolvedMsgId,
+              startMs: Date.now(),
+            },
+          };
+          notifyStreams();
+        }
+      }
+      if (!entry) return;
+
+      if (ev.delta) {
+        entry.text += ev.delta;
+      }
+
+      if (ev.done) {
+        const finalMeta = ev.cancelled
+          ? `stopped · ${(ev.elapsedMs / 1000).toFixed(1)}s`
+          : `${ev.model || "local"} · ${(ev.elapsedMs / 1000).toFixed(1)}s`;
+        updatePicoMessage(
+          entry.threadId,
+          entry.msgId,
+          entry.text || (ev.cancelled ? "(Stopped)" : "(Empty response)"),
+          finalMeta,
+          true
+        );
+        streamAccByRequest.delete(ev.requestId);
+        if (activeStreamsMap[entry.threadId]?.requestId === ev.requestId) {
+          const nextStreams = { ...activeStreamsMap };
+          delete nextStreams[entry.threadId];
+          activeStreamsMap = nextStreams;
+          notifyStreams();
+        }
+      } else {
+        // Flush streamed progress to storage every ~400ms so reopening window mid-stream never loses tokens!
+        const now = Date.now();
+        const shouldPersist = now - entry.lastFlushMs >= 400;
+        if (shouldPersist) entry.lastFlushMs = now;
+        updatePicoMessage(entry.threadId, entry.msgId, entry.text, "streaming", shouldPersist);
+      }
+    })
+    .catch(() => {});
+
+  void hydratePicoStoreFromDisk();
+}
+
+// Kick off immediately when loaded in browser/WebView2
+if (typeof window !== "undefined") {
+  ensurePicoRuntimeListeners();
 }
 
 export function getPicoState(): PicoPersistedState {
   return cachedState;
+}
+
+export function getPicoActiveStreams(): Record<string, PicoActiveStreamMeta> {
+  return activeStreamsMap;
 }
 
 export function updatePicoState(
@@ -216,7 +539,7 @@ export function appendPicoMessage(
         t.messages.length === 0 &&
         (t.title.startsWith("Chat") || t.title === "New Chat");
       const autoTitle = shouldRename
-        ? content.replace(/\s+/g, " ").trim().slice(0, 34) || t.title
+        ? content.replace(/\s+/g, " ").trim().slice(0, 42) || t.title
         : t.title;
       return {
         ...t,
@@ -259,6 +582,97 @@ export function updatePicoMessage(
     }),
     persistDisk
   );
+}
+
+/**
+ * Starts a streaming Pico AI chat request at module scope so closing the panel,
+ * switching Agent Center tabs, or toggling between Dock Popover and Agent Center
+ * NEVER cancels or loses the response!
+ */
+export async function startPicoChatStream(opts: {
+  threadId: string;
+  prompt: string;
+  preset: string;
+  context?: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  attachedDocName?: string | null;
+  appendUserBubble?: boolean;
+  userBubbleText?: string;
+  userBubbleMeta?: string;
+}): Promise<void> {
+  ensurePicoRuntimeListeners();
+  const { threadId, prompt, preset, context = "", history, attachedDocName } = opts;
+
+  if (opts.appendUserBubble !== false) {
+    appendPicoMessage(
+      threadId,
+      "user",
+      opts.userBubbleText ?? prompt,
+      opts.userBubbleMeta
+    );
+  }
+
+  const assistantMsg = appendPicoMessage(threadId, "assistant", "", "streaming");
+  const requestId = `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  streamAccByRequest.set(requestId, {
+    threadId,
+    msgId: assistantMsg.id,
+    text: "",
+    lastFlushMs: Date.now(),
+  });
+  activeStreamsMap = {
+    ...activeStreamsMap,
+    [threadId]: {
+      requestId,
+      threadId,
+      msgId: assistantMsg.id,
+      startMs: Date.now(),
+    },
+  };
+  notifyStreams();
+
+  try {
+    const res = await dockBridge.localAiChatStream({
+      requestId,
+      threadId,
+      msgId: assistantMsg.id,
+      prompt,
+      preset,
+      context,
+      history,
+      attachedDocName: attachedDocName ?? null,
+    });
+    const acc = streamAccByRequest.get(requestId);
+    const finalText = res.answer || acc?.text || "(Empty response)";
+    const finalMeta =
+      res.preset === "cancelled"
+        ? `stopped · ${(res.elapsedMs / 1000).toFixed(1)}s`
+        : `${res.model} · ${(res.elapsedMs / 1000).toFixed(1)}s`;
+    updatePicoMessage(threadId, assistantMsg.id, finalText, finalMeta, true);
+  } catch (err) {
+    updatePicoMessage(
+      threadId,
+      assistantMsg.id,
+      `Error: ${String(err)}`,
+      "error",
+      true
+    );
+  } finally {
+    streamAccByRequest.delete(requestId);
+    if (activeStreamsMap[threadId]?.requestId === requestId) {
+      const next = { ...activeStreamsMap };
+      delete next[threadId];
+      activeStreamsMap = next;
+      notifyStreams();
+    }
+  }
+}
+
+export function cancelPicoChatStream(threadId: string): void {
+  const active = activeStreamsMap[threadId];
+  if (!active) return;
+  void dockBridge.localAiChatCancel(active.requestId);
 }
 
 export function removeMessagesFrom(threadId: string, msgId: string): void {
@@ -372,6 +786,7 @@ export function consumeRequestedEdgeTab():
 export function usePicoStore(): PicoPersistedState {
   const [state, setState] = useState<PicoPersistedState>(() => getPicoState());
   useEffect(() => {
+    ensurePicoRuntimeListeners();
     const sync = () => setState(getPicoState());
     listeners.add(sync);
     sync();
@@ -380,4 +795,20 @@ export function usePicoStore(): PicoPersistedState {
     };
   }, []);
   return state;
+}
+
+export function usePicoActiveStreams(): Record<string, PicoActiveStreamMeta> {
+  const [streams, setStreams] = useState<Record<string, PicoActiveStreamMeta>>(() =>
+    getPicoActiveStreams()
+  );
+  useEffect(() => {
+    ensurePicoRuntimeListeners();
+    const sync = () => setStreams(getPicoActiveStreams());
+    streamListeners.add(sync);
+    sync();
+    return () => {
+      streamListeners.delete(sync);
+    };
+  }, []);
+  return streams;
 }

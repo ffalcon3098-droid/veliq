@@ -11,6 +11,7 @@ import {
   FileText,
   FileUp,
   GitBranch,
+  History,
   ListPlus,
   MessageSquarePlus,
   Mic,
@@ -44,16 +45,20 @@ import type {
 } from "../../types/dock";
 import {
   appendPicoMessage,
+  cancelPicoChatStream,
   clearPicoThreadMessages,
   createNewPicoThread,
   deletePicoThread,
   getPicoState,
+  hydratePicoStoreFromDisk,
   removeMessagesFrom,
   renamePicoThread,
   setAttachedDoc,
+  startPicoChatStream,
+  syncPicoStreamsFromBackend,
   togglePinPicoThread,
-  updatePicoMessage,
   updatePicoState,
+  usePicoActiveStreams,
   usePicoStore,
   type PicoChatMessage,
   type PicoSubTab,
@@ -78,12 +83,6 @@ interface PicoPopoverProps {
   onAddTask: (workspacePath: string, title: string) => void;
 }
 
-interface ActiveStreamMeta {
-  requestId: string;
-  msgId: string;
-  startMs: number;
-}
-
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const rd = new FileReader();
@@ -101,8 +100,21 @@ function formatMsgTime(ts: number): string {
   }
 }
 
-function makeRequestId(): string {
-  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+function formatThreadRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return formatMsgTime(ts);
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days}d ago`;
+  try {
+    return new Date(ts).toLocaleDateString([], { day: "numeric", month: "short" });
+  } catch {
+    return "";
+  }
 }
 
 export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
@@ -141,11 +153,8 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const [attachWindow, setAttachWindow] = useState(false);
     const [attachProject, setAttachProject] = useState(false);
 
-    // Concurrent per-thread streaming state
-    const [activeStreams, setActiveStreams] = useState<Record<string, ActiveStreamMeta>>({});
-    const streamAccRef = useRef<
-      Map<string, { threadId: string; msgId: string; text: string }>
-    >(new Map());
+    // Persistent module-level streaming state (survives close/reopen & tab switches!)
+    const activeStreams = usePicoActiveStreams();
 
     const [docsBusyLabel, setDocsBusyLabel] = useState("");
     const [voiceBusyLabel, setVoiceBusyLabel] = useState("");
@@ -172,42 +181,19 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const activeThreadStream = activeStreams[activeThread.id] ?? null;
     const anyChatBusy = Object.keys(activeStreams).length > 0;
 
-    // Subscribe to real-time SSE token deltas from Rust backend
+    // Re-sync saved disk history & any active/completed background streams whenever opened or refocused
     useEffect(() => {
-      let unlisten: (() => void) | null = null;
-      let mounted = true;
-      void dockBridge
-        .onPicoChatDelta((ev) => {
-          if (!mounted) return;
-          const entry = streamAccRef.current.get(ev.requestId);
-          if (!entry) return;
-          if (ev.delta) {
-            entry.text += ev.delta;
-          }
-          if (ev.done) {
-            const finalMeta = ev.cancelled
-              ? `stopped · ${(ev.elapsedMs / 1000).toFixed(1)}s`
-              : `${ev.model} · ${(ev.elapsedMs / 1000).toFixed(1)}s`;
-            updatePicoMessage(
-              entry.threadId,
-              entry.msgId,
-              entry.text || (ev.cancelled ? "(Stopped)" : "(Empty response)"),
-              finalMeta,
-              true
-            );
-          } else {
-            updatePicoMessage(entry.threadId, entry.msgId, entry.text, "streaming", false);
-          }
-        })
-        .then((fn) => {
-          if (mounted) unlisten = fn;
-          else fn();
-        })
-        .catch(() => {});
-
+      void hydratePicoStoreFromDisk();
+      const onResume = () => {
+        if (document.visibilityState !== "hidden") {
+          void syncPicoStreamsFromBackend();
+        }
+      };
+      window.addEventListener("focus", onResume);
+      document.addEventListener("visibilitychange", onResume);
       return () => {
-        mounted = false;
-        if (unlisten) unlisten();
+        window.removeEventListener("focus", onResume);
+        document.removeEventListener("visibilitychange", onResume);
       };
     }, []);
 
@@ -404,74 +390,17 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
         userBubbleText?: string;
         userBubbleMeta?: string;
       }) => {
-        const { threadId, prompt, preset, context = "", history, attachedDocName } = opts;
-
-        if (opts.appendUserBubble !== false) {
-          appendPicoMessage(
-            threadId,
-            "user",
-            opts.userBubbleText ?? prompt,
-            opts.userBubbleMeta
-          );
-        }
-
-        const assistantMsg = appendPicoMessage(threadId, "assistant", "", "streaming");
-        const requestId = makeRequestId();
-        streamAccRef.current.set(requestId, {
-          threadId,
-          msgId: assistantMsg.id,
-          text: "",
-        });
-        setActiveStreams((prev) => ({
-          ...prev,
-          [threadId]: { requestId, msgId: assistantMsg.id, startMs: Date.now() },
-        }));
-
-        try {
-          const res = await dockBridge.localAiChatStream({
-            requestId,
-            threadId,
-            prompt,
-            preset,
-            context,
-            history,
-            attachedDocName: attachedDocName ?? null,
-          });
-          const acc = streamAccRef.current.get(requestId);
-          const finalText = res.answer || acc?.text || "(Empty response)";
-          const finalMeta =
-            res.preset === "cancelled"
-              ? `stopped · ${(res.elapsedMs / 1000).toFixed(1)}s`
-              : `${res.model} · ${(res.elapsedMs / 1000).toFixed(1)}s`;
-          updatePicoMessage(threadId, assistantMsg.id, finalText, finalMeta, true);
-          void refreshStatus();
-        } catch (err) {
-          updatePicoMessage(
-            threadId,
-            assistantMsg.id,
-            `Error: ${String(err)}`,
-            "error",
-            true
-          );
-        } finally {
-          streamAccRef.current.delete(requestId);
-          setActiveStreams((prev) => {
-            const next = { ...prev };
-            if (next[threadId]?.requestId === requestId) {
-              delete next[threadId];
-            }
-            return next;
-          });
-        }
+        await startPicoChatStream(opts);
+        void refreshStatus();
       },
       [refreshStatus]
     );
 
     const handleCancelActiveStream = useCallback(() => {
       if (!activeThreadStream) return;
-      void dockBridge.localAiChatCancel(activeThreadStream.requestId);
+      cancelPicoChatStream(activeThread.id);
       flashFeedback("Stopping generation...");
-    }, [activeThreadStream, flashFeedback]);
+    }, [activeThread.id, activeThreadStream, flashFeedback]);
 
     const handleSearchDocs = useCallback(
       async (queryOverride?: string) => {
@@ -1089,12 +1018,32 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const sortedFilteredThreads = useMemo(() => {
       const q = threadSearch.trim().toLowerCase();
       return [...store.threads]
-        .filter((t) => !q || t.title.toLowerCase().includes(q))
+        .filter((t) => {
+          if (!q) return true;
+          if (t.title.toLowerCase().includes(q)) return true;
+          return t.messages.some((m) => m.content.toLowerCase().includes(q));
+        })
         .sort((a, b) => {
           if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
           return b.updatedAt - a.updatedAt;
         });
     }, [store.threads, threadSearch]);
+
+    const savedHistoryThreads = useMemo(
+      () =>
+        [...store.threads]
+          .filter((t) => t.messages.length > 0 && t.id !== activeThread.id)
+          .sort((a, b) => {
+            if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+            return b.updatedAt - a.updatedAt;
+          }),
+      [store.threads, activeThread.id]
+    );
+
+    const savedChatsCount = useMemo(
+      () => store.threads.filter((t) => t.messages.length > 0).length,
+      [store.threads]
+    );
 
     const activeJobs = [
       anyChatBusy ? `Streaming (${Object.keys(activeStreams).length})` : "",
@@ -1261,21 +1210,34 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
         {/* SURFACE 1: OS-AWARE STREAMING CHAT */}
         {!engineOpen && mode !== "voice" && subTab === "ask" && (
           <div className="pico-chat-shell">
-            {/* Compact Thread Header Bar */}
+            {/* Thread & Chat History Header Bar */}
             <div className="pico-thread-header">
               <button
                 type="button"
                 className={`pico-thread-picker ${drawerOpen ? "is-open" : ""}`}
                 onClick={() => setDrawerOpen((v) => !v)}
-                title="Switch, search, pin or rename chats"
+                title="Saved Chat History — switch, search, pin or rename chats"
               >
+                <History size={11} className="pico-history-ico" />
                 {activeThread.pinned && <Pin size={10} className="pico-pin-ico" />}
                 <span className="pico-thread-picker-title">{activeThread.title}</span>
-                <span className="pico-thread-count">{activeThread.messages.length}</span>
+                <span className="pico-thread-count" title="Saved chats">
+                  {savedChatsCount || store.threads.length}
+                </span>
                 <ChevronDown size={11} className="pico-thread-chev" />
               </button>
 
               <div className="pico-thread-actions">
+                <button
+                  type="button"
+                  className={`pico-history-toggle-btn ${drawerOpen ? "is-active" : ""}`}
+                  title="Show Past Chats (saved to disk)"
+                  onClick={() => setDrawerOpen((v) => !v)}
+                >
+                  <History size={11} />
+                  <span>History</span>
+                  {savedChatsCount > 0 && <em>{savedChatsCount}</em>}
+                </button>
                 <button
                   type="button"
                   className="settings-icon-btn"
@@ -1310,14 +1272,14 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
               </div>
             </div>
 
-            {/* Collapsible Thread Manager Drawer */}
+            {/* Collapsible Chat History Drawer */}
             {drawerOpen && (
               <div className="pico-thread-drawer">
                 <div className="pico-drawer-search">
                   <Search size={11} />
                   <input
                     type="text"
-                    placeholder="Filter chats..."
+                    placeholder="Search chat titles & messages..."
                     value={threadSearch}
                     onChange={(e) => setThreadSearch(e.target.value)}
                   />
@@ -1337,6 +1299,10 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                     const isSelected = t.id === activeThread.id;
                     const isRunning = Boolean(activeStreams[t.id]);
                     const isRenaming = renamingId === t.id;
+                    const lastMsg = t.messages[t.messages.length - 1];
+                    const preview = lastMsg
+                      ? lastMsg.content.replace(/\s+/g, " ").trim().slice(0, 62)
+                      : "Empty chat";
                     return (
                       <div
                         key={t.id}
@@ -1347,34 +1313,40 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                           setDrawerOpen(false);
                         }}
                       >
-                        <div className="pico-drawer-item-main">
-                          {isRunning && <span className="pico-live-pulse" aria-hidden="true" />}
-                          {t.pinned && <Pin size={9.5} className="pico-pin-ico" />}
-                          {isRenaming ? (
-                            <input
-                              type="text"
-                              className="pico-rename-input"
-                              autoFocus
-                              value={renameDraft}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => setRenameDraft(e.target.value)}
-                              onBlur={() => {
-                                renamePicoThread(t.id, renameDraft);
-                                setRenamingId(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
+                        <div className="pico-drawer-item-col">
+                          <div className="pico-drawer-item-main">
+                            {isRunning && <span className="pico-live-pulse" aria-hidden="true" />}
+                            {t.pinned && <Pin size={9.5} className="pico-pin-ico" />}
+                            {isRenaming ? (
+                              <input
+                                type="text"
+                                className="pico-rename-input"
+                                autoFocus
+                                value={renameDraft}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onBlur={() => {
                                   renamePicoThread(t.id, renameDraft);
                                   setRenamingId(null);
-                                } else if (e.key === "Escape") {
-                                  setRenamingId(null);
-                                }
-                              }}
-                            />
-                          ) : (
-                            <span className="pico-drawer-title">{t.title}</span>
-                          )}
-                          <span className="pico-drawer-count">{t.messages.length}</span>
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    renamePicoThread(t.id, renameDraft);
+                                    setRenamingId(null);
+                                  } else if (e.key === "Escape") {
+                                    setRenamingId(null);
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <span className="pico-drawer-title">{t.title}</span>
+                            )}
+                            <span className="pico-drawer-time">
+                              {formatThreadRelativeTime(t.updatedAt)}
+                            </span>
+                            <span className="pico-drawer-count">{t.messages.length}</span>
+                          </div>
+                          <div className="pico-drawer-preview">{preview}</div>
                         </div>
                         <div className="pico-drawer-acts">
                           <button
@@ -1490,11 +1462,66 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                       </div>
                     </button>
                   </div>
+
+                  {savedHistoryThreads.length > 0 && (
+                    <div className="pico-recent-chats">
+                      <div className="pico-recent-head">
+                        <span>
+                          <History size={11} /> Past Chats ({savedHistoryThreads.length})
+                        </span>
+                        {savedHistoryThreads.length > 4 && (
+                          <button
+                            type="button"
+                            className="pico-recent-all-btn"
+                            onClick={() => setDrawerOpen(true)}
+                          >
+                            View all
+                          </button>
+                        )}
+                      </div>
+                      <div className="pico-recent-list">
+                        {savedHistoryThreads.slice(0, 5).map((t) => {
+                          const last = t.messages[t.messages.length - 1];
+                          const preview = last
+                            ? last.content.replace(/\s+/g, " ").trim().slice(0, 72)
+                            : "";
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              className="pico-recent-card"
+                              onClick={() =>
+                                updatePicoState((prev) => ({
+                                  ...prev,
+                                  activeThreadId: t.id,
+                                }))
+                              }
+                            >
+                              <div className="pico-recent-card-top">
+                                <strong>
+                                  {Boolean(activeStreams[t.id]) && (
+                                    <span className="pico-live-pulse" aria-hidden="true" />
+                                  )}
+                                  {t.title}
+                                </strong>
+                                <small>{formatThreadRelativeTime(t.updatedAt)}</small>
+                              </div>
+                              <p>{preview || `${t.messages.length} messages`}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 activeThread.messages.map((m) => {
                   const isStreamingMsg =
                     m.meta === "streaming" && activeThreadStream?.msgId === m.id;
+                  const isInterruptedEmpty =
+                    m.role === "assistant" &&
+                    !isStreamingMsg &&
+                    (!m.content.trim() || m.meta === "interrupted");
                   const waitSec =
                     isStreamingMsg && activeThreadStream
                       ? ((tickNow - activeThreadStream.startMs) / 1000).toFixed(1)
@@ -1515,6 +1542,21 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                                 ? `Generating · ${waitSec}s`
                                 : `Waking PicoCode · ${waitSec}s`}
                             </span>
+                          </div>
+                        ) : isInterruptedEmpty ? (
+                          <div className="pico-interrupted-inline">
+                            <span>
+                              {m.content.trim() ||
+                                "Yanıt kesildi — yeniden oluşturmak için tıklayın."}
+                            </span>
+                            <button
+                              type="button"
+                              className="pico-retry-inline-btn"
+                              disabled={Boolean(activeThreadStream)}
+                              onClick={() => void handleRegenerate(m)}
+                            >
+                              <RotateCcw size={11} /> Retry
+                            </button>
                           </div>
                         ) : (
                           <div className="pico-msg-content-wrap">
