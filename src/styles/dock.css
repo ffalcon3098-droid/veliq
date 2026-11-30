@@ -15133,9 +15133,9 @@ body,
 
 .vstudio-install-toast {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 10px;
   font-size: 11.5px;
   border: 1px solid var(--at-rule-strong, rgba(255, 255, 255, 0.14));
@@ -15148,9 +15148,55 @@ body,
   background: rgba(52, 211, 153, 0.1);
 }
 
+.vstudio-install-toast.is-active {
+  border-color: var(--at-accent, #38bdf8);
+  background: var(--at-tint, rgba(56, 189, 248, 0.1));
+}
+
 .vstudio-install-toast.is-err {
   border-color: rgba(248, 113, 113, 0.42);
   background: rgba(239, 68, 68, 0.12);
+}
+
+.vstudio-install-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vstudio-install-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vstudio-install-phase {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: var(--at-tint, rgba(56, 189, 248, 0.18));
+  color: var(--at-accent, #38bdf8);
+  flex-shrink: 0;
+}
+
+.vstudio-install-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vstudio-install-pct {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--at-ink, #f8fafc);
 }
 
 .vstudio-install-toast code {
@@ -15159,6 +15205,31 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.vstudio-progress-track {
+  position: relative;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--at-rule, rgba(255, 255, 255, 0.12));
+}
+
+.vstudio-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--at-accent, #38bdf8);
+  transition: width 200ms ease;
+}
+
+.vstudio-progress-fill.is-indeterminate {
+  animation: vstudio-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes vstudio-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
 }
 
 .vstudio-model-grid {

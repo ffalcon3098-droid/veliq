@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +26,9 @@ static PICOCODE_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PICODOCS_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PICOVOICE_BOOT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static ACTIVE_STREAMS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+static INSTALL_CANCEL: OnceLock<AtomicBool> = OnceLock::new();
+static INSTALL_IN_PROGRESS: OnceLock<AtomicBool> = OnceLock::new();
+static ACTIVE_INSTALL_STATE: OnceLock<Mutex<Option<InstallProgressPayload>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2007,15 +2010,21 @@ pub struct LocalAiSetupSnapshot {
     pub winget_available: bool,
     pub git_available: bool,
     pub apps_root: String,
+    pub active_install: Option<InstallProgressPayload>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallProgressPayload {
-    target: String,
-    line: String,
-    done: bool,
-    ok: bool,
+pub struct InstallProgressPayload {
+    pub target: String,
+    pub phase: String,
+    pub line: String,
+    pub percent: Option<u8>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub speed_mbps: Option<f64>,
+    pub done: bool,
+    pub ok: bool,
 }
 
 fn command_exists(bin: &str) -> bool {
@@ -2169,6 +2178,12 @@ pub fn probe_local_ai_setup() -> LocalAiSetupSnapshot {
         ("offline".to_string(), String::new(), None)
     };
 
+    let active_install = ACTIVE_INSTALL_STATE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+
     LocalAiSetupSnapshot {
         active_backend,
         active_url,
@@ -2182,19 +2197,477 @@ pub fn probe_local_ai_setup() -> LocalAiSetupSnapshot {
         winget_available: command_exists("winget"),
         git_available: command_exists("git"),
         apps_root: default_veliq_apps_root().to_string_lossy().to_string(),
+        active_install,
     }
 }
 
-fn emit_install_line(app: &AppHandle, target: &str, line: impl Into<String>, done: bool, ok: bool) {
-    let _ = app.emit(
-        "pico://install-progress",
+pub fn cancel_local_ai_install() -> bool {
+    let flag = INSTALL_CANCEL.get_or_init(|| AtomicBool::new(false));
+    flag.store(true, Ordering::SeqCst);
+    true
+}
+
+fn is_install_cancelled() -> bool {
+    INSTALL_CANCEL
+        .get_or_init(|| AtomicBool::new(false))
+        .load(Ordering::SeqCst)
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else {
+        format!("{:.0} KB", (b / KB).max(1.0))
+    }
+}
+
+fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                while let Some(&nc) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&nc) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c.is_control() && c != ' ' && c != '\t' {
+            continue;
+        }
+        out.push(c);
+    }
+    out.trim().to_string()
+}
+
+fn extract_percent_from_line(line: &str) -> Option<u8> {
+    for token in line.split(|c: char| !c.is_ascii_digit() && c != '%') {
+        if let Some(num_str) = token.strip_suffix('%') {
+            if !num_str.is_empty() {
+                if let Ok(v) = num_str.parse::<u16>() {
+                    if v <= 100 {
+                        return Some(v as u8);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn emit_install_progress(app: &AppHandle, payload: InstallProgressPayload) {
+    if let Ok(mut guard) = ACTIVE_INSTALL_STATE.get_or_init(|| Mutex::new(None)).lock() {
+        if payload.done {
+            *guard = None;
+        } else {
+            *guard = Some(payload.clone());
+        }
+    }
+    let _ = app.emit("pico://install-progress", payload);
+}
+
+fn spawn_ollama_serve_and_wait(bin: &str, timeout_secs: u64) -> Result<(), String> {
+    let probe = short_agent();
+    if probe_ollama_models(&probe).0 {
+        return Ok(());
+    }
+    let mut cmd = Command::new(bin);
+    cmd.arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn()
+        .map_err(|e| format!("Failed to start Ollama serve: {e}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    while Instant::now() < deadline {
+        if is_install_cancelled() {
+            return Err("Cancelled by user.".to_string());
+        }
+        if probe_ollama_models(&probe).0 {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err("Ollama started, but :11434 did not respond in time.".to_string())
+}
+
+fn install_ollama_direct(app: &AppHandle, target: &str) -> Result<String, String> {
+    const OLLAMA_SETUP_URL: &str = "https://ollama.com/download/OllamaSetup.exe";
+    emit_install_progress(
+        app,
         InstallProgressPayload {
             target: target.to_string(),
-            line: line.into(),
-            done,
-            ok,
+            phase: "downloading".to_string(),
+            line: "Connecting to ollama.com for OllamaSetup.exe...".to_string(),
+            percent: Some(0),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_mbps: None,
+            done: false,
+            ok: true,
         },
     );
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .redirects(10)
+        .build();
+
+    let resp = agent
+        .get(OLLAMA_SETUP_URL)
+        .set("User-Agent", "VELIQ/0.3.7")
+        .call()
+        .map_err(|e| format!("Failed to download OllamaSetup.exe: {e}"))?;
+
+    let total_bytes = resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    let part_path = std::env::temp_dir().join("veliq-OllamaSetup.exe.part");
+    let final_path = std::env::temp_dir().join("veliq-OllamaSetup.exe");
+    let _ = std::fs::remove_file(&part_path);
+    let _ = std::fs::remove_file(&final_path);
+
+    let mut file = std::fs::File::create(&part_path)
+        .map_err(|e| format!("Failed creating temp installer: {e}"))?;
+    let mut reader = resp.into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    let mut downloaded: u64 = 0;
+    let started = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    loop {
+        if is_install_cancelled() {
+            drop(file);
+            let _ = std::fs::remove_file(&part_path);
+            return Err("Ollama download cancelled.".to_string());
+        }
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&part_path);
+                format!("Download interrupted: {e}")
+            })?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| {
+            let _ = std::fs::remove_file(&part_path);
+            format!("Disk write error: {e}")
+        })?;
+        downloaded += n as u64;
+
+        if last_emit.elapsed() >= Duration::from_millis(220) {
+            let elapsed = started.elapsed().as_secs_f64().max(0.05);
+            let speed_mbps = (downloaded as f64) / (1024.0 * 1024.0) / elapsed;
+            let pct = if total_bytes > 0 {
+                (((downloaded as f64 / total_bytes as f64) * 92.0).min(92.0)) as u8
+            } else {
+                0
+            };
+            let line = if total_bytes > 0 {
+                format!(
+                    "Downloading OllamaSetup.exe... {}% ({} / {} · {:.1} MB/s)",
+                    ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as u8,
+                    format_bytes_human(downloaded),
+                    format_bytes_human(total_bytes),
+                    speed_mbps
+                )
+            } else {
+                format!(
+                    "Downloading OllamaSetup.exe... {} ({:.1} MB/s)",
+                    format_bytes_human(downloaded),
+                    speed_mbps
+                )
+            };
+            emit_install_progress(
+                app,
+                InstallProgressPayload {
+                    target: target.to_string(),
+                    phase: "downloading".to_string(),
+                    line,
+                    percent: if total_bytes > 0 { Some(pct) } else { None },
+                    downloaded_bytes: downloaded,
+                    total_bytes,
+                    speed_mbps: Some((speed_mbps * 10.0).round() / 10.0),
+                    done: false,
+                    ok: true,
+                },
+            );
+            last_emit = Instant::now();
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("Failed flushing installer file: {e}"))?;
+    drop(file);
+
+    if downloaded < 10 * 1024 * 1024 {
+        let _ = std::fs::remove_file(&part_path);
+        return Err("Downloaded Ollama installer appears incomplete.".to_string());
+    }
+    std::fs::rename(&part_path, &final_path)
+        .map_err(|e| format!("Failed preparing installer: {e}"))?;
+
+    emit_install_progress(
+        app,
+        InstallProgressPayload {
+            target: target.to_string(),
+            phase: "installing".to_string(),
+            line: "Installing Ollama silently (Inno Setup, no UAC)...".to_string(),
+            percent: Some(95),
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.max(downloaded),
+            speed_mbps: None,
+            done: false,
+            ok: true,
+        },
+    );
+
+    let mut cmd = Command::new(&final_path);
+    cmd.args(["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed launching OllamaSetup.exe: {e}"))?;
+
+    let status = loop {
+        if is_install_cancelled() {
+            let _ = child.kill();
+            let _ = std::fs::remove_file(&final_path);
+            return Err("Ollama installation cancelled.".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(Duration::from_millis(300)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&final_path);
+                return Err(format!("Installer wait error: {e}"));
+            }
+        }
+    };
+    let _ = std::fs::remove_file(&final_path);
+
+    if !status.success() {
+        return Err(format!(
+            "OllamaSetup.exe exited with code {:?}",
+            status.code()
+        ));
+    }
+
+    emit_install_progress(
+        app,
+        InstallProgressPayload {
+            target: target.to_string(),
+            phase: "starting".to_string(),
+            line: "Ollama installed! Starting local server (:11434)...".to_string(),
+            percent: Some(98),
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.max(downloaded),
+            speed_mbps: None,
+            done: false,
+            ok: true,
+        },
+    );
+
+    if let Some(bin) = find_ollama_binary() {
+        let _ = spawn_ollama_serve_and_wait(&bin, 10);
+    }
+
+    Ok("Ollama installed and ready on :11434.".to_string())
+}
+
+fn pull_ollama_model_streaming(app: &AppHandle, target: &str, tag: &str) -> Result<String, String> {
+    let bin = find_ollama_binary()
+        .ok_or_else(|| "Ollama is not installed yet. Click Install Ollama first.".to_string())?;
+
+    emit_install_progress(
+        app,
+        InstallProgressPayload {
+            target: target.to_string(),
+            phase: "starting".to_string(),
+            line: format!("Ensuring Ollama (:11434) is online before pulling {tag}..."),
+            percent: Some(0),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_mbps: None,
+            done: false,
+            ok: true,
+        },
+    );
+    spawn_ollama_serve_and_wait(&bin, 12)?;
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+
+    let resp = agent
+        .post(&format!("{OLLAMA_BASE}/api/pull"))
+        .set("Content-Type", "application/json")
+        .send_json(serde_json::json!({ "name": tag, "stream": true }))
+        .map_err(|e| format!("Ollama /api/pull failed for {tag}: {e}"))?;
+
+    let reader = BufReader::new(resp.into_reader());
+    let started = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_status = String::new();
+
+    for line_res in reader.lines() {
+        if is_install_cancelled() {
+            return Err(format!("Cancelled downloading {tag}."));
+        }
+        let raw = line_res.map_err(|e| format!("Stream interrupted while pulling {tag}: {e}"))?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        if let Some(err) = val.get("error").and_then(|s| s.as_str()) {
+            return Err(format!("Ollama pull error: {err}"));
+        }
+        let status_txt = val
+            .get("status")
+            .and_then(|s| s.as_str())
+            .unwrap_or("pulling")
+            .to_string();
+        let total = val.get("total").and_then(|n| n.as_u64()).unwrap_or(0);
+        let completed = val.get("completed").and_then(|n| n.as_u64()).unwrap_or(0);
+
+        let status_changed = status_txt != last_status;
+        if status_changed || last_emit.elapsed() >= Duration::from_millis(200) {
+            let pct = if total > 0 {
+                Some(((completed as f64 / total as f64) * 100.0).min(100.0) as u8)
+            } else if status_txt.eq_ignore_ascii_case("success") {
+                Some(100)
+            } else {
+                None
+            };
+            let elapsed = started.elapsed().as_secs_f64().max(0.1);
+            let speed_mbps = if completed > 0 {
+                Some(((completed as f64 / (1024.0 * 1024.0) / elapsed) * 10.0).round() / 10.0)
+            } else {
+                None
+            };
+            let line = if total > 0 {
+                format!(
+                    "{tag} — {}% ({} / {}){}",
+                    pct.unwrap_or(0),
+                    format_bytes_human(completed),
+                    format_bytes_human(total),
+                    speed_mbps
+                        .map(|s| format!(" · {s:.1} MB/s"))
+                        .unwrap_or_default()
+                )
+            } else {
+                format!("{tag} — {status_txt}")
+            };
+
+            emit_install_progress(
+                app,
+                InstallProgressPayload {
+                    target: target.to_string(),
+                    phase: "pulling".to_string(),
+                    line,
+                    percent: pct,
+                    downloaded_bytes: completed,
+                    total_bytes: total,
+                    speed_mbps,
+                    done: false,
+                    ok: true,
+                },
+            );
+            last_status = status_txt;
+            last_emit = Instant::now();
+        }
+    }
+
+    Ok(format!("Model {tag} downloaded and ready."))
+}
+
+fn spawn_stream_reader<R: Read + Send + 'static>(
+    mut stream: R,
+    app: AppHandle,
+    target: String,
+    last_line_shared: Arc<Mutex<String>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        let mut acc = Vec::<u8>::new();
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+        let mut flush_segment = |segment: &[u8]| {
+            let raw = String::from_utf8_lossy(segment);
+            let cleaned = strip_ansi_codes(&raw);
+            if cleaned.is_empty() {
+                return;
+            }
+            let clipped: String = cleaned.chars().take(180).collect();
+            if let Ok(mut g) = last_line_shared.lock() {
+                *g = clipped.clone();
+            }
+            if last_emit.elapsed() >= Duration::from_millis(180) {
+                let pct = extract_percent_from_line(&clipped);
+                emit_install_progress(
+                    &app,
+                    InstallProgressPayload {
+                        target: target.clone(),
+                        phase: "cloning".to_string(),
+                        line: clipped,
+                        percent: pct,
+                        downloaded_bytes: 0,
+                        total_bytes: 0,
+                        speed_mbps: None,
+                        done: false,
+                        ok: true,
+                    },
+                );
+                last_emit = Instant::now();
+            }
+        };
+
+        while let Ok(n) = stream.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            for &b in &buf[..n] {
+                if b == b'\r' || b == b'\n' {
+                    if !acc.is_empty() {
+                        flush_segment(&acc);
+                        acc.clear();
+                    }
+                } else if acc.len() < 512 {
+                    acc.push(b);
+                }
+            }
+        }
+        if !acc.is_empty() {
+            flush_segment(&acc);
+        }
+    })
 }
 
 fn run_streaming_command(
@@ -2215,26 +2688,63 @@ fn run_streaming_command(
         .spawn()
         .map_err(|e| format!("Failed to run {program}: {e}"))?;
 
-    let mut last_line = String::new();
+    let last_line = Arc::new(Mutex::new(String::new()));
+    let mut handles = Vec::new();
     if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                last_line = trimmed.chars().take(180).collect();
-                emit_install_line(app, target, &last_line, false, true);
+        handles.push(spawn_stream_reader(
+            stdout,
+            app.clone(),
+            target.to_string(),
+            Arc::clone(&last_line),
+        ));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        handles.push(spawn_stream_reader(
+            stderr,
+            app.clone(),
+            target.to_string(),
+            Arc::clone(&last_line),
+        ));
+    }
+
+    let status = loop {
+        if is_install_cancelled() {
+            let _ = child.kill();
+            for h in handles {
+                let _ = h.join();
+            }
+            return Err(format!("{program} cancelled by user."));
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(Duration::from_millis(180)),
+            Err(e) => {
+                for h in handles {
+                    let _ = h.join();
+                }
+                return Err(format!("Failed waiting for {program}: {e}"));
             }
         }
+    };
+
+    for h in handles {
+        let _ = h.join();
     }
-    let status = child
-        .wait()
-        .map_err(|e| format!("Failed waiting for {program}: {e}"))?;
+
+    let final_line = last_line
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
     if status.success() {
-        Ok(if last_line.is_empty() {
+        Ok(if final_line.is_empty() {
             "Completed.".to_string()
         } else {
-            last_line
+            final_line
         })
+    } else if !final_line.is_empty() {
+        Err(format!("{program} failed: {final_line}"))
     } else {
         Err(format!("{program} exited with code {:?}", status.code()))
     }
@@ -2243,43 +2753,44 @@ fn run_streaming_command(
 /// Safe allowlisted 1-click installer for Ollama, Ollama models, and optional public ecosystem repos.
 pub fn install_local_ai_target(app: &AppHandle, target: &str) -> Result<String, String> {
     let clean = target.trim();
-    emit_install_line(app, clean, format!("Starting {clean}..."), false, true);
+    let in_progress = INSTALL_IN_PROGRESS.get_or_init(|| AtomicBool::new(false));
+    if in_progress.swap(true, Ordering::SeqCst) {
+        return Err("Another Local AI download/install is already in progress.".to_string());
+    }
+    INSTALL_CANCEL
+        .get_or_init(|| AtomicBool::new(false))
+        .store(false, Ordering::SeqCst);
+
+    struct Guard<'a>(&'a AtomicBool);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard(in_progress);
+
+    emit_install_progress(
+        app,
+        InstallProgressPayload {
+            target: clean.to_string(),
+            phase: "starting".to_string(),
+            line: format!("Starting {clean}..."),
+            percent: Some(0),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_mbps: None,
+            done: false,
+            ok: true,
+        },
+    );
 
     let res = if clean == "ollama" {
-        run_streaming_command(
-            app,
-            clean,
-            "winget",
-            &[
-                "install",
-                "-e",
-                "--id",
-                "Ollama.Ollama",
-                "--accept-source-agreements",
-                "--accept-package-agreements",
-            ],
-        )
+        install_ollama_direct(app, clean)
     } else if clean == "ollama-serve" {
         let bin = find_ollama_binary()
             .ok_or_else(|| "Ollama is not installed yet. Install Ollama first.".to_string())?;
-        let mut cmd = Command::new(&bin);
-        cmd.arg("serve")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn()
-            .map_err(|e| format!("Failed to start Ollama serve: {e}"))?;
-        let probe = short_agent();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if probe_ollama_models(&probe).0 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        Ok("Ollama server started on :11434.".to_string())
+        spawn_ollama_serve_and_wait(&bin, 12)
+            .map(|()| "Ollama server started on :11434.".to_string())
     } else if let Some(model_tag) = clean.strip_prefix("ollama-model:") {
         let tag = model_tag.trim();
         let valid = !tag.is_empty()
@@ -2288,53 +2799,73 @@ pub fn install_local_ai_target(app: &AppHandle, target: &str) -> Result<String, 
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '/'));
         if !valid {
-            return Err("Invalid Ollama model tag.".to_string());
+            Err("Invalid Ollama model tag.".to_string())
+        } else {
+            pull_ollama_model_streaming(app, clean, tag)
         }
-        let bin = find_ollama_binary()
-            .ok_or_else(|| "Ollama is not installed yet. Click Install Ollama first.".to_string())?;
-        // Ensure Ollama server is up before pulling
-        let probe = short_agent();
-        if !probe_ollama_models(&probe).0 {
-            let mut srv = Command::new(&bin);
-            srv.arg("serve")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            #[cfg(windows)]
-            srv.creation_flags(CREATE_NO_WINDOW);
-            let _ = srv.spawn();
-            std::thread::sleep(Duration::from_secs(2));
-        }
-        run_streaming_command(app, clean, &bin, &["pull", tag])
     } else if let Some(eco_id) = clean.strip_prefix("ecosystem:") {
         let (repo_url, folder) = match eco_id {
             "picocode" => ("https://github.com/ffalcon3098-droid/PicoCode.git", "PicoCode"),
             "picostudio" => ("https://github.com/ffalcon3098-droid/PicoStudio.git", "PicoStudio"),
             "localvid" => ("https://github.com/ffalcon3098-droid/localVid.git", "localVid"),
-            _ => return Err(format!("Unknown ecosystem target: {eco_id}")),
+            _ => ("", ""),
         };
-        let apps_root = default_veliq_apps_root();
-        let _ = std::fs::create_dir_all(&apps_root);
-        let dest = apps_root.join(folder);
-        if dest.is_dir() {
-            Ok(format!("{folder} is already installed at {}", dest.display()))
+        if repo_url.is_empty() {
+            Err(format!("Unknown ecosystem target: {eco_id}"))
         } else {
-            let dest_str = dest.to_string_lossy().to_string();
-            run_streaming_command(
-                app,
-                clean,
-                "git",
-                &["clone", "--depth", "1", repo_url, &dest_str],
-            )
-            .map(|_| format!("Installed {folder} to {dest_str}"))
+            let apps_root = default_veliq_apps_root();
+            let _ = std::fs::create_dir_all(&apps_root);
+            let dest = apps_root.join(folder);
+            if dest.is_dir() {
+                Ok(format!("{folder} is already installed at {}", dest.display()))
+            } else {
+                let dest_str = dest.to_string_lossy().to_string();
+                run_streaming_command(
+                    app,
+                    clean,
+                    "git",
+                    &["clone", "--progress", "--depth", "1", repo_url, &dest_str],
+                )
+                .map(|_| format!("Installed {folder} to {dest_str}"))
+            }
         }
     } else {
         Err(format!("Unsupported install target: {clean}"))
     };
 
     match &res {
-        Ok(msg) => emit_install_line(app, clean, msg, true, true),
-        Err(err) => emit_install_line(app, clean, err, true, false),
+        Ok(msg) => emit_install_progress(
+            app,
+            InstallProgressPayload {
+                target: clean.to_string(),
+                phase: "done".to_string(),
+                line: msg.clone(),
+                percent: Some(100),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                speed_mbps: None,
+                done: true,
+                ok: true,
+            },
+        ),
+        Err(err) => emit_install_progress(
+            app,
+            InstallProgressPayload {
+                target: clean.to_string(),
+                phase: if is_install_cancelled() {
+                    "cancelled".to_string()
+                } else {
+                    "error".to_string()
+                },
+                line: err.clone(),
+                percent: None,
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                speed_mbps: None,
+                done: true,
+                ok: false,
+            },
+        ),
     }
     res
 }
@@ -2360,5 +2891,14 @@ mod tests {
         let (mb, _) = preset_system_prompt("morning_brief");
         assert!(tr.contains("translator"));
         assert!(mb.to_lowercase().contains("brief") || mb.contains("brifing") || mb.contains("Günlük"));
+    }
+
+    #[test]
+    fn parses_ansi_and_progress_percentages() {
+        let clean = strip_ansi_codes("\x1b[32mReceiving objects:  64% (12/19)\x1b[0m\r");
+        assert_eq!(clean, "Receiving objects:  64% (12/19)");
+        assert_eq!(extract_percent_from_line(&clean), Some(64));
+        assert_eq!(format_bytes_human(1_953_925_384), "1.82 GB");
+        assert_eq!(format_bytes_human(524_288_000), "500.0 MB");
     }
 }

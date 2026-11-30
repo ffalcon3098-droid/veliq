@@ -4105,6 +4105,11 @@ pub async fn local_ai_install_target(app: AppHandle, target: String) -> Result<S
 }
 
 #[tauri::command]
+pub fn local_ai_cancel_install() -> bool {
+    crate::integrations::local_ai::cancel_local_ai_install()
+}
+
+#[tauri::command]
 pub fn get_automations_snapshot(
     state: State<'_, Arc<AppState>>,
 ) -> crate::automations::AutomationsSnapshot {

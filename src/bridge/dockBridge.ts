@@ -174,11 +174,17 @@ export interface LocalAiSetupSnapshot {
   wingetAvailable: boolean;
   gitAvailable: boolean;
   appsRoot: string;
+  activeInstall?: LocalAiInstallProgress | null;
 }
 
 export interface LocalAiInstallProgress {
   target: string;
+  phase: string;
   line: string;
+  percent?: number | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedMbps?: number | null;
   done: boolean;
   ok: boolean;
 }
@@ -1178,6 +1184,10 @@ export const dockBridge = {
 
   localAiInstallTarget(target: string): Promise<string> {
     return invoke<string>("local_ai_install_target", { target });
+  },
+
+  localAiCancelInstall(): Promise<boolean> {
+    return invoke<boolean>("local_ai_cancel_install");
   },
 
   onLocalAiInstallProgress(

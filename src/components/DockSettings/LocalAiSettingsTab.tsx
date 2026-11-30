@@ -12,12 +12,14 @@ import {
   RefreshCw,
   Sparkles,
   Square,
+  X,
   Zap,
 } from "lucide-react";
 import {
   dockBridge,
   type EcosystemAppStatus,
   type InstalledLocalModel,
+  type LocalAiInstallProgress,
   type LocalAiSetupSnapshot,
   type LocalAiStatusSnapshot,
 } from "../../bridge/dockBridge";
@@ -40,7 +42,7 @@ export const LocalAiSettingsTab: React.FC = () => {
   const [ggufModels, setGgufModels] = useState<InstalledLocalModel[]>([]);
   const [ecosystem, setEcosystem] = useState<EcosystemAppStatus[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [installLog, setInstallLog] = useState<{ target: string; line: string; ok: boolean } | null>(null);
+  const [installProgress, setInstallProgress] = useState<LocalAiInstallProgress | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -54,8 +56,22 @@ export const LocalAiSettingsTab: React.FC = () => {
       setStatus(st);
       setGgufModels(mods);
       setEcosystem(eco);
+      if (s.activeInstall && !s.activeInstall.done) {
+        setInstallProgress(s.activeInstall);
+        setBusyKey(`install:${s.activeInstall.target}`);
+      }
     } catch (err) {
-      setInstallLog({ target: "refresh", line: String(err), ok: false });
+      setInstallProgress({
+        target: "refresh",
+        phase: "error",
+        line: String(err),
+        percent: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: false,
+      });
     }
   }, []);
 
@@ -64,10 +80,12 @@ export const LocalAiSettingsTab: React.FC = () => {
     let unlisten: (() => void) | null = null;
     void dockBridge
       .onLocalAiInstallProgress((payload) => {
-        setInstallLog({ target: payload.target, line: payload.line, ok: payload.ok });
+        setInstallProgress(payload);
         if (payload.done) {
           setBusyKey(null);
           void refresh();
+        } else {
+          setBusyKey(`install:${payload.target}`);
         }
       })
       .then((fn) => {
@@ -80,15 +98,53 @@ export const LocalAiSettingsTab: React.FC = () => {
 
   const runInstall = async (target: string) => {
     setBusyKey(`install:${target}`);
-    setInstallLog({ target, line: `Starting ${target}...`, ok: true });
+    setInstallProgress({
+      target,
+      phase: "starting",
+      line: `Starting ${target}...`,
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedMbps: null,
+      done: false,
+      ok: true,
+    });
     try {
       const msg = await dockBridge.localAiInstallTarget(target);
-      setInstallLog({ target, line: msg, ok: true });
+      setInstallProgress({
+        target,
+        phase: "done",
+        line: msg,
+        percent: 100,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: true,
+      });
       await refresh();
     } catch (err) {
-      setInstallLog({ target, line: String(err), ok: false });
+      setInstallProgress({
+        target,
+        phase: "error",
+        line: String(err),
+        percent: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: false,
+      });
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleCancelInstall = async () => {
+    try {
+      await dockBridge.localAiCancelInstall();
+    } catch {
+      // ignore
     }
   };
 
@@ -102,7 +158,17 @@ export const LocalAiSettingsTab: React.FC = () => {
       setStatus(next);
       await refresh();
     } catch (err) {
-      setInstallLog({ target: service, line: String(err), ok: false });
+      setInstallProgress({
+        target: service,
+        phase: "error",
+        line: String(err),
+        percent: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: false,
+      });
     } finally {
       setBusyKey(null);
     }
@@ -114,7 +180,17 @@ export const LocalAiSettingsTab: React.FC = () => {
       await dockBridge.localAiSwitchModel(modelId);
       await refresh();
     } catch (err) {
-      setInstallLog({ target: modelId, line: String(err), ok: false });
+      setInstallProgress({
+        target: modelId,
+        phase: "error",
+        line: String(err),
+        percent: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: false,
+      });
     } finally {
       setBusyKey(null);
     }
@@ -126,7 +202,17 @@ export const LocalAiSettingsTab: React.FC = () => {
       const next = await dockBridge.localAiEcosystemControl(appId, action);
       setEcosystem(next);
     } catch (err) {
-      setInstallLog({ target: appId, line: String(err), ok: false });
+      setInstallProgress({
+        target: appId,
+        phase: "error",
+        line: String(err),
+        percent: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedMbps: null,
+        done: true,
+        ok: false,
+      });
     } finally {
       setBusyKey(null);
     }
@@ -188,10 +274,58 @@ export const LocalAiSettingsTab: React.FC = () => {
         </div>
       </div>
 
-      {installLog && (
-        <div className={`vstudio-install-toast ${installLog.ok ? "is-ok" : "is-err"}`}>
-          <Sparkles size={12} />
-          <code>{installLog.line}</code>
+      {installProgress && (
+        <div
+          className={`vstudio-install-toast ${
+            installProgress.ok ? "is-ok" : "is-err"
+          } ${!installProgress.done ? "is-active" : ""}`}
+        >
+          <div className="vstudio-install-top">
+            <div className="vstudio-install-title">
+              <Sparkles size={12} />
+              <span className="vstudio-install-phase">{installProgress.phase}</span>
+              <code>{installProgress.line}</code>
+            </div>
+            <div className="vstudio-install-right">
+              {typeof installProgress.percent === "number" && (
+                <span className="vstudio-install-pct">{installProgress.percent}%</span>
+              )}
+              {!installProgress.done ? (
+                <button
+                  type="button"
+                  className="settings-btn is-danger-subtle"
+                  onClick={() => void handleCancelInstall()}
+                  title="Cancel download/install"
+                >
+                  <X size={11} /> Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() => setInstallProgress(null)}
+                  title="Dismiss"
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          </div>
+          {!installProgress.done && (
+            <div className="vstudio-progress-track">
+              <div
+                className={`vstudio-progress-fill ${
+                  typeof installProgress.percent !== "number" ? "is-indeterminate" : ""
+                }`}
+                style={{
+                  width:
+                    typeof installProgress.percent === "number"
+                      ? `${Math.max(3, Math.min(100, installProgress.percent))}%`
+                      : "38%",
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -203,7 +337,7 @@ export const LocalAiSettingsTab: React.FC = () => {
               <Download size={14} /> 1-Click Local Model Setup (Ollama)
             </h3>
             <p className="vstudio-muted-line">
-              Works out-of-the-box for any Windows machine—no manual config needed.
+              Direct official installer (~1.82 GB) with live speed &amp; progress bar—no manual config needed.
             </p>
           </div>
           <div className="vstudio-ai-head-right">
@@ -211,11 +345,15 @@ export const LocalAiSettingsTab: React.FC = () => {
               <button
                 type="button"
                 className="settings-btn is-selected"
-                disabled={busyKey !== null || !setup?.wingetAvailable}
+                disabled={busyKey !== null}
                 onClick={() => void runInstall("ollama")}
               >
                 <Download size={12} />
-                {busyKey === "install:ollama" ? "Installing Ollama..." : "Install Ollama (winget)"}
+                {busyKey === "install:ollama"
+                  ? typeof installProgress?.percent === "number"
+                    ? `Installing Ollama (${installProgress.percent}%)`
+                    : "Downloading Ollama..."
+                  : "Install Ollama (~1.8 GB)"}
               </button>
             ) : !setup.ollamaOnline ? (
               <button
@@ -258,7 +396,11 @@ export const LocalAiSettingsTab: React.FC = () => {
                     title={setup?.ollamaInstalled ? `ollama pull ${m.tag}` : "Install Ollama first"}
                   >
                     <Download size={11} />
-                    {pulling ? "Downloading..." : "Download"}
+                    {pulling
+                      ? typeof installProgress?.percent === "number"
+                        ? `${installProgress.percent}%`
+                        : "Downloading..."
+                      : "Download"}
                   </button>
                 )}
               </div>

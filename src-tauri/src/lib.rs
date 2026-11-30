@@ -1049,6 +1049,7 @@ pub fn run() {
             commands::local_ai_ecosystem_control,
             commands::local_ai_setup_status,
             commands::local_ai_install_target,
+            commands::local_ai_cancel_install,
             commands::get_automations_snapshot,
             commands::update_automations_config,
             commands::clear_automation_runs,
