@@ -19,6 +19,7 @@ import {
   type AutomationRunLog,
   type AutomationsConfig,
   type AutomationsSnapshot,
+  type DetectedNoteDestinations,
 } from "../../bridge/dockBridge";
 
 interface FlowsTabProps {
@@ -31,6 +32,7 @@ const HITL_CLI_SNIPPET =
 
 export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyText }) => {
   const [snap, setSnap] = useState<AutomationsSnapshot | null>(null);
+  const [noteDests, setNoteDests] = useState<DetectedNoteDestinations | null>(null);
   const [busyFlow, setBusyFlow] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedCli, setCopiedCli] = useState(false);
@@ -46,11 +48,28 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyT
 
   useEffect(() => {
     void load();
+    void dockBridge
+      .detectNoteDestinations()
+      .then(setNoteDests)
+      .catch(() => {});
     const id = window.setInterval(() => {
       void load();
     }, 3500);
     return () => window.clearInterval(id);
   }, [load]);
+
+  const pickNotesDir = async () => {
+    try {
+      const picked = await dockBridge.pickLayoutPaths("folder");
+      if (!picked || picked.length === 0) return;
+      await saveConfig((c) => ({
+        ...c,
+        voiceToTasks: { ...c.voiceToTasks, notesDir: picked[0] },
+      }));
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
 
   const saveConfig = async (updater: (cfg: AutomationsConfig) => AutomationsConfig) => {
     if (!snap) return;
@@ -252,14 +271,16 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyT
             </div>
           </section>
 
-          {/* #3 Voice -> Veliq Tasks */}
+          {/* #3 Voice -> Smart Knowledge Notes & Tasks */}
           <section className="agent-dev-card flow-card">
             <div className="flow-card-top">
               <div className="flow-title-row">
                 <Mic size={14} className="flow-ico is-cyan" />
                 <div>
-                  <strong>Sesli Not → Veliq Görevleri</strong>
-                  <small>PicoVoice deşifre → LLM aksiyonları → To-Do listesi</small>
+                  <strong>Sesli Not → Akıllı Not &amp; Görevler</strong>
+                  <small>
+                    Whisper deşifre → LLM konu/başlık analizi → Obsidian / OneNote / MD + Görevler
+                  </small>
                 </div>
               </div>
               <label className="flow-switch">
@@ -282,10 +303,71 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyT
               </label>
             </div>
 
+            <div className="flow-dest-row">
+              {(
+                [
+                  { id: "obsidian", label: "Obsidian Vault" },
+                  { id: "markdown", label: "Markdown (.md)" },
+                  { id: "onenote", label: "OneNote" },
+                  { id: "dock", label: "Sadece Dock" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`settings-btn ${
+                    cfg.voiceToTasks.noteDestination === opt.id ? "is-selected" : ""
+                  }`}
+                  onClick={() =>
+                    void saveConfig((c) => ({
+                      ...c,
+                      voiceToTasks: { ...c.voiceToTasks, noteDestination: opt.id },
+                    }))
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {noteDests && noteDests.obsidianVaults.length > 0 && (
+              <div className="flow-vault-chips">
+                <span>Bulunan Obsidian Vault:</span>
+                {noteDests.obsidianVaults.map((v) => (
+                  <button
+                    key={v.path}
+                    type="button"
+                    className={`settings-btn ${
+                      cfg.voiceToTasks.notesDir === v.path ? "is-selected" : ""
+                    }`}
+                    onClick={() =>
+                      void saveConfig((c) => ({
+                        ...c,
+                        voiceToTasks: {
+                          ...c.voiceToTasks,
+                          noteDestination: "obsidian",
+                          notesDir: v.path,
+                        },
+                      }))
+                    }
+                  >
+                    {v.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flow-path-pill" title={cfg.voiceToTasks.watchDir}>
-              <span>İzlenen klasör:</span>
+              <span>Ses klasörü:</span>
               <code>{cfg.voiceToTasks.watchDir}</code>
             </div>
+
+            {cfg.voiceToTasks.noteDestination !== "dock" && (
+              <div className="flow-path-pill" title={cfg.voiceToTasks.notesDir}>
+                <span>Not hedefi:</span>
+                <code>{cfg.voiceToTasks.notesDir || noteDests?.defaultNotesDir}</code>
+              </div>
+            )}
 
             <div className="flow-controls">
               <label className="flow-check">
@@ -299,8 +381,26 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyT
                     }))
                   }
                 />
-                <span>Eklerken dock onayı iste</span>
+                <span>Kaydederken dock onayı iste</span>
               </label>
+              {cfg.voiceToTasks.noteDestination !== "onenote" && (
+                <label className="flow-check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.voiceToTasks.alsoSyncOnenote)}
+                    onChange={(e) =>
+                      void saveConfig((c) => ({
+                        ...c,
+                        voiceToTasks: {
+                          ...c.voiceToTasks,
+                          alsoSyncOnenote: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <span>OneNote&apos;a da aktar</span>
+                </label>
+              )}
             </div>
 
             <div className="flow-actions">
@@ -311,14 +411,21 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeWorkspacePath, onCopyT
                 onClick={() => void pickAndRunVoice()}
               >
                 <Play size={11} />
-                {busyFlow === "voice_to_tasks" ? "Dönüştürülüyor..." : "Ses Dosyası Seç"}
+                {busyFlow === "voice_to_tasks" ? "Analiz Ediliyor..." : "Ses Dosyası Analiz Et"}
               </button>
               <button
                 type="button"
                 className="settings-btn"
-                onClick={() => void openFolder(cfg.voiceToTasks.watchDir)}
+                onClick={() => void pickNotesDir()}
               >
-                <FolderOpen size={11} /> Klasörü Aç
+                <FolderOpen size={11} /> Vault / Hedef Seç
+              </button>
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={() => void openFolder(cfg.voiceToTasks.notesDir || cfg.voiceToTasks.watchDir)}
+              >
+                <FolderOpen size={11} /> Notlar
               </button>
             </div>
           </section>

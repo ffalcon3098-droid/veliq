@@ -414,7 +414,9 @@ impl DockSettings {
         self.bottom_margin = self.bottom_margin.clamp(0, 80);
         if !matches!(
             self.theme.as_str(),
-            "split-islands"
+            "pastel-chalk"
+                | "pixel-bit"
+                | "split-islands"
                 | "monolith-hud"
                 | "kinetic-shelf"
                 | "editorial-mono"

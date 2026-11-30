@@ -149,7 +149,7 @@ fn llm_agent() -> ureq::Agent {
         .build()
 }
 
-fn percent_encode(input: &str) -> String {
+pub(crate) fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.as_bytes() {
         match b {

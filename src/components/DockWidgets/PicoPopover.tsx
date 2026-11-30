@@ -1228,6 +1228,7 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
             voiceSpeed={store.voiceSpeed}
             voiceAutoAsk={store.voiceAutoAsk}
             copiedTranscript={copiedId === "transcript"}
+            defaultWorkspacePath={defaultWorkspacePath}
             onToggleVoice={() => void handleToggleVoice()}
             onTtsTextChange={(txt) => updatePicoState((prev) => ({ ...prev, ttsText: txt }))}
             onVoiceSpeedChange={(speed) =>

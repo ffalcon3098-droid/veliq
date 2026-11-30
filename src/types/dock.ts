@@ -33,6 +33,8 @@ export interface DockFolder {
 }
 
 export type DockTheme =
+  | "pastel-chalk"
+  | "pixel-bit"
   | "split-islands"
   | "monolith-hud"
   | "kinetic-shelf"
@@ -865,7 +867,18 @@ export interface AgentCenterSnapshot {
 }
 
 export interface PanelState {
-  kind: "none" | "settings" | "popover" | "context" | "app-preview" | "start" | "dock-menu" | "layouts" | "folder";
+  kind:
+    | "none"
+    | "settings"
+    | "command-palette"
+    | "cheat-sheet"
+    | "popover"
+    | "context"
+    | "app-preview"
+    | "start"
+    | "dock-menu"
+    | "layouts"
+    | "folder";
   popoverId: ActivePopover | "search" | (string & {});
   contextAppKey: string | null;
   sourceLabel: string;

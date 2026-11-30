@@ -5,6 +5,9 @@ use crate::integrations::local_ai::{
     analyze_doc_in_picodocs, run_quick_assist, speak_via_picovoice, transcribe_via_picovoice,
     upload_doc_to_picodocs,
 };
+use crate::integrations::smart_notes::{
+    default_veliq_notes_dir, detect_obsidian_vaults, export_smart_note, synthesize_smart_note,
+};
 use crate::settings::layouts::WorkLayout;
 use crate::widgets::git::probe_git_workspace;
 use crate::widgets::notes::{load_notes, save_notes, QuickNote};
@@ -52,6 +55,20 @@ pub struct VoiceToTasksConfig {
     pub target_workspace: String,
     pub language: String,
     pub require_approval: bool,
+    #[serde(default = "default_note_destination")]
+    pub note_destination: String, // "obsidian" | "markdown" | "onenote" | "dock"
+    #[serde(default)]
+    pub notes_dir: String,
+    #[serde(default)]
+    pub also_sync_onenote: bool,
+}
+
+fn default_note_destination() -> String {
+    if !detect_obsidian_vaults().is_empty() {
+        "obsidian".to_string()
+    } else {
+        "markdown".to_string()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +151,13 @@ impl Default for AutomationsConfig {
                 target_workspace: root.to_string_lossy().to_string(),
                 language: "tr".to_string(),
                 require_approval: true,
+                note_destination: default_note_destination(),
+                notes_dir: detect_obsidian_vaults()
+                    .into_iter()
+                    .next()
+                    .map(|v| v.path)
+                    .unwrap_or_else(|| default_veliq_notes_dir().to_string_lossy().to_string()),
+                also_sync_onenote: false,
             },
             hitl_gate: HitlGateConfig {
                 default_timeout_secs: 60,
@@ -164,6 +188,19 @@ impl AutomationsConfig {
         }
         if self.voice_to_tasks.language.trim().is_empty() {
             self.voice_to_tasks.language = "tr".to_string();
+        }
+        if !matches!(
+            self.voice_to_tasks.note_destination.as_str(),
+            "obsidian" | "markdown" | "onenote" | "dock"
+        ) {
+            self.voice_to_tasks.note_destination = default_note_destination();
+        }
+        if self.voice_to_tasks.notes_dir.trim().is_empty() {
+            self.voice_to_tasks.notes_dir = detect_obsidian_vaults()
+                .into_iter()
+                .next()
+                .map(|v| v.path)
+                .unwrap_or_else(|| default_veliq_notes_dir().to_string_lossy().to_string());
         }
         self.hitl_gate.default_timeout_secs = self.hitl_gate.default_timeout_secs.clamp(10, 300);
         self
@@ -1018,23 +1055,24 @@ where
     };
 
     let source_text = if !tr.text.is_empty() { tr.text.clone() } else { tr.summary.clone() };
-    let extracted_raw = run_quick_assist(
-        "Bu ses kaydı dökümünden sadece net, uygulanabilir yapılacak görevleri madde madde çıkar (her satırda 1 görev, kısa ve eylem odaklı).",
-        "actions",
-        &source_text,
-        &[],
-    )
-    .map(|r| r.answer)
-    .unwrap_or_else(|_| source_text.clone());
+    let smart_note = synthesize_smart_note(&source_text, &cfg.voice_to_tasks.language, &filename);
+    let tasks = if !smart_note.action_items.is_empty() {
+        smart_note.action_items.clone()
+    } else {
+        extract_action_tasks(&source_text)
+    };
 
-    let tasks = extract_action_tasks(&extracted_raw);
-
-    if cfg.voice_to_tasks.require_approval && !tasks.is_empty() {
-        let preview = format!("{} görev eklensin mi? ({})", tasks.len(), tasks.first().cloned().unwrap_or_default());
+    if cfg.voice_to_tasks.require_approval {
+        let preview = format!(
+            "Akıllı not \"{}\" ({}) + {} görev kaydedilsin mi?",
+            smart_note.title,
+            cfg.voice_to_tasks.note_destination,
+            tasks.len()
+        );
         mgr.push_run(AutomationRunLog {
             id: run_id.clone(),
             flow_id: "voice_to_tasks".into(),
-            title: format!("Sesli Not → Görevler: {filename}"),
+            title: format!("Akıllı Ses Notu: {}", smart_note.title),
             status: "waiting_approval".into(),
             summary: format!("Dock onayı bekleniyor: {preview}"),
             output_path: None,
@@ -1045,7 +1083,7 @@ where
         let approved = request_human_approval(
             store,
             approval_hub,
-            "Voice → Tasks",
+            "Voice → Smart Note",
             &preview,
             Some(&target_ws),
             cfg.hitl_gate.default_timeout_secs,
@@ -1057,9 +1095,9 @@ where
             let denied = AutomationRunLog {
                 id: run_id,
                 flow_id: "voice_to_tasks".into(),
-                title: format!("Sesli Not → Görevler: {filename}"),
+                title: format!("Akıllı Ses Notu: {}", smart_note.title),
                 status: "denied".into(),
-                summary: "Çıkarılan görevlerin eklenmesi reddedildi.".into(),
+                summary: "Akıllı ses notunun kaydedilmesi reddedildi.".into(),
                 output_path: None,
                 audio_url: None,
                 tasks_created: 0,
@@ -1069,6 +1107,16 @@ where
             return denied;
         }
     }
+
+    let exported = export_smart_note(
+        mgr.data_dir(),
+        &smart_note,
+        &cfg.voice_to_tasks.note_destination,
+        Some(&cfg.voice_to_tasks.notes_dir),
+        cfg.voice_to_tasks.also_sync_onenote,
+        emit_notes,
+    )
+    .ok();
 
     let added = persist_tasks_to_veliq(
         mgr.data_dir(),
@@ -1084,23 +1132,40 @@ where
         "done",
         Some(&target_ws),
         Some("veliq-voice-flow"),
-        Some(&format!("+{added} tasks from voice")),
+        Some(&format!("Note: {} (+{added} tasks)", smart_note.title)),
         Some("veliq-flow"),
     ) {
         emit_agents(s);
     }
 
-    let summary_text = format!(
-        "{added} görev To-Do listesine eklendi:\n{}",
-        tasks.iter().map(|t| format!("• {t}")).collect::<Vec<_>>().join("\n")
-    );
+    let mut summary_parts = vec![
+        format!("Başlık: {} [{}]", smart_note.title, smart_note.category),
+    ];
+    if let Some(ref exp) = exported {
+        summary_parts.push(exp.message.clone());
+    }
+    if !smart_note.key_points.is_empty() {
+        summary_parts.push(
+            smart_note
+                .key_points
+                .iter()
+                .take(3)
+                .map(|p| format!("• {p}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    if added > 0 {
+        summary_parts.push(format!("+{added} aksiyon görevi To-Do listesine eklendi."));
+    }
+
     let ok_log = AutomationRunLog {
         id: run_id,
         flow_id: "voice_to_tasks".into(),
-        title: format!("Sesli Not → Görevler: {filename}"),
+        title: format!("Akıllı Ses Notu: {}", smart_note.title),
         status: "done".into(),
-        summary: summary_text,
-        output_path: None,
+        summary: summary_parts.join("\n"),
+        output_path: exported.and_then(|e| e.saved_path),
         audio_url: None,
         tasks_created: added,
         created_at: now_iso_utc(),

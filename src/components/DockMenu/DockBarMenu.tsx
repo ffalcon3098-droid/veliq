@@ -1,10 +1,12 @@
 import React from "react";
-import { Activity, LayoutGrid, Pencil, Power, Settings, SlidersHorizontal } from "lucide-react";
+import { Activity, Command, Keyboard, LayoutGrid, Pencil, Power, Settings, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../../i18n/useI18n";
 
 interface DockBarMenuProps {
   onSettings: () => void;
   onEditDock?: () => void;
+  onCommandPalette?: () => void;
+  onCheatSheet?: () => void;
   onTaskbar: () => void;
   onTaskManager?: () => void;
   onStart: () => void;
@@ -14,6 +16,8 @@ interface DockBarMenuProps {
 export const DockBarMenu: React.FC<DockBarMenuProps> = ({
   onSettings,
   onEditDock,
+  onCommandPalette,
+  onCheatSheet,
   onTaskbar,
   onTaskManager,
   onStart,
@@ -26,6 +30,18 @@ export const DockBarMenu: React.FC<DockBarMenuProps> = ({
         <span>veliq.</span>
         <small>Dock</small>
       </div>
+      {onCommandPalette && (
+        <button type="button" role="menuitem" className="context-action" onClick={onCommandPalette}>
+          <Command size={14} />
+          <span>Command Palette</span>
+        </button>
+      )}
+      {onCheatSheet && (
+        <button type="button" role="menuitem" className="context-action" onClick={onCheatSheet}>
+          <Keyboard size={14} />
+          <span>Shortcuts (Ctrl+Alt+K)</span>
+        </button>
+      )}
       <button type="button" role="menuitem" className="context-action" onClick={onSettings}>
         <Settings size={14} />
         <span>{t("dockMenu.dockSettings")}</span>

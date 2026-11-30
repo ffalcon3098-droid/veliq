@@ -30,6 +30,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Terminal,
   Upload,
   X,
 } from "lucide-react";
@@ -73,6 +74,7 @@ import {
 import { WIDGET_REGISTRY } from "../../widgets/registry";
 import { AppearanceElementEditor } from "./AppearanceElementEditor";
 import { DockEditorTab } from "./DockEditorTab";
+import { DockPluginsManager } from "./DockPluginsManager";
 import { KitSelectorBar } from "./KitSelectorBar";
 import { LocalAiSettingsTab } from "./LocalAiSettingsTab";
 
@@ -178,24 +180,29 @@ const ARCHITECTURE_CARDS: ReadonlyArray<{
   sub: string;
 }> = [
   {
+    id: "pastel-chalk",
+    title: "Pastel Chalk",
+    sub: "Soft matte paper + crayon rose, lavender & mint",
+  },
+  {
+    id: "pixel-bit",
+    title: "8-Bit Digital",
+    sub: "Sharp 2px pixel frame + phosphor mint & amber",
+  },
+  {
+    id: "editorial-mono",
+    title: "Editorial Quiet",
+    sub: "Minimal hairline frame & calm luminance",
+  },
+  {
     id: "split-islands",
     title: "Split Islands",
-    sub: "3 floating glass capsules (Apps · Live · System)",
+    sub: "3 floating capsules (Apps · Live · System)",
   },
   {
     id: "monolith-hud",
     title: "Monolith Blade",
     sub: "Sharp precision console + top laser rail",
-  },
-  {
-    id: "kinetic-shelf",
-    title: "Kinetic Shelf",
-    sub: "2.5D sculpted deck + protruding icons & cards",
-  },
-  {
-    id: "editorial-mono",
-    title: "Editorial Quiet",
-    sub: "Warm obsidian hairline & calm luminance",
   },
   {
     id: "aurora-glass",
@@ -510,6 +517,38 @@ const SEARCH_INDEX: ReadonlyArray<SearchEntry> = [
 ];
 
 function renderArchitectureSvg(id: DockTheme): React.ReactNode {
+  if (id === "pastel-chalk") {
+    return (
+      <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
+        <rect x="6" y="10" width="120" height="22" rx="11" fill="#fbf6f0" stroke="#e5d8cc" strokeWidth="1.2" />
+        <rect x="13" y="15" width="9" height="12" rx="4" fill="#e8a2b2" />
+        <rect x="25" y="15" width="9" height="12" rx="4" fill="#b4a7d6" />
+        <rect x="37" y="15" width="9" height="12" rx="4" fill="#9ed2be" />
+        <rect x="51" y="15" width="32" height="12" rx="6" fill="#f3e9df" stroke="#d9c6b4" strokeWidth="0.9" />
+        <circle cx="58" cy="21" r="2.6" fill="#d47a92" />
+        <rect x="64" y="19" width="14" height="4" rx="2" fill="#8f7f72" opacity="0.7" />
+        <rect x="88" y="15" width="22" height="12" rx="6" fill="#eaf3ee" stroke="#c3dfd0" strokeWidth="0.9" />
+        <circle cx="117" cy="21" r="3" fill="#8fa8d6" />
+      </svg>
+    );
+  }
+  if (id === "pixel-bit") {
+    return (
+      <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
+        <rect x="8" y="12" width="118" height="20" rx="1" fill="#05070a" />
+        <rect x="6" y="10" width="118" height="20" rx="1" fill="#0d1118" stroke="#5af7b0" strokeWidth="1.4" />
+        <rect x="12" y="15" width="8" height="10" fill="#5af7b0" />
+        <rect x="23" y="15" width="8" height="10" fill="#f7c95a" />
+        <rect x="34" y="15" width="8" height="10" fill="#63b3ff" />
+        <rect x="48" y="15" width="2" height="10" fill="#2c374b" />
+        <rect x="55" y="15" width="32" height="10" fill="#151d29" stroke="#5af7b0" strokeWidth="0.9" />
+        <rect x="60" y="18" width="12" height="4" fill="#5af7b0" />
+        <rect x="75" y="18" width="8" height="4" fill="#f7c95a" />
+        <rect x="93" y="15" width="24" height="10" fill="#151d29" stroke="#3c4b64" strokeWidth="0.9" />
+        <rect x="98" y="18" width="14" height="4" fill="#9fb0ca" />
+      </svg>
+    );
+  }
   if (id === "split-islands") {
     return (
       <svg viewBox="0 0 132 42" className="vstudio-svg-preview" aria-hidden="true">
@@ -847,6 +886,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+  const [termSyncNotice, setTermSyncNotice] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<{
     status: "idle" | "checking" | "available" | "latest" | "downloading" | "error";
     version?: string;
@@ -1662,14 +1702,40 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     <div className="vstudio-section">
                       <div className="vstudio-preset-head">
                         <span className="vstudio-group-label">
-                          {appLang === "tr" ? "Hazır Tema Paketleri (Tek Tık)" : "Preset Themes (1-Click)"}
+                          {appLang === "tr" ? "Küratörlü Temalar (Tek Tık)" : "Curated Themes (1-Click)"}
                         </span>
-                        <span className="vstudio-preset-status">
-                          {detectActiveThemePreset(settings)
-                            ? (appLang === "tr" ? "Hazır Tema" : "Preset Active")
-                            : (appLang === "tr" ? "Özel Ayar" : "Custom")}
-                        </span>
+                        <div className="vstudio-inline-ctrls">
+                          <button
+                            type="button"
+                            className="vstudio-choice-pill"
+                            onClick={async () => {
+                              try {
+                                const presetId = detectActiveThemePreset(settings) ?? "pastel-chalk";
+                                const res = await dockBridge.syncExternalThemes(presetId);
+                                setTermSyncNotice(res.message);
+                              } catch (err) {
+                                setTermSyncNotice(String(err));
+                              }
+                            }}
+                            title={
+                              appLang === "tr"
+                                ? "Aktif temayı Windows Terminal settings.json ile senkronize et"
+                                : "Sync active palette to Windows Terminal settings.json"
+                            }
+                          >
+                            <Terminal size={11} />
+                            <span>{appLang === "tr" ? "Terminale Senkronize Et" : "Sync Terminal"}</span>
+                          </button>
+                          <span className="vstudio-preset-status">
+                            {detectActiveThemePreset(settings)
+                              ? (appLang === "tr" ? "Hazır Tema" : "Preset Active")
+                              : (appLang === "tr" ? "Özel Ayar" : "Custom")}
+                          </span>
+                        </div>
                       </div>
+                      {termSyncNotice && (
+                        <div className="vstudio-sync-note">{termSyncNotice}</div>
+                      )}
                       <div className="vstudio-preset-grid">
                         {THEME_PRESETS.map((preset) => {
                           const isSelected = detectActiveThemePreset(settings) === preset.id;
@@ -2561,6 +2627,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       </div>
                     </div>
 
+                    <DockPluginsManager isTurkish={appLang === "tr"} />
+
                     <div className="vstudio-accordion">
                       <button
                         type="button"
@@ -3238,6 +3306,18 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         <Keyboard size={12} /> {t("studio.about.shortcuts")}
                       </span>
                       <div className="vstudio-card-group">
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">
+                            Open Omni Command Palette (Themes, Flows, AI)
+                          </span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + Space</kbd>
+                        </div>
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">
+                            Show Master Hotkey Cheat Sheet
+                          </span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + K</kbd>
+                        </div>
                         <div className="vstudio-row-item">
                           <span className="vstudio-shortcut-desc">
                             Toggle AI Agent Center Edge Panel

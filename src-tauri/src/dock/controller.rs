@@ -345,7 +345,14 @@ impl MainThreadDockRuntime {
         let multi_monitor = input.settings.show_on_all_monitors && monitors.len() > 1;
         let panel_open = matches!(
             input.panel_state.kind.as_str(),
-            "settings" | "popover" | "context" | "start" | "folder" | "dock-menu"
+            "settings"
+                | "command-palette"
+                | "cheat-sheet"
+                | "popover"
+                | "context"
+                | "start"
+                | "folder"
+                | "dock-menu"
         );
 
         if multi_monitor {
@@ -637,8 +644,14 @@ impl MainThreadDockRuntime {
         };
         let max_panel_h = (logical_screen_h - dock_reserve_h).max(400.0);
         let is_settings = input.panel_state.kind == "settings";
+        let is_centered_modal = matches!(
+            input.panel_state.kind.as_str(),
+            "command-palette" | "cheat-sheet"
+        );
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (max_panel.min(760.0), max_panel_h.min(500.0)),
+            "command-palette" => (max_panel.min(580.0), max_panel_h.min(460.0)),
+            "cheat-sheet" => (max_panel.min(720.0), max_panel_h.min(470.0)),
             "start" if input.panel_state.popover_id.as_deref() == Some("search") => {
                 (max_panel.min(540.0), 388.0)
             }
@@ -755,7 +768,14 @@ impl MainThreadDockRuntime {
             monitor.x + (monitor.width - phys_w as i32) / 2
         };
 
-        let ty = if is_vertical {
+        let ty = if is_centered_modal {
+            let frac = if input.panel_state.kind == "command-palette" {
+                3
+            } else {
+                2
+            };
+            (monitor.y + (monitor.height - phys_h as i32) / frac).max(monitor.y + pad_y)
+        } else if is_vertical {
             if tray {
                 dock_box
                     .map(|(_, y, _, h)| y + h as i32 - phys_h as i32 - gap)

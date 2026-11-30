@@ -189,6 +189,61 @@ export interface LocalAiInstallProgress {
   ok: boolean;
 }
 
+export interface ThemeSyncReport {
+  presetId: string;
+  schemeName: string;
+  syncedApps: string[];
+  message: string;
+}
+
+export interface DockPluginState {
+  id: string;
+  name: string;
+  badge: string;
+  subtext: string;
+  icon: string;
+  accent: string;
+  clickUrl?: string | null;
+  pollUrl?: string | null;
+  online: boolean;
+  enabled: boolean;
+  folder: string;
+}
+
+export interface DetectedVault {
+  name: string;
+  path: string;
+}
+
+export interface DetectedNoteDestinations {
+  obsidianVaults: DetectedVault[];
+  defaultNotesDir: string;
+  onenoteAvailable: boolean;
+}
+
+export interface SmartNoteDraft {
+  title: string;
+  category: string;
+  tags: string[];
+  summary: string;
+  keyPoints: string[];
+  decisions: string[];
+  actionItems: string[];
+  markdown: string;
+  filename: string;
+}
+
+export interface SmartNoteExportResult {
+  note: SmartNoteDraft;
+  destination: string;
+  savedPath?: string | null;
+  obsidianUri?: string | null;
+  onenoteSynced: boolean;
+  dockNoteSaved: boolean;
+  tasksCreated: number;
+  message: string;
+}
+
 export interface AutomationsConfig {
   morningBrief: {
     enabled: boolean;
@@ -209,6 +264,9 @@ export interface AutomationsConfig {
     targetWorkspace: string;
     language: string;
     requireApproval: boolean;
+    noteDestination: "obsidian" | "markdown" | "onenote" | "dock" | string;
+    notesDir: string;
+    alsoSyncOnenote: boolean;
   };
   hitlGate: {
     defaultTimeoutSecs: number;
@@ -1188,6 +1246,60 @@ export const dockBridge = {
 
   localAiCancelInstall(): Promise<boolean> {
     return invoke<boolean>("local_ai_cancel_install");
+  },
+
+  syncExternalThemes(presetId: string): Promise<ThemeSyncReport> {
+    return invoke<ThemeSyncReport>("sync_external_themes", { presetId });
+  },
+
+  listDockPlugins(): Promise<DockPluginState[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<DockPluginState[]>("list_dock_plugins");
+  },
+
+  createSamplePlugin(template: "ollama-models" | "local-dev-ping"): Promise<DockPluginState[]> {
+    return invoke<DockPluginState[]>("create_sample_plugin", { template });
+  },
+
+  deleteDockPlugin(pluginId: string): Promise<DockPluginState[]> {
+    return invoke<DockPluginState[]>("delete_dock_plugin", { pluginId });
+  },
+
+  openPluginsFolder(): Promise<void> {
+    return invoke<void>("open_plugins_folder");
+  },
+
+  detectNoteDestinations(): Promise<DetectedNoteDestinations> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        obsidianVaults: [],
+        defaultNotesDir: "",
+        onenoteAvailable: false,
+      });
+    }
+    return invoke<DetectedNoteDestinations>("detect_note_destinations");
+  },
+
+  synthesizeAndExportVoiceNote(params: {
+    transcript: string;
+    destination: "obsidian" | "markdown" | "onenote" | "dock";
+    targetDir?: string;
+    language?: string;
+    addTasks?: boolean;
+    alsoOnenote?: boolean;
+    workspacePath?: string;
+  }): Promise<SmartNoteExportResult> {
+    return invoke<SmartNoteExportResult>("synthesize_and_export_voice_note", {
+      transcript: params.transcript,
+      destination: params.destination,
+      targetDir: params.targetDir ?? null,
+      language: params.language ?? "tr",
+      addTasks: params.addTasks ?? true,
+      alsoOnenote: params.alsoOnenote ?? false,
+      workspacePath: params.workspacePath ?? null,
+    });
   },
 
   onLocalAiInstallProgress(

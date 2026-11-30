@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { dockBridge, type LocalAiStatusSnapshot } from "../../bridge/dockBridge";
+import { CustomPluginPills } from "./CustomPluginPills";
 import {
   Bluetooth,
   Bot,
@@ -958,6 +959,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = React.memo(({
       {inlineIds.map((id) => (
         <React.Fragment key={id}>{renderWidget(id)}</React.Fragment>
       ))}
+      <CustomPluginPills />
       {overflowDefs.length > 0 && (
         <button
           type="button"

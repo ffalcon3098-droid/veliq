@@ -1,14 +1,20 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Check,
   Copy,
+  ExternalLink,
   ListPlus,
   Mic,
   Plus,
   SendHorizontal,
+  Sparkles,
   Square,
   Volume2,
 } from "lucide-react";
+import {
+  dockBridge,
+  type SmartNoteExportResult,
+} from "../../bridge/dockBridge";
 
 interface PicoVoiceTabProps {
   recording: boolean;
@@ -20,6 +26,7 @@ interface PicoVoiceTabProps {
   voiceSpeed: number;
   voiceAutoAsk: boolean;
   copiedTranscript: boolean;
+  defaultWorkspacePath?: string;
   onToggleVoice: () => void;
   onTtsTextChange: (txt: string) => void;
   onVoiceSpeedChange: (speed: number) => void;
@@ -37,6 +44,8 @@ const SPEEDS = [
   { val: 1.15, label: "1.15×" },
 ];
 
+type NoteDest = "obsidian" | "onenote" | "markdown" | "dock";
+
 export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
   ({
     recording,
@@ -48,6 +57,7 @@ export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
     voiceSpeed,
     voiceAutoAsk,
     copiedTranscript,
+    defaultWorkspacePath,
     onToggleVoice,
     onTtsTextChange,
     onVoiceSpeedChange,
@@ -58,6 +68,31 @@ export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
     onAddTranscriptTask,
     onCopyTranscript,
   }) => {
+    const [dest, setDest] = useState<NoteDest>("obsidian");
+    const [synthBusy, setSynthBusy] = useState(false);
+    const [synthResult, setSynthResult] = useState<SmartNoteExportResult | null>(null);
+    const [synthErr, setSynthErr] = useState<string | null>(null);
+
+    const handleSynthesizeNote = async () => {
+      if (!transcript.trim() || synthBusy) return;
+      setSynthBusy(true);
+      setSynthErr(null);
+      try {
+        const res = await dockBridge.synthesizeAndExportVoiceNote({
+          transcript: transcript.trim(),
+          destination: dest,
+          language: "tr",
+          addTasks: true,
+          workspacePath: defaultWorkspacePath,
+        });
+        setSynthResult(res);
+      } catch (err) {
+        setSynthErr(String(err));
+      } finally {
+        setSynthBusy(false);
+      }
+    };
+
     return (
       <div className="pico-pane pico-voice-pane">
         {/* Push-to-Talk Whisper Card */}
@@ -101,7 +136,7 @@ export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
           </div>
         </div>
 
-        {/* Last Transcript Card */}
+        {/* Last Transcript + Smart Knowledge Note Synthesizer */}
         {transcript && (
           <div className="pico-transcript-card">
             <div className="pico-transcript-head">
@@ -127,7 +162,7 @@ export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
                   type="button"
                   className="pico-msg-act"
                   onClick={onAddTranscriptNote}
-                  title="Save as Note"
+                  title="Save raw to Quick Notes"
                 >
                   <Plus size={10.5} />
                 </button>
@@ -142,6 +177,76 @@ export const PicoVoiceTab: React.FC<PicoVoiceTabProps> = React.memo(
               </div>
             </div>
             <div className="pico-transcript-body">{transcript}</div>
+
+            {/* Smart Note Synthesizer (LLM extracts key topics & clean title) */}
+            <div className="pico-smart-note-box">
+              <div className="pico-smart-note-dests">
+                {(
+                  [
+                    { id: "obsidian", label: "Obsidian" },
+                    { id: "onenote", label: "OneNote" },
+                    { id: "markdown", label: "Markdown" },
+                    { id: "dock", label: "Dock" },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`pico-speed-pill ${dest === d.id ? "is-active" : ""}`}
+                    onClick={() => setDest(d.id)}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="pico-tts-btn"
+                disabled={synthBusy}
+                onClick={() => void handleSynthesizeNote()}
+              >
+                <Sparkles size={12} />
+                <span>
+                  {synthBusy
+                    ? "Yerel LLM analiz ediyor..."
+                    : `Analiz Et & Akıllı Not Kaydet (${dest})`}
+                </span>
+              </button>
+
+              {synthErr && <div className="pico-smart-note-err">{synthErr}</div>}
+
+              {synthResult && (
+                <div className="pico-smart-note-res">
+                  <div className="pico-smart-note-res-top">
+                    <strong>
+                      [{synthResult.note.category}] {synthResult.note.title}
+                    </strong>
+                    {(synthResult.obsidianUri || synthResult.savedPath) && (
+                      <button
+                        type="button"
+                        className="pico-msg-act"
+                        onClick={() => {
+                          if (synthResult.obsidianUri) {
+                            void dockBridge.launchApp(synthResult.obsidianUri);
+                          } else if (synthResult.savedPath) {
+                            void dockBridge.openAutomationFolder(synthResult.savedPath);
+                          }
+                        }}
+                        title="Oluşturulan notu aç"
+                      >
+                        <ExternalLink size={11} />
+                      </button>
+                    )}
+                  </div>
+                  <small>
+                    {synthResult.message}
+                    {synthResult.tasksCreated > 0
+                      ? ` · +${synthResult.tasksCreated} görev`
+                      : ""}
+                  </small>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

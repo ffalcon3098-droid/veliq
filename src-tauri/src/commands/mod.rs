@@ -4110,6 +4110,140 @@ pub fn local_ai_cancel_install() -> bool {
 }
 
 #[tauri::command]
+pub async fn sync_external_themes(
+    preset_id: String,
+) -> Result<crate::integrations::theme_sync::ThemeSyncReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::theme_sync::sync_external_themes(&preset_id)
+    })
+    .await
+    .map_err(|e| format!("Theme sync task error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn list_dock_plugins(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::integrations::plugins::DockPluginState>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::plugins::list_dock_plugins(&dir)
+    })
+    .await
+    .map_err(|e| format!("Plugin list error: {e}"))
+}
+
+#[tauri::command]
+pub async fn create_sample_plugin(
+    template: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::integrations::plugins::DockPluginState>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::plugins::create_sample_plugin(&dir, &template)
+    })
+    .await
+    .map_err(|e| format!("Create plugin error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn delete_dock_plugin(
+    plugin_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::integrations::plugins::DockPluginState>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::plugins::delete_dock_plugin(&dir, &plugin_id)
+    })
+    .await
+    .map_err(|e| format!("Delete plugin error: {e}"))?
+}
+
+#[tauri::command]
+pub fn open_plugins_folder(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let dir = crate::integrations::plugins::plugins_root(&state.app_data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Could not open plugins folder: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn detect_note_destinations(
+) -> Result<crate::integrations::smart_notes::DetectedNoteDestinations, String> {
+    tauri::async_runtime::spawn_blocking(
+        crate::integrations::smart_notes::detect_note_destinations,
+    )
+    .await
+    .map_err(|e| format!("Note destination probe error: {e}"))
+}
+
+#[tauri::command]
+pub async fn synthesize_and_export_voice_note(
+    transcript: String,
+    destination: String,
+    target_dir: Option<String>,
+    language: Option<String>,
+    add_tasks: Option<bool>,
+    also_onenote: Option<bool>,
+    workspace_path: Option<String>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::smart_notes::SmartNoteExportResult, String> {
+    if transcript.trim().is_empty() {
+        return Err("Ses dökümü boş — önce bir ses kaydı alın.".to_string());
+    }
+    let data_dir = state.app_data_dir.clone();
+    let store = Arc::clone(&state.agent_store);
+    let app_c = app.clone();
+    let lang = language.unwrap_or_else(|| "tr".to_string());
+    let want_tasks = add_tasks.unwrap_or(true);
+    let want_onenote = also_onenote.unwrap_or(false);
+    let ws = workspace_path.unwrap_or_else(|| {
+        crate::automations::default_veliq_inbox_root()
+            .to_string_lossy()
+            .to_string()
+    });
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let draft = crate::integrations::smart_notes::synthesize_smart_note(
+            &transcript,
+            &lang,
+            "PicoVoice Live",
+        );
+        let emit_notes_fn = |notes: &[crate::widgets::notes::QuickNote]| {
+            crate::events::emit_notes_updated(&app_c, notes);
+        };
+        let emit_agents_fn = |snap: crate::agents::model::AgentCenterSnapshot| {
+            crate::events::emit_agents_updated(&app_c, &snap);
+        };
+        let mut res = crate::integrations::smart_notes::export_smart_note(
+            &data_dir,
+            &draft,
+            &destination,
+            target_dir.as_deref(),
+            want_onenote,
+            &emit_notes_fn,
+        )?;
+        if want_tasks && !draft.action_items.is_empty() {
+            res.tasks_created = crate::automations::persist_tasks_to_veliq(
+                &data_dir,
+                &store,
+                &ws,
+                &draft.action_items,
+                "veliq-smart-voice",
+                &emit_agents_fn,
+                &emit_notes_fn,
+            );
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Smart note synthesis error: {e}"))?
+}
+
+#[tauri::command]
 pub fn get_automations_snapshot(
     state: State<'_, Arc<AppState>>,
 ) -> crate::automations::AutomationsSnapshot {

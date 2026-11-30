@@ -8,6 +8,8 @@ import { DockBarMenu } from "../DockMenu/DockBarMenu";
 import { DockWindowPreview } from "../DockPreview/DockWindowPreview";
 import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
+import { OmniCommandPalette } from "../CommandPalette/OmniCommandPalette";
+import { HotkeyCheatSheet } from "../CommandPalette/HotkeyCheatSheet";
 
 
 export const DockPanelHost: React.FC = () => {
@@ -133,7 +135,7 @@ export const DockPanelHost: React.FC = () => {
 
   return (
     <div
-      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen ? " is-studio" : ""}${previewApp ? " is-preview" : ""}`}
+      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen || panelState.kind === "command-palette" || panelState.kind === "cheat-sheet" ? " is-studio" : ""}${previewApp ? " is-preview" : ""}`}
       data-studio-surface={resolveEffectiveSurface(settings.studioSurface)}
       data-dock-theme={settings.theme}
     >
@@ -153,6 +155,35 @@ export const DockPanelHost: React.FC = () => {
           onRefresh={refresh}
           onClose={closePanel}
           onQuit={quit}
+        />
+      )}
+
+      {panelState.kind === "command-palette" && (
+        <OmniCommandPalette
+          settings={settings}
+          onUpdateSettings={(next) => {
+            void updateSettings(next);
+          }}
+          onToggleVibe={() => {
+            void toggleDeepVibe();
+          }}
+          onOpenSettings={(cat) => {
+            void setSettingsOpen(true, cat);
+          }}
+          onOpenCheatSheet={() => {
+            void dockBridge.openPanel("cheat-sheet");
+          }}
+          onClose={closePanel}
+        />
+      )}
+
+      {panelState.kind === "cheat-sheet" && (
+        <HotkeyCheatSheet
+          language={settings.language ?? "en"}
+          onOpenPalette={() => {
+            void dockBridge.openPanel("command-palette");
+          }}
+          onClose={closePanel}
         />
       )}
 
@@ -298,6 +329,12 @@ export const DockPanelHost: React.FC = () => {
 
       {panelState.kind === "dock-menu" && (
         <DockBarMenu
+          onCommandPalette={() => {
+            void dockBridge.openPanel("command-palette");
+          }}
+          onCheatSheet={() => {
+            void dockBridge.openPanel("cheat-sheet");
+          }}
           onSettings={() => {
             void setSettingsOpen(true);
           }}

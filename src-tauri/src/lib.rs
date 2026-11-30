@@ -839,6 +839,18 @@ pub fn run() {
                             MOD_CONTROL | MOD_ALT,
                             0x4C, // 'L'
                         );
+                        let _ = RegisterHotKey(
+                            HWND(std::ptr::null_mut()),
+                            4,
+                            MOD_CONTROL | MOD_ALT,
+                            0x20, // VK_SPACE — Omni Command Palette
+                        );
+                        let _ = RegisterHotKey(
+                            HWND(std::ptr::null_mut()),
+                            5,
+                            MOD_CONTROL | MOD_ALT,
+                            0x4B, // 'K' — Master Hotkey Cheat Sheet
+                        );
                         let mut msg = MSG::default();
                         while !hk_stop.load(Ordering::Relaxed)
                             && GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0).0 > 0
@@ -892,6 +904,42 @@ pub fn run() {
                                             hk_state.sync_dock_window(&hk_app);
                                         }
                                     }
+                                    WPARAM(4) | WPARAM(5) => {
+                                        let target_kind = if msg.wParam == WPARAM(4) {
+                                            "command-palette"
+                                        } else {
+                                            "cheat-sheet"
+                                        };
+                                        let next_panel = {
+                                            let mut ds = hk_state
+                                                .dock_state
+                                                .lock()
+                                                .unwrap_or_else(|p| p.into_inner());
+                                            let already = ds.panel_state.kind == target_kind;
+                                            let next = dock::controller::PanelState {
+                                                kind: if already {
+                                                    "none".to_string()
+                                                } else {
+                                                    target_kind.to_string()
+                                                },
+                                                popover_id: None,
+                                                context_app_key: None,
+                                                source_label: "dock".to_string(),
+                                            };
+                                            ds.panel_shown_at = None;
+                                            ds.panel_opened_at = if already {
+                                                None
+                                            } else {
+                                                Some(std::time::Instant::now())
+                                            };
+                                            ds.panel_anchor_x = None;
+                                            ds.panel_anchor_y = None;
+                                            ds.panel_state = next.clone();
+                                            next
+                                        };
+                                        events::emit_panel_changed(&hk_app, &next_panel);
+                                        hk_state.sync_dock_window(&hk_app);
+                                    }
                                     _ => {}
                                 }
                             }
@@ -899,6 +947,8 @@ pub fn run() {
                         let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 1);
                         let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 2);
                         let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 3);
+                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 4);
+                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 5);
                     }
                 });
 
@@ -1050,6 +1100,13 @@ pub fn run() {
             commands::local_ai_setup_status,
             commands::local_ai_install_target,
             commands::local_ai_cancel_install,
+            commands::sync_external_themes,
+            commands::list_dock_plugins,
+            commands::create_sample_plugin,
+            commands::delete_dock_plugin,
+            commands::open_plugins_folder,
+            commands::detect_note_destinations,
+            commands::synthesize_and_export_voice_note,
             commands::get_automations_snapshot,
             commands::update_automations_config,
             commands::clear_automation_runs,
