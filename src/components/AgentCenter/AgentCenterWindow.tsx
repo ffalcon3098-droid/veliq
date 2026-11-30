@@ -21,6 +21,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
@@ -41,9 +42,10 @@ import {
   formatDurationMinutes,
 } from "./AgentsLiveTab";
 import { ConnectTab } from "./ConnectTab";
+import { FlowsTab } from "./FlowsTab";
 import { WorkspaceTab } from "./WorkspaceTab";
 
-type EdgeTab = "agents" | "assist" | "notes" | "workspace" | "connect";
+type EdgeTab = "agents" | "assist" | "notes" | "workspace" | "flows" | "connect";
 
 export const AgentCenterWindow: React.FC = () => {
   const {
@@ -436,7 +438,7 @@ export const AgentCenterWindow: React.FC = () => {
         </div>
       )}
 
-      <nav className="agent-edge-tabs is-five">
+      <nav className="agent-edge-tabs is-six">
         <button
           type="button"
           className={`agent-tab-btn ${tab === "assist" ? "is-active" : ""}`}
@@ -470,6 +472,14 @@ export const AgentCenterWindow: React.FC = () => {
         >
           <FolderKanban size={12} />
           <span>Work</span>
+        </button>
+        <button
+          type="button"
+          className={`agent-tab-btn ${tab === "flows" ? "is-active" : ""}`}
+          onClick={() => setTab("flows")}
+        >
+          <Zap size={12} />
+          <span>Flows</span>
         </button>
         <button
           type="button"
@@ -598,6 +608,13 @@ export const AgentCenterWindow: React.FC = () => {
             onRefreshDevTelemetry={refreshDevTelemetry}
             onPickScreenColor={pickScreenColor}
             onDockerAction={dockerAction}
+            onCopyText={copyText}
+          />
+        )}
+
+        {tab === "flows" && (
+          <FlowsTab
+            activeWorkspacePath={activeWorkspacePath}
             onCopyText={copyText}
           />
         )}

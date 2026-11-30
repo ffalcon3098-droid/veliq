@@ -372,6 +372,80 @@ fn handle_pipe_client<F, R>(
                 data: None,
             },
         },
+        Ok(PipeRequest::RequestApproval {
+            title,
+            command,
+            workspace_path,
+            tool_name,
+            timeout_secs,
+        }) => {
+            let timeout = timeout_secs.unwrap_or(60).clamp(5, 300);
+            let tool = tool_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Automation");
+            let summary = match command.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(cmd) => format!("{title} — {cmd}"),
+                None => title.clone(),
+            };
+            let session_id = format!("hitl-{}", crate::agents::model::now_epoch_secs());
+            match store.open_pending_approval(
+                &session_id,
+                "veliq-flow",
+                workspace_path.as_deref(),
+                tool,
+                &summary,
+                true,
+                timeout as i64,
+            ) {
+                Ok(item) => {
+                    let aid = item.id.clone();
+                    let rx = approval_hub.register(&aid);
+                    if let Ok(snap) = store.snapshot() {
+                        on_snapshot(snap);
+                    }
+                    match rx.recv_timeout(Duration::from_secs(timeout)) {
+                        Ok(allow) => {
+                            let behavior = if allow { "allow" } else { "deny" };
+                            let _ = store.resolve_pending_approval(&aid, behavior);
+                            if let Ok(after) = store.snapshot() {
+                                on_snapshot(after);
+                            }
+                            PipeResponse {
+                                ok: true,
+                                message: Some(behavior.to_string()),
+                                data: Some(serde_json::json!({
+                                    "approved": allow,
+                                    "behavior": behavior,
+                                    "approvalId": aid,
+                                })),
+                            }
+                        }
+                        Err(_) => {
+                            approval_hub.cancel(&aid);
+                            let _ = store.resolve_pending_approval(&aid, "timeout_fallback");
+                            if let Ok(after) = store.snapshot() {
+                                on_snapshot(after);
+                            }
+                            PipeResponse {
+                                ok: false,
+                                message: Some("timeout".to_string()),
+                                data: Some(serde_json::json!({
+                                    "approved": false,
+                                    "behavior": "timeout",
+                                    "approvalId": aid,
+                                })),
+                            }
+                        }
+                    }
+                }
+                Err(err) => PipeResponse {
+                    ok: false,
+                    message: Some(err),
+                    data: None,
+                },
+            }
+        }
         Err(err) => PipeResponse {
             ok: false,
             message: Some(format!("Invalid pipe JSON: {err}")),

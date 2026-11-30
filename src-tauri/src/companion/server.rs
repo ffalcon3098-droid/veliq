@@ -1470,6 +1470,7 @@ mod tests {
             telemetry: RwLock::new(WidgetTelemetrySnapshot::default()),
             agent_store: store,
             approval_hub: Arc::new(PendingApprovalHub::default()),
+            automations: Arc::new(crate::automations::AutomationsManager::new(dir.clone())),
             app_data_dir: dir,
             exclude_pid: 0,
             tracker: Mutex::new(None),

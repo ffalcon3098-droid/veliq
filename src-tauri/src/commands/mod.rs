@@ -87,6 +87,7 @@ pub struct AppState {
     pub telemetry: RwLock<WidgetTelemetrySnapshot>,
     pub agent_store: Arc<AgentStore>,
     pub approval_hub: Arc<PendingApprovalHub>,
+    pub automations: Arc<crate::automations::AutomationsManager>,
     pub app_data_dir: PathBuf,
     pub exclude_pid: u32,
     pub tracker: Mutex<Option<WindowTracker>>,
@@ -4084,6 +4085,165 @@ pub async fn local_ai_docs_delete(doc_id: i64) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub fn get_automations_snapshot(
+    state: State<'_, Arc<AppState>>,
+) -> crate::automations::AutomationsSnapshot {
+    state.automations.snapshot()
+}
+
+#[tauri::command]
+pub fn update_automations_config(
+    state: State<'_, Arc<AppState>>,
+    config: crate::automations::AutomationsConfig,
+) -> crate::automations::AutomationsSnapshot {
+    state.automations.update_config(config)
+}
+
+#[tauri::command]
+pub fn clear_automation_runs(
+    state: State<'_, Arc<AppState>>,
+) -> crate::automations::AutomationsSnapshot {
+    state.automations.clear_runs()
+}
+
+#[tauri::command]
+pub async fn run_morning_brief_now(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    speak_aloud: Option<bool>,
+) -> Result<crate::automations::AutomationRunLog, String> {
+    let mgr = Arc::clone(&state.automations);
+    let store = Arc::clone(&state.agent_store);
+    let hub = Arc::clone(&state.approval_hub);
+    let settings_snapshot = state
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let layouts = load_layouts(&state.app_data_dir, &settings_snapshot).layouts;
+    let city = settings_snapshot.weather_city;
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::automations::execute_morning_brief(
+            &mgr,
+            &store,
+            &hub,
+            &layouts,
+            &city,
+            speak_aloud,
+            &move |snap| {
+                emit_agents_updated(&app_c, &snap);
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Morning brief task error: {e}"))
+}
+
+#[tauri::command]
+pub async fn run_doc_analysis_file(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    file_path: String,
+) -> Result<crate::automations::AutomationRunLog, String> {
+    let trimmed = file_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Dosya yolu boş.".to_string());
+    }
+    let path = std::path::PathBuf::from(&trimmed);
+    if !path.is_file() {
+        return Err(format!("Dosya bulunamadı: {trimmed}"));
+    }
+    let mgr = Arc::clone(&state.automations);
+    let store = Arc::clone(&state.agent_store);
+    let hub = Arc::clone(&state.approval_hub);
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::automations::execute_doc_analysis(&mgr, &store, &hub, &path, &move |snap| {
+            emit_agents_updated(&app_c, &snap);
+        })
+    })
+    .await
+    .map_err(|e| format!("Doc analysis task error: {e}"))
+}
+
+#[tauri::command]
+pub async fn run_voice_to_tasks_file(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    file_path: String,
+) -> Result<crate::automations::AutomationRunLog, String> {
+    let trimmed = file_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Ses dosyası yolu boş.".to_string());
+    }
+    let path = std::path::PathBuf::from(&trimmed);
+    if !path.is_file() {
+        return Err(format!("Ses dosyası bulunamadı: {trimmed}"));
+    }
+    let mgr = Arc::clone(&state.automations);
+    let store = Arc::clone(&state.agent_store);
+    let hub = Arc::clone(&state.approval_hub);
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::automations::execute_voice_to_tasks(&mgr, &store, &hub, &path, &move |snap| {
+            emit_agents_updated(&app_c, &snap);
+        })
+    })
+    .await
+    .map_err(|e| format!("Voice flow task error: {e}"))
+}
+
+#[tauri::command]
+pub async fn test_hitl_approval_gate(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    title: Option<String>,
+    command: Option<String>,
+) -> Result<crate::automations::AutomationRunLog, String> {
+    let mgr = Arc::clone(&state.automations);
+    let store = Arc::clone(&state.agent_store);
+    let hub = Arc::clone(&state.approval_hub);
+    let title_s = title.unwrap_or_else(|| "VELIQ Automation Gate".to_string());
+    let cmd_s = command.unwrap_or_else(|| "git push origin main".to_string());
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::automations::execute_hitl_gate_test(
+            &mgr,
+            &store,
+            &hub,
+            &title_s,
+            &cmd_s,
+            &move |snap| {
+                emit_agents_updated(&app_c, &snap);
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("HITL gate task error: {e}"))
+}
+
+#[tauri::command]
+pub fn open_automation_folder(folder_path: String) -> Result<(), String> {
+    let trimmed = folder_path.trim();
+    if trimmed.is_empty() {
+        return Err("Klasör yolu boş.".to_string());
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    let dir = if path.is_file() {
+        path.parent().map(std::path::Path::to_path_buf).unwrap_or(path)
+    } else {
+        let _ = std::fs::create_dir_all(&path);
+        path
+    };
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Explorer açılamadı: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]

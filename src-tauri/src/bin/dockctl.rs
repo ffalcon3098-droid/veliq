@@ -526,6 +526,56 @@ fn main() {
                 "await_decision": await_decision
             }))
         }
+        "approve" => {
+            let mut title = "Automation Approval".to_string();
+            let mut command: Option<String> = None;
+            let mut workspace: Option<String> = std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string());
+            let mut tool_name: Option<String> = None;
+            let mut timeout_secs: u64 = 60;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--title" | "-t" if i + 1 < args.len() => {
+                        title = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--command" | "-c" if i + 1 < args.len() => {
+                        command = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--workspace" | "-w" if i + 1 < args.len() => {
+                        workspace = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--tool" if i + 1 < args.len() => {
+                        tool_name = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--timeout" if i + 1 < args.len() => {
+                        if let Ok(sec) = args[i + 1].parse::<u64>() {
+                            timeout_secs = sec;
+                        }
+                        i += 2;
+                    }
+                    other => {
+                        if command.is_none() {
+                            command = Some(other.to_string());
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            Some(json!({
+                "op": "request_approval",
+                "title": title,
+                "command": command,
+                "workspace_path": workspace,
+                "tool_name": tool_name,
+                "timeout_secs": timeout_secs
+            }))
+        }
         "task" => match args.get(1).map(String::as_str) {
             Some("list") => Some(json!({
                 "op": "task_list",
@@ -547,6 +597,30 @@ fn main() {
     };
 
     let pipe_resp = req.as_ref().and_then(send_pipe_message);
+    if cmd == "approve" {
+        let mut con = attach_parent_console_if_needed();
+        match pipe_resp {
+            Some(r) => {
+                emit_cli_line(&mut con, &r.to_string());
+                let approved = r
+                    .get("data")
+                    .and_then(|d| d.get("approved"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !approved {
+                    std::process::exit(1);
+                }
+            }
+            None => {
+                emit_cli_line(
+                    &mut con,
+                    &json!({ "ok": false, "approved": false, "message": "veliq pipe unavailable" }).to_string(),
+                );
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if cmd == "ping" || cmd == "status" || cmd == "task" {
         let mut con = attach_parent_console_if_needed();
         match pipe_resp {

@@ -429,6 +429,17 @@ pub enum PipeRequest {
         #[serde(default)]
         provider: Option<String>,
     },
+    RequestApproval {
+        title: String,
+        #[serde(default)]
+        command: Option<String>,
+        #[serde(default)]
+        workspace_path: Option<String>,
+        #[serde(default)]
+        tool_name: Option<String>,
+        #[serde(default)]
+        timeout_secs: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

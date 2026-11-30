@@ -1,4 +1,5 @@
 mod agents;
+mod automations;
 mod commands;
 mod companion;
 mod dock;
@@ -183,6 +184,7 @@ pub fn run() {
                 }
             });
             let approval_hub = Arc::new(PendingApprovalHub::default());
+            let automations_mgr = Arc::new(automations::AutomationsManager::new(app_data_dir.clone()));
             let companion_mgr = Arc::new(CompanionManager::new());
             let registry = WindowRegistry::new();
             let exclude_pid = std::process::id();
@@ -202,6 +204,7 @@ pub fn run() {
                 telemetry: RwLock::new(WidgetTelemetrySnapshot::default()),
                 agent_store: Arc::clone(&agent_store),
                 approval_hub: Arc::clone(&approval_hub),
+                automations: Arc::clone(&automations_mgr),
                 app_data_dir,
                 exclude_pid,
                 tracker: Mutex::new(None),
@@ -274,6 +277,43 @@ pub fn run() {
                     &loaded_settings.tracked_git_repo,
                 );
                 let _ = state.agent_store.sync_discovered_sessions(&discovered);
+            }
+
+            // Local Automations daemon (#1 Docs Watch-Folder, #2 Scheduled Morning Brief, #3 Voice -> Tasks, #4 HITL Gate)
+            {
+                let auto_mgr = Arc::clone(&automations_mgr);
+                let auto_store = Arc::clone(&agent_store);
+                let auto_hub = Arc::clone(&approval_hub);
+                let auto_stop = Arc::clone(&cursor_shutdown);
+                let auto_state_layouts = Arc::clone(&state);
+                let auto_state_city = Arc::clone(&state);
+                let auto_app = app.handle().clone();
+                let auto_comp = Arc::clone(&companion_mgr);
+                automations::spawn_automations_daemon(
+                    auto_mgr,
+                    auto_store,
+                    auto_hub,
+                    auto_stop,
+                    move || {
+                        let s = auto_state_layouts
+                            .settings
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        settings::layouts::load_layouts(&auto_state_layouts.app_data_dir, &s).layouts
+                    },
+                    move || {
+                        auto_state_city
+                            .settings
+                            .read()
+                            .map(|s| s.weather_city.clone())
+                            .unwrap_or_else(|_| "Istanbul".to_string())
+                    },
+                    move |snap| {
+                        emit_agents_updated(&auto_app, &snap);
+                        auto_comp.broadcast_agents_changed();
+                    },
+                );
             }
 
             // Lightweight cursor proximity, Explorer restart & display/taskbar resilience watcher
@@ -1003,6 +1043,14 @@ pub fn run() {
             commands::local_ai_desktop_context,
             commands::local_ai_ecosystem_status,
             commands::local_ai_ecosystem_control,
+            commands::get_automations_snapshot,
+            commands::update_automations_config,
+            commands::clear_automation_runs,
+            commands::run_morning_brief_now,
+            commands::run_doc_analysis_file,
+            commands::run_voice_to_tasks_file,
+            commands::test_hitl_approval_gate,
+            commands::open_automation_folder,
             commands::create_project_space,
             commands::get_spaces_meta,
             commands::acknowledge_space_done,

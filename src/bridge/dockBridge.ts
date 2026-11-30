@@ -161,6 +161,49 @@ export interface EcosystemAppStatus {
   repoUrl: string;
 }
 
+export interface AutomationsConfig {
+  morningBrief: {
+    enabled: boolean;
+    timeHhmm: string;
+    speakAloud: boolean;
+    requireApproval: boolean;
+    lastRunDate?: string | null;
+  };
+  docsWatcher: {
+    enabled: boolean;
+    watchDir: string;
+    outputDir: string;
+    requireApproval: boolean;
+  };
+  voiceToTasks: {
+    enabled: boolean;
+    watchDir: string;
+    targetWorkspace: string;
+    language: string;
+    requireApproval: boolean;
+  };
+  hitlGate: {
+    defaultTimeoutSecs: number;
+  };
+}
+
+export interface AutomationRunLog {
+  id: string;
+  flowId: string;
+  title: string;
+  status: "running" | "waiting_approval" | "done" | "denied" | "error" | string;
+  summary: string;
+  outputPath?: string | null;
+  audioUrl?: string | null;
+  tasksCreated: number;
+  createdAt: string;
+}
+
+export interface AutomationsSnapshot {
+  config: AutomationsConfig;
+  runs: AutomationRunLog[];
+}
+
 export const dockBridge = {
   getSnapshot(): Promise<DockSnapshot> {
     return invoke<DockSnapshot>("get_dock_snapshot");
@@ -1096,6 +1139,43 @@ export const dockBridge = {
       return Promise.resolve();
     }
     return invoke<void>("set_agent_center_detached", { detached });
+  },
+
+  getAutomationsSnapshot(): Promise<AutomationsSnapshot> {
+    return invoke<AutomationsSnapshot>("get_automations_snapshot");
+  },
+
+  updateAutomationsConfig(config: AutomationsConfig): Promise<AutomationsSnapshot> {
+    return invoke<AutomationsSnapshot>("update_automations_config", { config });
+  },
+
+  clearAutomationRuns(): Promise<AutomationsSnapshot> {
+    return invoke<AutomationsSnapshot>("clear_automation_runs");
+  },
+
+  runMorningBriefNow(speakAloud?: boolean): Promise<AutomationRunLog> {
+    return invoke<AutomationRunLog>("run_morning_brief_now", {
+      speakAloud: speakAloud ?? null,
+    });
+  },
+
+  runDocAnalysisFile(filePath: string): Promise<AutomationRunLog> {
+    return invoke<AutomationRunLog>("run_doc_analysis_file", { filePath });
+  },
+
+  runVoiceToTasksFile(filePath: string): Promise<AutomationRunLog> {
+    return invoke<AutomationRunLog>("run_voice_to_tasks_file", { filePath });
+  },
+
+  testHitlApprovalGate(title?: string, command?: string): Promise<AutomationRunLog> {
+    return invoke<AutomationRunLog>("test_hitl_approval_gate", {
+      title: title ?? null,
+      command: command ?? null,
+    });
+  },
+
+  openAutomationFolder(folderPath: string): Promise<void> {
+    return invoke<void>("open_automation_folder", { folderPath });
   },
 
   onWorkLayout(handler: (notice: WorkLayoutNotice) => void): Promise<UnlistenFn> {
