@@ -7,6 +7,7 @@ use crate::integrations::local_ai::{
 };
 use crate::settings::layouts::WorkLayout;
 use crate::widgets::git::probe_git_workspace;
+use crate::widgets::notes::{load_notes, save_notes, QuickNote};
 use crate::widgets::ports::scan_listening_dev_ports;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -261,6 +262,15 @@ impl AutomationsManager {
     }
 
     pub fn claim_new_files(&self, dir: &str, allowed_exts: &[&str]) -> Vec<PathBuf> {
+        self.claim_new_files_with_min_age(dir, allowed_exts, 0)
+    }
+
+    pub fn claim_new_files_with_min_age(
+        &self,
+        dir: &str,
+        allowed_exts: &[&str],
+        min_age_secs: u64,
+    ) -> Vec<PathBuf> {
         let path = Path::new(dir);
         if !path.is_dir() {
             return Vec::new();
@@ -268,6 +278,7 @@ impl AutomationsManager {
         let Ok(entries) = fs::read_dir(path) else {
             return Vec::new();
         };
+        let now_secs = now_epoch_secs().max(0) as u64;
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let mut ready = Vec::new();
         for entry in entries.flatten() {
@@ -296,6 +307,10 @@ impl AutomationsManager {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            if min_age_secs > 0 && now_secs.saturating_sub(mtime) < min_age_secs {
+                // File is still settling (Explorer copy may still be writing bytes); check next tick.
+                continue;
+            }
             let key = p.to_string_lossy().to_string();
             if guard.in_flight.get(&key).copied().unwrap_or(false) {
                 continue;
@@ -311,6 +326,18 @@ impl AutomationsManager {
             self.save_locked(&guard);
         }
         ready
+    }
+
+    pub fn unmark_file(&self, file_path: &Path) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let key = file_path.to_string_lossy().to_string();
+        guard.in_flight.remove(&key);
+        guard.processed_files.remove(&key);
+        self.save_locked(&guard);
+    }
+
+    pub fn data_dir(&self) -> &PathBuf {
+        &self.data_dir
     }
 
     pub fn release_in_flight(&self, file_path: &Path) {
@@ -532,8 +559,19 @@ where
         })
         .unwrap_or_default();
     if !pending_tasks.is_empty() {
-        ctx_lines.push("Pending VELIQ Tasks:".into());
+        ctx_lines.push("Pending Agent Tasks:".into());
         ctx_lines.extend(pending_tasks.iter().cloned());
+    }
+
+    let open_dock_todos: Vec<String> = load_notes(mgr.data_dir())
+        .into_iter()
+        .filter(|n| !n.done && n.kind == "todo")
+        .take(10)
+        .map(|n| format!("- {}", n.text))
+        .collect();
+    if !open_dock_todos.is_empty() {
+        ctx_lines.push("Open Dock To-Do Items:".into());
+        ctx_lines.extend(open_dock_todos.iter().cloned());
     }
 
     let context_blob = ctx_lines.join("\n");
@@ -833,16 +871,69 @@ where
     }
 }
 
+/// Persists extracted tasks into both VELIQ's dock To-Do list (`dock_notes.json`) and SQLite `AgentStore`.
+pub fn persist_tasks_to_veliq<F, FN>(
+    data_dir: &PathBuf,
+    store: &AgentStore,
+    target_ws: &str,
+    tasks: &[String],
+    source_provider: &str,
+    emit_agents: &F,
+    emit_notes: &FN,
+) -> u32
+where
+    F: Fn(crate::agents::model::AgentCenterSnapshot),
+    FN: Fn(&[QuickNote]),
+{
+    let mut added = 0u32;
+    let mut notes = load_notes(data_dir);
+    let now_u64 = now_epoch_secs().max(0) as u64;
+    let mut notes_changed = false;
+
+    for (idx, t) in tasks.iter().enumerate() {
+        if let Ok(snap) = store.add_task(target_ws, t, Some(source_provider)) {
+            added += 1;
+            emit_agents(snap);
+        }
+        let already_in_notes = notes
+            .iter()
+            .any(|n| !n.done && n.text.eq_ignore_ascii_case(t));
+        if !already_in_notes {
+            notes.insert(
+                0,
+                QuickNote {
+                    id: format!("voice-{now_u64}-{idx}"),
+                    text: t.clone(),
+                    body: format!("Kaynak: {source_provider}"),
+                    done: false,
+                    pinned: false,
+                    kind: "todo".to_string(),
+                    created_at: now_u64,
+                    layout_id: String::new(),
+                },
+            );
+            notes_changed = true;
+        }
+    }
+
+    if notes_changed && save_notes(data_dir, &notes).is_ok() {
+        emit_notes(&notes);
+    }
+    added
+}
+
 /// Automation #3: Voice Note / Recording -> Local Transcription (PicoVoice) -> Action Tasks in VELIQ
-pub fn execute_voice_to_tasks<F>(
+pub fn execute_voice_to_tasks<F, FN>(
     mgr: &AutomationsManager,
     store: &AgentStore,
     approval_hub: &PendingApprovalHub,
     file_path: &Path,
     emit_agents: &F,
+    emit_notes: &FN,
 ) -> AutomationRunLog
 where
     F: Fn(crate::agents::model::AgentCenterSnapshot),
+    FN: Fn(&[QuickNote]),
 {
     let cfg = mgr.snapshot().config;
     let run_id = new_run_id("voice");
@@ -978,13 +1069,15 @@ where
         }
     }
 
-    let mut added = 0u32;
-    for t in &tasks {
-        if let Ok(snap) = store.add_task(&target_ws, t, Some("veliq-voice-flow")) {
-            added += 1;
-            emit_agents(snap);
-        }
-    }
+    let added = persist_tasks_to_veliq(
+        mgr.data_dir(),
+        store,
+        &target_ws,
+        &tasks,
+        "veliq-voice-flow",
+        emit_agents,
+        emit_notes,
+    );
 
     if let Ok(s) = store.set_cli_status(
         "done",
@@ -1079,7 +1172,7 @@ where
 }
 
 /// Spawns the lightweight 3-second local automations scheduler & watch-folder daemon.
-pub fn spawn_automations_daemon<FL, FW, FE>(
+pub fn spawn_automations_daemon<FL, FW, FE, FN>(
     mgr: Arc<AutomationsManager>,
     store: Arc<AgentStore>,
     approval_hub: Arc<PendingApprovalHub>,
@@ -1087,14 +1180,17 @@ pub fn spawn_automations_daemon<FL, FW, FE>(
     get_layouts: FL,
     get_weather_city: FW,
     emit_agents: FE,
+    emit_notes: FN,
 ) where
     FL: Fn() -> Vec<WorkLayout> + Send + Sync + 'static,
     FW: Fn() -> String + Send + Sync + 'static,
     FE: Fn(crate::agents::model::AgentCenterSnapshot) + Send + Sync + 'static,
+    FN: Fn(&[QuickNote]) + Send + Sync + 'static,
 {
     let get_layouts = Arc::new(get_layouts);
     let get_weather_city = Arc::new(get_weather_city);
     let emit_agents = Arc::new(emit_agents);
+    let emit_notes = Arc::new(emit_notes);
 
     let _ = std::thread::Builder::new()
         .name("veliq-automations".to_string())
@@ -1139,9 +1235,9 @@ pub fn spawn_automations_daemon<FL, FW, FE>(
                     }
                 }
 
-                // 2) Watch-Folder Docs Analyzer (#1)
+                // 2) Watch-Folder Docs Analyzer (#1) — 2s settling guard against partial copy
                 if cfg.docs_watcher.enabled {
-                    let files = mgr.claim_new_files(&cfg.docs_watcher.watch_dir, DOC_EXTS);
+                    let files = mgr.claim_new_files_with_min_age(&cfg.docs_watcher.watch_dir, DOC_EXTS, 2);
                     for file_path in files {
                         let mgr_c = Arc::clone(&mgr);
                         let store_c = Arc::clone(&store);
@@ -1150,25 +1246,41 @@ pub fn spawn_automations_daemon<FL, FW, FE>(
                         let _ = std::thread::Builder::new()
                             .name("veliq-flow-doc".into())
                             .spawn(move || {
-                                execute_doc_analysis(&mgr_c, &store_c, &hub_c, &file_path, &*emit_c);
-                                mgr_c.release_in_flight(&file_path);
+                                let res = execute_doc_analysis(&mgr_c, &store_c, &hub_c, &file_path, &*emit_c);
+                                if res.status == "error" && res.summary.contains("okunamadı") {
+                                    mgr_c.unmark_file(&file_path);
+                                } else {
+                                    mgr_c.release_in_flight(&file_path);
+                                }
                             });
                     }
                 }
 
-                // 3) Watch-Folder Voice -> Tasks (#3)
+                // 3) Watch-Folder Voice -> Tasks (#3) — 2s settling guard against partial copy
                 if cfg.voice_to_tasks.enabled {
-                    let files = mgr.claim_new_files(&cfg.voice_to_tasks.watch_dir, VOICE_EXTS);
+                    let files = mgr.claim_new_files_with_min_age(&cfg.voice_to_tasks.watch_dir, VOICE_EXTS, 2);
                     for file_path in files {
                         let mgr_c = Arc::clone(&mgr);
                         let store_c = Arc::clone(&store);
                         let hub_c = Arc::clone(&approval_hub);
                         let emit_c = Arc::clone(&emit_agents);
+                        let emit_n = Arc::clone(&emit_notes);
                         let _ = std::thread::Builder::new()
                             .name("veliq-flow-voice".into())
                             .spawn(move || {
-                                execute_voice_to_tasks(&mgr_c, &store_c, &hub_c, &file_path, &*emit_c);
-                                mgr_c.release_in_flight(&file_path);
+                                let res = execute_voice_to_tasks(
+                                    &mgr_c,
+                                    &store_c,
+                                    &hub_c,
+                                    &file_path,
+                                    &*emit_c,
+                                    &*emit_n,
+                                );
+                                if res.status == "error" && res.summary.contains("okunamadı") {
+                                    mgr_c.unmark_file(&file_path);
+                                } else {
+                                    mgr_c.release_in_flight(&file_path);
+                                }
                             });
                     }
                 }
@@ -1226,6 +1338,158 @@ mod tests {
         // Unmodified file must not trigger twice
         let second = mgr.claim_new_files(inbox.to_str().unwrap(), DOC_EXTS);
         assert!(second.is_empty());
+
+        // Unmarking after transient lock allows clean retry
+        mgr.unmark_file(&sample);
+        let third = mgr.claim_new_files(inbox.to_str().unwrap(), DOC_EXTS);
+        assert_eq!(third.len(), 1);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn e2e_morning_brief_includes_dock_todos_sqlite_tasks_and_writes_report() {
+        let tmp = std::env::temp_dir().join(format!("veliq_e2e_brief_{}", now_epoch_secs()));
+        let reports = tmp.join("Reports");
+        let _ = fs::create_dir_all(&reports);
+        let mgr = AutomationsManager::new(tmp.clone());
+        let mut cfg = mgr.snapshot().config;
+        cfg.docs_watcher.output_dir = reports.to_string_lossy().to_string();
+        cfg.morning_brief.speak_aloud = false;
+        cfg.morning_brief.require_approval = false;
+        mgr.update_config(cfg);
+
+        // Seed a dock To-Do note + an AgentStore task
+        let seed_note = QuickNote {
+            id: "n-1".into(),
+            text: "v0.3.7 otomasyon testlerini tamamla".into(),
+            body: String::new(),
+            done: false,
+            pinned: false,
+            kind: "todo".into(),
+            created_at: 1,
+            layout_id: String::new(),
+        };
+        save_notes(&tmp, &[seed_note]).unwrap();
+
+        let store = AgentStore::open(&tmp).unwrap();
+        let _ = store.add_task(tmp.to_str().unwrap(), "GitHub release hazirla", Some("test"));
+        let hub = PendingApprovalHub::default();
+
+        let log = execute_morning_brief(&mgr, &store, &hub, &[], "Istanbul", Some(false), &|_| {});
+        assert_eq!(log.status, "done");
+        let report_path = PathBuf::from(log.output_path.expect("report path expected"));
+        assert!(report_path.is_file());
+        let content = fs::read_to_string(&report_path).unwrap();
+        assert!(content.len() > 20);
+        // Verify Focus-to-Clear `done` session exists in AgentStore
+        let snap = store.snapshot().unwrap();
+        assert!(snap.sessions.iter().any(|s| s.id == "veliq-morning-brief"));
+        assert!(mgr.snapshot().config.morning_brief.last_run_date.is_some());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn e2e_voice_tasks_sync_to_both_dock_notes_and_sqlite_without_duplicates() {
+        let tmp = std::env::temp_dir().join(format!("veliq_e2e_voice_{}", now_epoch_secs()));
+        let _ = fs::create_dir_all(&tmp);
+        let store = AgentStore::open(&tmp).unwrap();
+        let tasks = vec![
+            "Müşteri teklif PDF dosyasını gözden geçir".to_string(),
+            "Docker imajını yeniden derle".to_string(),
+        ];
+
+        let notes_emitted = Arc::new(Mutex::new(0usize));
+        let notes_emitted_c = Arc::clone(&notes_emitted);
+        let added = persist_tasks_to_veliq(
+            &tmp,
+            &store,
+            tmp.to_str().unwrap(),
+            &tasks,
+            "veliq-voice-flow",
+            &|_| {},
+            &move |notes| {
+                *notes_emitted_c.lock().unwrap() = notes.len();
+            },
+        );
+        assert_eq!(added, 2);
+        assert_eq!(*notes_emitted.lock().unwrap(), 2);
+
+        // Verify both dock_notes.json and SQLite AgentStore contain the 2 tasks
+        let loaded_notes = load_notes(&tmp);
+        assert_eq!(loaded_notes.len(), 2);
+        assert_eq!(store.snapshot().unwrap().tasks.len(), 2);
+
+        // Re-running with same tasks must not duplicate dock To-Do entries
+        let _ = persist_tasks_to_veliq(
+            &tmp,
+            &store,
+            tmp.to_str().unwrap(),
+            &tasks,
+            "veliq-voice-flow",
+            &|_| {},
+            &|_| {},
+        );
+        assert_eq!(load_notes(&tmp).len(), 2);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn e2e_hitl_approval_gate_supports_allow_deny_and_blocks_doc_when_denied() {
+        let tmp = std::env::temp_dir().join(format!("veliq_e2e_hitl_{}", now_epoch_secs()));
+        let _ = fs::create_dir_all(&tmp);
+        let mgr = Arc::new(AutomationsManager::new(tmp.clone()));
+        let store = Arc::new(AgentStore::open(&tmp).unwrap());
+        let hub = Arc::new(PendingApprovalHub::default());
+
+        // 1) Test ALLOW flow
+        let store_allow = Arc::clone(&store);
+        let hub_allow = Arc::clone(&hub);
+        let responder_allow = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if let Ok(snap) = store_allow.snapshot() {
+                    if let Some(apr) = snap.pending_approvals.first() {
+                        assert!(hub_allow.decide(&apr.id, true));
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            panic!("Approval never appeared for ALLOW test");
+        });
+        let allow_log = execute_hitl_gate_test(&mgr, &store, &hub, "Deploy", "git push", &|_| {});
+        responder_allow.join().unwrap();
+        assert_eq!(allow_log.status, "done");
+        assert!(store.snapshot().unwrap().pending_approvals.is_empty());
+
+        // 2) Test DENY gating on Doc Analyzer (#1 + #4 combined)
+        let mut cfg = mgr.snapshot().config;
+        cfg.docs_watcher.require_approval = true;
+        mgr.update_config(cfg);
+        let sample_doc = tmp.join("contract.md");
+        fs::write(&sample_doc, b"# Contract\nTest content").unwrap();
+
+        let store_deny = Arc::clone(&store);
+        let hub_deny = Arc::clone(&hub);
+        let responder_deny = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if let Ok(snap) = store_deny.snapshot() {
+                    if let Some(apr) = snap.pending_approvals.first() {
+                        assert!(hub_deny.decide(&apr.id, false));
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            panic!("Approval never appeared for DENY test");
+        });
+        let deny_log = execute_doc_analysis(&mgr, &store, &hub, &sample_doc, &|_| {});
+        responder_deny.join().unwrap();
+        assert_eq!(deny_log.status, "denied");
+        assert!(deny_log.output_path.is_none());
+        assert!(store.snapshot().unwrap().pending_approvals.is_empty());
 
         let _ = fs::remove_dir_all(&tmp);
     }

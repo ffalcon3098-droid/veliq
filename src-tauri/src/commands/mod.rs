@@ -4188,10 +4188,20 @@ pub async fn run_voice_to_tasks_file(
     let store = Arc::clone(&state.agent_store);
     let hub = Arc::clone(&state.approval_hub);
     let app_c = app.clone();
+    let app_n = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::automations::execute_voice_to_tasks(&mgr, &store, &hub, &path, &move |snap| {
-            emit_agents_updated(&app_c, &snap);
-        })
+        crate::automations::execute_voice_to_tasks(
+            &mgr,
+            &store,
+            &hub,
+            &path,
+            &move |snap| {
+                emit_agents_updated(&app_c, &snap);
+            },
+            &move |notes| {
+                emit_notes_updated(&app_n, notes);
+            },
+        )
     })
     .await
     .map_err(|e| format!("Voice flow task error: {e}"))

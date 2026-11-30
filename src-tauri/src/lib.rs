@@ -288,6 +288,7 @@ pub fn run() {
                 let auto_state_layouts = Arc::clone(&state);
                 let auto_state_city = Arc::clone(&state);
                 let auto_app = app.handle().clone();
+                let auto_app_notes = app.handle().clone();
                 let auto_comp = Arc::clone(&companion_mgr);
                 automations::spawn_automations_daemon(
                     auto_mgr,
@@ -306,12 +307,15 @@ pub fn run() {
                         auto_state_city
                             .settings
                             .read()
-                            .map(|s| s.weather_city.clone())
+                            .map(|g| g.weather_city.clone())
                             .unwrap_or_else(|_| "Istanbul".to_string())
                     },
                     move |snap| {
                         emit_agents_updated(&auto_app, &snap);
                         auto_comp.broadcast_agents_changed();
+                    },
+                    move |notes| {
+                        crate::events::emit_notes_updated(&auto_app_notes, notes);
                     },
                 );
             }
