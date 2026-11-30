@@ -74,6 +74,7 @@ import { WIDGET_REGISTRY } from "../../widgets/registry";
 import { AppearanceElementEditor } from "./AppearanceElementEditor";
 import { DockEditorTab } from "./DockEditorTab";
 import { KitSelectorBar } from "./KitSelectorBar";
+import { LocalAiSettingsTab } from "./LocalAiSettingsTab";
 
 interface DockSettingsProps {
   settings: DockSettingsType;
@@ -93,9 +94,10 @@ interface DockSettingsProps {
 type StudioCategoryId =
   | "appearance"
   | "edit"
-  | "behavior"
   | "pins"
+  | "local_ai"
   | "widgets"
+  | "behavior"
   | "dev"
   | "companion"
   | "backup"
@@ -103,6 +105,7 @@ type StudioCategoryId =
 
 interface NavCategory {
   id: StudioCategoryId;
+  group: "design" | "workspace" | "system";
   label: string;
   subtitle: string;
   icon: React.ReactNode;
@@ -216,99 +219,143 @@ const DEV_WIDGET_IDS = new Set([
 const NAV_CATEGORIES: ReadonlyArray<NavCategory> = [
   {
     id: "appearance",
+    group: "design",
     label: "Appearance & Style",
     subtitle: "Architecture, edge placement, sizing & presets",
     icon: <Palette size={15} />,
   },
   {
     id: "edit",
+    group: "design",
     label: "Edit Dock",
     subtitle: "Zones, open/pinned split & widget order",
     icon: <Pencil size={15} />,
   },
   {
-    id: "behavior",
-    label: "Behavior & Mode",
-    subtitle: "Taskbar replacement, auto-hide & startup",
-    icon: <SlidersHorizontal size={15} />,
-  },
-  {
     id: "pins",
+    group: "design",
     label: "Pinned Apps",
     subtitle: "Pinned order, app folders & quick pin",
     icon: <Pin size={15} />,
   },
   {
+    id: "local_ai",
+    group: "workspace",
+    label: "Local AI & Models",
+    subtitle: "1-click Ollama, GGUF models & optional Pico ecosystem",
+    icon: <Sparkles size={15} />,
+  },
+  {
     id: "widgets",
+    group: "workspace",
     label: "Widgets & Modules",
     subtitle: "Enable modules, presets & data feeds",
     icon: <LayoutGrid size={15} />,
   },
   {
+    id: "behavior",
+    group: "workspace",
+    label: "Behavior & Mode",
+    subtitle: "Taskbar replacement, auto-hide & startup",
+    icon: <SlidersHorizontal size={15} />,
+  },
+  {
     id: "dev",
+    group: "workspace",
     label: "AI & Dev Workspace",
     subtitle: "Edge Panel, Deep Vibe & tracked paths",
     icon: <Cpu size={15} />,
   },
   {
     id: "companion",
+    group: "system",
     label: "Companion & Mobile",
     subtitle: "HTTPS/WSS server, mDNS & widget offload",
     icon: <Smartphone size={15} />,
   },
   {
     id: "backup",
+    group: "system",
     label: "Settings Backup",
     subtitle: "Export JSON, restore & reset defaults",
     icon: <ArchiveRestore size={15} />,
   },
   {
     id: "about",
+    group: "system",
     label: "About veliq.",
     subtitle: "System info, monitors, shortcuts & quit",
     icon: <Info size={15} />,
   },
 ];
 
+const NAV_GROUPS: ReadonlyArray<{ id: "design" | "workspace" | "system"; title: string }> = [
+  { id: "design", title: "DESIGN" },
+  { id: "workspace", title: "AI & WORKSPACE" },
+  { id: "system", title: "SYSTEM" },
+];
+
 const NAV_LABEL_KEYS: Record<
   StudioCategoryId,
-  { label: TranslationKey; subtitle: TranslationKey }
+  { label?: TranslationKey; subtitle?: TranslationKey; fallbackLabel: string; fallbackSub: string }
 > = {
   appearance: {
     label: "studio.nav.appearance",
     subtitle: "studio.nav.appearanceSub",
+    fallbackLabel: "Appearance & Style",
+    fallbackSub: "Architecture, edge placement & presets",
   },
   edit: {
     label: "studio.nav.edit",
     subtitle: "studio.nav.editSub",
-  },
-  behavior: {
-    label: "studio.nav.behavior",
-    subtitle: "studio.nav.behaviorSub",
+    fallbackLabel: "Edit Dock",
+    fallbackSub: "Zones, open/pinned split & widget order",
   },
   pins: {
     label: "studio.nav.pins",
     subtitle: "studio.nav.pinsSub",
+    fallbackLabel: "Pinned Apps",
+    fallbackSub: "Pinned order & app folders",
+  },
+  local_ai: {
+    fallbackLabel: "Local AI & Models",
+    fallbackSub: "1-click Ollama, GGUF models & optional ecosystem",
+  },
+  behavior: {
+    label: "studio.nav.behavior",
+    subtitle: "studio.nav.behaviorSub",
+    fallbackLabel: "Behavior & Mode",
+    fallbackSub: "Taskbar replacement, auto-hide & startup",
   },
   widgets: {
     label: "studio.nav.widgets",
     subtitle: "studio.nav.widgetsSub",
+    fallbackLabel: "Widgets & Modules",
+    fallbackSub: "Enable modules & data feeds",
   },
   dev: {
     label: "studio.nav.dev",
     subtitle: "studio.nav.devSub",
+    fallbackLabel: "AI & Dev Workspace",
+    fallbackSub: "Edge Panel, Deep Vibe & tracked paths",
   },
   companion: {
     label: "studio.nav.companion",
     subtitle: "studio.nav.companionSub",
+    fallbackLabel: "Companion & Mobile",
+    fallbackSub: "HTTPS/WSS server & phone pairing",
   },
   backup: {
     label: "studio.nav.backup",
     subtitle: "studio.nav.backupSub",
+    fallbackLabel: "Settings Backup",
+    fallbackSub: "Export JSON, restore & reset defaults",
   },
   about: {
     label: "studio.nav.about",
     subtitle: "studio.nav.aboutSub",
+    fallbackLabel: "About veliq.",
+    fallbackSub: "System info, monitors & updates",
   },
 };
 
@@ -402,6 +449,14 @@ const SEARCH_INDEX: ReadonlyArray<SearchEntry> = [
     title: "Pinned Apps Order & App Folders",
     description: "Reorder pinned applications, unpin items or pin running windows",
     keywords: "pin pinned apps folder group reorder launch",
+  },
+  {
+    id: "local-ai",
+    category: "local_ai",
+    categoryLabel: "Local AI & Models",
+    title: "Local AI Runtime, Ollama 1-Click Installer & Ecosystem Apps",
+    description: "Auto-detect PicoCode/Ollama/LM Studio, install Ollama & download models in 1 click, manage PicoCode/PicoStudio/localVid",
+    keywords: "local ai ollama lm studio picocode picostudio localvid gguf model download install vram wake sleep",
   },
   {
     id: "widgets",
@@ -736,9 +791,10 @@ const CLEAN_RESET_DEFAULTS: Omit<
 const VALID_CATEGORIES = new Set<StudioCategoryId>([
   "appearance",
   "edit",
-  "behavior",
   "pins",
+  "local_ai",
   "widgets",
+  "behavior",
   "dev",
   "companion",
   "backup",
@@ -771,7 +827,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const [classicOpen, setClassicOpen] = useState(() =>
     CLASSIC_PRESETS.some((p) => p.id === settings.theme)
   );
-  const [moreGeoOpen, setMoreGeoOpen] = useState(true);
+  const [moreGeoOpen, setMoreGeoOpen] = useState(false);
   const [feedsOpen, setFeedsOpen] = useState(false);
 
   const [iconDraft, setIconDraft] = useState(settings.iconSize);
@@ -1325,6 +1381,22 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const studioSurface = settings.studioSurface ?? "parchment";
   const resolvedSurface = resolveEffectiveSurface(studioSurface);
 
+  const getCategoryLabel = (id: StudioCategoryId): string => {
+    const entry = NAV_LABEL_KEYS[id];
+    if (entry.label) return t(entry.label);
+    if (id === "local_ai" && appLang === "tr") return "Yerel AI & Modeller";
+    return entry.fallbackLabel;
+  };
+
+  const getGroupTitle = (groupId: "design" | "workspace" | "system"): string => {
+    if (appLang === "tr") {
+      if (groupId === "design") return "TASARIM";
+      if (groupId === "workspace") return "AI & ÇALIŞMA ALANI";
+      return "SİSTEM";
+    }
+    return NAV_GROUPS.find((g) => g.id === groupId)?.title ?? groupId.toUpperCase();
+  };
+
   return (
     <div
       className="vstudio-shell"
@@ -1464,20 +1536,30 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
           </div>
 
           <nav className="vstudio-nav" aria-label="Settings categories">
-            {NAV_CATEGORIES.map((item) => {
-              const active = !searchQuery && category === item.id;
+            {NAV_GROUPS.map((group) => {
+              const items = NAV_CATEGORIES.filter((c) => c.group === group.id);
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`vstudio-nav-item ${active ? "is-active" : ""}`}
-                  onClick={() => selectCategory(item.id)}
-                >
-                  <span className="vstudio-nav-icon">{item.icon}</span>
-                  <span className="vstudio-nav-label">
-                    {t(NAV_LABEL_KEYS[item.id].label)}
+                <div key={group.id} className="vstudio-nav-group">
+                  <span className="vstudio-nav-group-title">
+                    {getGroupTitle(group.id)}
                   </span>
-                </button>
+                  {items.map((item) => {
+                    const active = !searchQuery && category === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`vstudio-nav-item ${active ? "is-active" : ""}`}
+                        onClick={() => selectCategory(item.id)}
+                      >
+                        <span className="vstudio-nav-icon">{item.icon}</span>
+                        <span className="vstudio-nav-label">
+                          {getCategoryLabel(item.id)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </nav>
@@ -1520,23 +1602,26 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   className="vstudio-crumb-parent"
                   onClick={() => setSubCrumb(null)}
                 >
-                  {t(NAV_LABEL_KEYS[activeCategoryMeta.id].label)}
+                  {getCategoryLabel(activeCategoryMeta.id)}
                 </button>
                 <ChevronRight size={14} className="vstudio-crumb-sep" />
                 <span className="vstudio-crumb-leaf">{subCrumb}</span>
               </>
             ) : (
               <span className="vstudio-crumb-leaf">
-                {t(NAV_LABEL_KEYS[activeCategoryMeta.id].label)}
+                {getCategoryLabel(activeCategoryMeta.id)}
               </span>
             )}
           </div>
 
-          <KitSelectorBar
-            settings={settings}
-            isTurkish={settings.language === "tr"}
-            onUpdate={onUpdate}
-          />
+          {!searchQuery.trim() &&
+            (category === "appearance" || category === "widgets") && (
+              <KitSelectorBar
+                settings={settings}
+                isTurkish={settings.language === "tr"}
+                onUpdate={onUpdate}
+              />
+            )}
 
           <div className="vstudio-scroll">
             {searchQuery.trim() ? (
@@ -2200,6 +2285,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     onTogglePin={onTogglePin}
                   />
                 )}
+
+                {category === "local_ai" && <LocalAiSettingsTab />}
 
                 {category === "pins" && (
                   <>

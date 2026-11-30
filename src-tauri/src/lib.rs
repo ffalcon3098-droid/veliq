@@ -1047,6 +1047,8 @@ pub fn run() {
             commands::local_ai_desktop_context,
             commands::local_ai_ecosystem_status,
             commands::local_ai_ecosystem_control,
+            commands::local_ai_setup_status,
+            commands::local_ai_install_target,
             commands::get_automations_snapshot,
             commands::update_automations_config,
             commands::clear_automation_runs,

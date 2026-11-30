@@ -261,6 +261,7 @@ impl AutomationsManager {
         self.save_locked(&guard);
     }
 
+    #[cfg(test)]
     pub fn claim_new_files(&self, dir: &str, allowed_exts: &[&str]) -> Vec<PathBuf> {
         self.claim_new_files_with_min_age(dir, allowed_exts, 0)
     }

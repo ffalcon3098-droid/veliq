@@ -16,6 +16,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const PICOCODE_BASE: &str = "http://127.0.0.1:8080/v1";
 const PICOCODE_HEALTH: &str = "http://127.0.0.1:8080/health";
+const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
+const OLLAMA_V1: &str = "http://127.0.0.1:11434/v1";
+const LMSTUDIO_V1: &str = "http://127.0.0.1:1234/v1";
 const PICOVOICE_BASE: &str = "http://127.0.0.1:7880";
 const PICODOCS_BASE: &str = "http://127.0.0.1:7890";
 
@@ -199,6 +202,7 @@ fn find_project_dir(dir_name: &str, env_var: &str) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let home = PathBuf::from(profile);
+        roots.push(home.join("Documents").join("VELIQ").join("Apps"));
         roots.push(home.join("Desktop").join("Projects"));
         roots.push(home.join("Projects"));
         roots.push(home);
@@ -527,10 +531,32 @@ pub fn probe_local_ai_status() -> LocalAiStatusSnapshot {
             url: PICOCODE_BASE.to_string(),
         }
     } else {
-        LocalServiceState {
-            online: false,
-            detail: "standby (auto-start)".to_string(),
-            url: PICOCODE_BASE.to_string(),
+        let (ol_online, ol_models) = probe_ollama_models(&agent);
+        if ol_online {
+            LocalServiceState {
+                online: true,
+                detail: pick_preferred_model(&ol_models)
+                    .map(|m| format!("ollama · {m}"))
+                    .unwrap_or_else(|| "ollama (:11434 · no model)".to_string()),
+                url: OLLAMA_V1.to_string(),
+            }
+        } else {
+            let (lm_online, lm_models) = probe_lmstudio_models(&agent);
+            if lm_online {
+                LocalServiceState {
+                    online: true,
+                    detail: pick_preferred_model(&lm_models)
+                        .map(|m| format!("lmstudio · {m}"))
+                        .unwrap_or_else(|| "lmstudio (:1234)".to_string()),
+                    url: LMSTUDIO_V1.to_string(),
+                }
+            } else {
+                LocalServiceState {
+                    online: false,
+                    detail: "standby (auto-start)".to_string(),
+                    url: PICOCODE_BASE.to_string(),
+                }
+            }
         }
     };
 
@@ -677,7 +703,7 @@ pub fn run_quick_assist(
         return Err("Prompt is empty.".to_string());
     }
     let t0 = Instant::now();
-    let model = ensure_picocode_running()?;
+    let (llm_base, model) = resolve_active_llm_endpoint()?;
 
     let (sys_prompt, max_tokens) = preset_system_prompt(preset);
     let mut enriched_context = context.trim().to_string();
@@ -749,7 +775,7 @@ pub fn run_quick_assist(
     });
 
     let resp = llm_agent()
-        .post(&format!("{PICOCODE_BASE}/chat/completions"))
+        .post(&format!("{llm_base}/chat/completions"))
         .set("Content-Type", "application/json")
         .send_json(payload)
         .map_err(|e| format!("Local AI request failed: {e}"))?;
@@ -1474,8 +1500,8 @@ pub fn run_quick_assist_stream(
         }
     };
 
-    let model = match ensure_picocode_running() {
-        Ok(m) => m,
+    let (llm_base, model) = match resolve_active_llm_endpoint() {
+        Ok(pair) => pair,
         Err(e) => {
             cleanup();
             return Err(e);
@@ -1566,7 +1592,7 @@ pub fn run_quick_assist_stream(
     });
 
     let resp = match llm_agent()
-        .post(&format!("{PICOCODE_BASE}/chat/completions"))
+        .post(&format!("{llm_base}/chat/completions"))
         .set("Content-Type", "application/json")
         .send_json(payload)
     {
@@ -1964,6 +1990,353 @@ pub fn control_ecosystem_app(
     }
 
     Ok(probe_ecosystem_apps())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAiSetupSnapshot {
+    pub active_backend: String, // "picocode" | "ollama" | "lmstudio" | "offline"
+    pub active_url: String,
+    pub active_model: Option<String>,
+    pub picocode_online: bool,
+    pub ollama_installed: bool,
+    pub ollama_online: bool,
+    pub ollama_models: Vec<String>,
+    pub lmstudio_online: bool,
+    pub lmstudio_models: Vec<String>,
+    pub winget_available: bool,
+    pub git_available: bool,
+    pub apps_root: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallProgressPayload {
+    target: String,
+    line: String,
+    done: bool,
+    ok: bool,
+}
+
+fn command_exists(bin: &str) -> bool {
+    let mut cmd = Command::new("where");
+    cmd.arg(bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+fn find_ollama_binary() -> Option<String> {
+    if command_exists("ollama") {
+        return Some("ollama".to_string());
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let p = PathBuf::from(local).join("Programs").join("Ollama").join("ollama.exe");
+        if p.is_file() {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn probe_ollama_models(agent: &ureq::Agent) -> (bool, Vec<String>) {
+    let Ok(resp) = agent.get(&format!("{OLLAMA_BASE}/api/tags")).call() else {
+        return (false, Vec::new());
+    };
+    let Ok(val) = resp.into_json::<serde_json::Value>() else {
+        return (true, Vec::new());
+    };
+    let models = val
+        .get("models")
+        .and_then(|m| m.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("name").and_then(|s| s.as_str()).map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    (true, models)
+}
+
+fn probe_lmstudio_models(agent: &ureq::Agent) -> (bool, Vec<String>) {
+    let Ok(resp) = agent.get(&format!("{LMSTUDIO_V1}/models")).call() else {
+        return (false, Vec::new());
+    };
+    let Ok(val) = resp.into_json::<serde_json::Value>() else {
+        return (true, Vec::new());
+    };
+    let models = val
+        .get("data")
+        .and_then(|m| m.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("id").and_then(|s| s.as_str()).map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    (true, models)
+}
+
+fn pick_preferred_model(models: &[String]) -> Option<String> {
+    for needle in ["coder", "qwen", "llama", "gemma", "deepseek", "mistral"] {
+        if let Some(m) = models.iter().find(|m| m.to_ascii_lowercase().contains(needle)) {
+            return Some(m.clone());
+        }
+    }
+    models.first().cloned()
+}
+
+/// Resolves the best active local OpenAI-compatible runtime:
+/// 1) PicoCode (:8080, auto-booted if installed), 2) Ollama (:11434), 3) LM Studio (:1234).
+pub fn resolve_active_llm_endpoint() -> Result<(String, String), String> {
+    let probe = short_agent();
+    if picocode_is_ready(&probe) {
+        if let Some(m) = detect_active_model(&probe) {
+            return Ok((PICOCODE_BASE.to_string(), m));
+        }
+    }
+
+    // If PicoCode is installed locally, try booting it first
+    if find_project_dir("PicoCode", "PICOCODE_DIR").is_some() {
+        if let Ok(m) = ensure_picocode_running() {
+            return Ok((PICOCODE_BASE.to_string(), m));
+        }
+    }
+
+    // Fallback #1: Ollama (:11434)
+    let (ol_online, ol_models) = probe_ollama_models(&probe);
+    if ol_online {
+        if let Some(m) = pick_preferred_model(&ol_models) {
+            return Ok((OLLAMA_V1.to_string(), m));
+        }
+        return Err(
+            "Ollama is running on :11434, but no model is pulled yet. Pull a model in Settings → Local AI."
+                .to_string(),
+        );
+    }
+
+    // Fallback #2: LM Studio (:1234)
+    let (lm_online, lm_models) = probe_lmstudio_models(&probe);
+    if lm_online {
+        if let Some(m) = pick_preferred_model(&lm_models) {
+            return Ok((LMSTUDIO_V1.to_string(), m));
+        }
+    }
+
+    Err(
+        "No local AI engine running (checked PicoCode :8080, Ollama :11434, LM Studio :1234). Open Settings → Local AI to install Ollama or pull a model in 1 click."
+            .to_string(),
+    )
+}
+
+pub fn default_veliq_apps_root() -> PathBuf {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        PathBuf::from(profile).join("Documents").join("VELIQ").join("Apps")
+    } else {
+        PathBuf::from("C:\\VELIQ\\Apps")
+    }
+}
+
+pub fn probe_local_ai_setup() -> LocalAiSetupSnapshot {
+    let probe = short_agent();
+    let picocode_online = picocode_is_ready(&probe);
+    let picocode_model = if picocode_online {
+        detect_active_model(&probe)
+    } else {
+        None
+    };
+    let (ollama_online, ollama_models) = probe_ollama_models(&probe);
+    let (lmstudio_online, lmstudio_models) = probe_lmstudio_models(&probe);
+
+    let (active_backend, active_url, active_model) = if picocode_online {
+        ("picocode".to_string(), PICOCODE_BASE.to_string(), picocode_model)
+    } else if ollama_online {
+        (
+            "ollama".to_string(),
+            OLLAMA_V1.to_string(),
+            pick_preferred_model(&ollama_models),
+        )
+    } else if lmstudio_online {
+        (
+            "lmstudio".to_string(),
+            LMSTUDIO_V1.to_string(),
+            pick_preferred_model(&lmstudio_models),
+        )
+    } else {
+        ("offline".to_string(), String::new(), None)
+    };
+
+    LocalAiSetupSnapshot {
+        active_backend,
+        active_url,
+        active_model,
+        picocode_online,
+        ollama_installed: find_ollama_binary().is_some(),
+        ollama_online,
+        ollama_models,
+        lmstudio_online,
+        lmstudio_models,
+        winget_available: command_exists("winget"),
+        git_available: command_exists("git"),
+        apps_root: default_veliq_apps_root().to_string_lossy().to_string(),
+    }
+}
+
+fn emit_install_line(app: &AppHandle, target: &str, line: impl Into<String>, done: bool, ok: bool) {
+    let _ = app.emit(
+        "pico://install-progress",
+        InstallProgressPayload {
+            target: target.to_string(),
+            line: line.into(),
+            done,
+            ok,
+        },
+    );
+}
+
+fn run_streaming_command(
+    app: &AppHandle,
+    target: &str,
+    program: &str,
+    args: &[&str],
+) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to run {program}: {e}"))?;
+
+    let mut last_line = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                last_line = trimmed.chars().take(180).collect();
+                emit_install_line(app, target, &last_line, false, true);
+            }
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for {program}: {e}"))?;
+    if status.success() {
+        Ok(if last_line.is_empty() {
+            "Completed.".to_string()
+        } else {
+            last_line
+        })
+    } else {
+        Err(format!("{program} exited with code {:?}", status.code()))
+    }
+}
+
+/// Safe allowlisted 1-click installer for Ollama, Ollama models, and optional public ecosystem repos.
+pub fn install_local_ai_target(app: &AppHandle, target: &str) -> Result<String, String> {
+    let clean = target.trim();
+    emit_install_line(app, clean, format!("Starting {clean}..."), false, true);
+
+    let res = if clean == "ollama" {
+        run_streaming_command(
+            app,
+            clean,
+            "winget",
+            &[
+                "install",
+                "-e",
+                "--id",
+                "Ollama.Ollama",
+                "--accept-source-agreements",
+                "--accept-package-agreements",
+            ],
+        )
+    } else if clean == "ollama-serve" {
+        let bin = find_ollama_binary()
+            .ok_or_else(|| "Ollama is not installed yet. Install Ollama first.".to_string())?;
+        let mut cmd = Command::new(&bin);
+        cmd.arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn()
+            .map_err(|e| format!("Failed to start Ollama serve: {e}"))?;
+        let probe = short_agent();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if probe_ollama_models(&probe).0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok("Ollama server started on :11434.".to_string())
+    } else if let Some(model_tag) = clean.strip_prefix("ollama-model:") {
+        let tag = model_tag.trim();
+        let valid = !tag.is_empty()
+            && tag.len() <= 80
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '/'));
+        if !valid {
+            return Err("Invalid Ollama model tag.".to_string());
+        }
+        let bin = find_ollama_binary()
+            .ok_or_else(|| "Ollama is not installed yet. Click Install Ollama first.".to_string())?;
+        // Ensure Ollama server is up before pulling
+        let probe = short_agent();
+        if !probe_ollama_models(&probe).0 {
+            let mut srv = Command::new(&bin);
+            srv.arg("serve")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            srv.creation_flags(CREATE_NO_WINDOW);
+            let _ = srv.spawn();
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        run_streaming_command(app, clean, &bin, &["pull", tag])
+    } else if let Some(eco_id) = clean.strip_prefix("ecosystem:") {
+        let (repo_url, folder) = match eco_id {
+            "picocode" => ("https://github.com/ffalcon3098-droid/PicoCode.git", "PicoCode"),
+            "picostudio" => ("https://github.com/ffalcon3098-droid/PicoStudio.git", "PicoStudio"),
+            "localvid" => ("https://github.com/ffalcon3098-droid/localVid.git", "localVid"),
+            _ => return Err(format!("Unknown ecosystem target: {eco_id}")),
+        };
+        let apps_root = default_veliq_apps_root();
+        let _ = std::fs::create_dir_all(&apps_root);
+        let dest = apps_root.join(folder);
+        if dest.is_dir() {
+            Ok(format!("{folder} is already installed at {}", dest.display()))
+        } else {
+            let dest_str = dest.to_string_lossy().to_string();
+            run_streaming_command(
+                app,
+                clean,
+                "git",
+                &["clone", "--depth", "1", repo_url, &dest_str],
+            )
+            .map(|_| format!("Installed {folder} to {dest_str}"))
+        }
+    } else {
+        Err(format!("Unsupported install target: {clean}"))
+    };
+
+    match &res {
+        Ok(msg) => emit_install_line(app, clean, msg, true, true),
+        Err(err) => emit_install_line(app, clean, err, true, false),
+    }
+    res
 }
 
 #[cfg(test)]

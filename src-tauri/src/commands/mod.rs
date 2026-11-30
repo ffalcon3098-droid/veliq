@@ -4088,6 +4088,23 @@ pub async fn local_ai_docs_delete(doc_id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn local_ai_setup_status() -> Result<crate::integrations::local_ai::LocalAiSetupSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(crate::integrations::local_ai::probe_local_ai_setup)
+        .await
+        .map_err(|e| format!("Setup probe error: {e}"))
+}
+
+#[tauri::command]
+pub async fn local_ai_install_target(app: AppHandle, target: String) -> Result<String, String> {
+    let app_c = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::local_ai::install_local_ai_target(&app_c, &target)
+    })
+    .await
+    .map_err(|e| format!("Install task error: {e}"))?
+}
+
+#[tauri::command]
 pub fn get_automations_snapshot(
     state: State<'_, Arc<AppState>>,
 ) -> crate::automations::AutomationsSnapshot {

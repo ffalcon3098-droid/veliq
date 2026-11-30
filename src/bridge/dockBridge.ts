@@ -161,6 +161,28 @@ export interface EcosystemAppStatus {
   repoUrl: string;
 }
 
+export interface LocalAiSetupSnapshot {
+  activeBackend: "picocode" | "ollama" | "lmstudio" | "offline" | string;
+  activeUrl: string;
+  activeModel?: string | null;
+  picocodeOnline: boolean;
+  ollamaInstalled: boolean;
+  ollamaOnline: boolean;
+  ollamaModels: string[];
+  lmstudioOnline: boolean;
+  lmstudioModels: string[];
+  wingetAvailable: boolean;
+  gitAvailable: boolean;
+  appsRoot: string;
+}
+
+export interface LocalAiInstallProgress {
+  target: string;
+  line: string;
+  done: boolean;
+  ok: boolean;
+}
+
 export interface AutomationsConfig {
   morningBrief: {
     enabled: boolean;
@@ -1131,6 +1153,38 @@ export const dockBridge = {
     return invoke<EcosystemAppStatus[]>("local_ai_ecosystem_control", {
       appId,
       action,
+    });
+  },
+
+  localAiSetupStatus(): Promise<LocalAiSetupSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        activeBackend: "offline",
+        activeUrl: "",
+        activeModel: null,
+        picocodeOnline: false,
+        ollamaInstalled: false,
+        ollamaOnline: false,
+        ollamaModels: [],
+        lmstudioOnline: false,
+        lmstudioModels: [],
+        wingetAvailable: false,
+        gitAvailable: false,
+        appsRoot: "",
+      });
+    }
+    return invoke<LocalAiSetupSnapshot>("local_ai_setup_status");
+  },
+
+  localAiInstallTarget(target: string): Promise<string> {
+    return invoke<string>("local_ai_install_target", { target });
+  },
+
+  onLocalAiInstallProgress(
+    handler: (payload: LocalAiInstallProgress) => void
+  ): Promise<UnlistenFn> {
+    return listen<LocalAiInstallProgress>("pico://install-progress", (event) => {
+      handler(event.payload);
     });
   },
 
