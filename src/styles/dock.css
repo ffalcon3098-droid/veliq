@@ -13141,9 +13141,9 @@ body,
 }
 
 .dock-bar .widget-pill-system {
-  width: 96px;
-  min-width: 96px;
-  max-width: 96px;
+  width: 108px;
+  min-width: 108px;
+  max-width: 108px;
 }
 
 /* 2. Draggable Side Panel Header */
@@ -15302,27 +15302,47 @@ body,
 }
 
 .dock-bar.theme-pastel-chalk .widget-tile-title,
+.dock-bar.theme-pastel-chalk .widget-ring-val,
+.dock-bar.theme-pastel-chalk .widget-metric-val,
 .dock-bar.theme-pastel-chalk .widget-mono-val,
+.dock-bar.theme-pastel-chalk .widget-media-title,
 .dock-bar.theme-pastel-chalk .widget-pill-notes,
 .dock-bar.theme-pastel-chalk .widget-pill-pico,
-.dock-bar.theme-pastel-chalk .dock-settings-btn,
-.dock-bar.theme-pastel-chalk .dock-util-btn,
-.dock-bar.theme-pastel-chalk .sys-metric-val,
-.dock-bar.theme-pastel-chalk .sys-ring-val,
+.dock-bar.theme-pastel-chalk .widget-pill-weather,
+.dock-bar.theme-pastel-chalk .dock-utility-btn,
 .dock-bar.theme-pastel-chalk .widget-pill-agents .agent-tile-title {
   color: #2f252c !important;
 }
 
 .dock-bar.theme-pastel-chalk .widget-tile-sub,
-.dock-bar.theme-pastel-chalk .sys-metric-lbl,
+.dock-bar.theme-pastel-chalk .widget-metric-label,
 .dock-bar.theme-pastel-chalk .widget-pill-agents .agent-tile-sub {
   color: #6b5a63 !important;
 }
 
-.dock-bar.theme-pastel-chalk .dock-settings-btn,
-.dock-bar.theme-pastel-chalk .dock-util-btn {
-  background: rgba(255, 252, 248, 0.9);
+.dock-bar.theme-pastel-chalk .widget-ring-track {
+  stroke: rgba(124, 96, 108, 0.24);
+}
+
+.dock-bar.theme-pastel-chalk .dock-utility-btn {
+  background: rgba(255, 252, 248, 0.92);
   border: 1px solid rgba(209, 187, 174, 0.72);
+  box-shadow: 0 1px 3px rgba(96, 70, 56, 0.06);
+}
+
+.dock-bar.theme-pastel-chalk .dock-utility-btn:hover {
+  background: rgba(246, 233, 238, 0.96);
+  border-color: rgba(212, 122, 146, 0.55);
+}
+
+.dock-bar.theme-pastel-chalk .widget-media-btn {
+  color: #4f4149;
+}
+
+.dock-bar.theme-pastel-chalk .control-orb {
+  background: rgba(255, 252, 248, 0.88);
+  border-color: rgba(209, 187, 174, 0.65);
+  color: #5b4c54;
 }
 
 .dock-bar.theme-pastel-chalk .dock-clock-time {
@@ -15427,6 +15447,34 @@ body,
 .dock-bar.theme-pixel-bit .widget-pill {
   padding-left: 9px;
   padding-right: 10px;
+}
+
+.dock-bar.theme-pixel-bit .widget-pill-system {
+  width: 122px;
+  min-width: 122px;
+  max-width: 122px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.dock-bar.theme-pixel-bit .widget-pill-agents {
+  width: 168px;
+  min-width: 168px;
+  max-width: 168px;
+}
+
+.dock-bar.theme-pixel-bit .dock-utility-btn {
+  border-radius: 2px !important;
+  background: #121824;
+  border: 1.5px solid #2d3c52;
+  color: #d8f2e6;
+  box-shadow: 2px 2px 0px #04060a;
+}
+
+.dock-bar.theme-pixel-bit .dock-utility-btn:hover {
+  background: #172132;
+  border-color: #5af7b0;
+  color: #5af7b0;
 }
 
 .dock-bar.theme-pixel-bit .dock-divider,

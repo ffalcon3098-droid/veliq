@@ -136,8 +136,15 @@ pub fn detect_note_destinations() -> DetectedNoteDestinations {
 }
 
 fn local_date_yyyy_mm_dd() -> String {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::GetLocalTime;
+        let st = unsafe { GetLocalTime() };
+        if st.wYear >= 2000 && (1..=12).contains(&st.wMonth) && (1..=31).contains(&st.wDay) {
+            return format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay);
+        }
+    }
     let secs = now_epoch_secs().max(0);
-    // Use PowerShell / local wall date fallback cleanly via chrono-free Windows time or UTC date
     let days = secs / 86_400;
     // Civil date from Unix days (Howard Hinnant algorithm)
     let z = days + 719_468;
@@ -537,7 +544,7 @@ fn try_push_to_onenote_com(note: &SmartNoteDraft) -> Result<bool, String> {
         }
         let title_esc = xml_escape(&note.title);
         let xml_payload = format!(
-            r#"<?xml version="1.0"?><one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{{PAGE_ID}}"><one:Title><one:OE><one:T><![CDATA[{title_esc}]]></one:T></one:OE></one:Title><one:Outline><one:OEChildren>{oe_blocks}</one:OEChildren></one:Outline></one:Page>"#
+            r#"<?xml version="1.0" encoding="utf-8"?><one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote" ID="{{PAGE_ID}}"><one:Title><one:OE><one:T><![CDATA[{title_esc}]]></one:T></one:OE></one:Title><one:Outline><one:OEChildren>{oe_blocks}</one:OEChildren></one:Outline></one:Page>"#
         );
 
         let xml_tmp = std::env::temp_dir().join(format!(
@@ -547,7 +554,7 @@ fn try_push_to_onenote_com(note: &SmartNoteDraft) -> Result<bool, String> {
         fs::write(&xml_tmp, xml_payload).map_err(|e| format!("OneNote temp write error: {e}"))?;
 
         let ps_script = format!(
-            r#"$ErrorActionPreference='Stop'; $on = New-Object -ComObject OneNote.Application; $xml=''; $on.GetHierarchy('', 4, [ref]$xml); $doc = [xml]$xml; $sec = $doc.SelectSingleNode('//*[local-name()="Section"]'); if (-not $sec) {{ exit 2 }}; $pageId=''; $on.CreateNewPage($sec.ID, [ref]$pageId, 0); $body = (Get-Content -Raw -Encoding UTF8 '{}').Replace('{{PAGE_ID}}', $pageId); $on.UpdatePageContent($body, [DateTime]::MinValue, 2)"#,
+            r#"$ErrorActionPreference='Stop'; $on = New-Object -ComObject OneNote.Application; $xml=''; $on.GetHierarchy('', 4, [ref]$xml); $doc = [xml]$xml; $sec = $doc.SelectSingleNode('//*[local-name()="Section"]'); if (-not $sec) {{ exit 2 }}; $pageId=''; $on.CreateNewPage($sec.ID, [ref]$pageId, 0); $body = [System.IO.File]::ReadAllText('{}', [System.Text.Encoding]::UTF8).Replace('{{PAGE_ID}}', $pageId); $on.UpdatePageContent($body, [DateTime]::MinValue, 2)"#,
             xml_tmp.to_string_lossy().replace('\'', "''")
         );
 

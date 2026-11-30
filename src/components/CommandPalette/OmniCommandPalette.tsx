@@ -3,6 +3,7 @@ import {
   Bot,
   Command,
   Cpu,
+  FileText,
   Flame,
   Keyboard,
   LayoutGrid,
@@ -162,6 +163,44 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
         },
       },
       {
+        id: "smart-note-clipboard",
+        group: isTr ? "Yerel AI & Flows" : "Local AI & Flows",
+        title: isTr
+          ? "Panodan Akıllı Not Üret → Obsidian / Markdown"
+          : "Smart Note from Clipboard → Obsidian / Markdown",
+        subtitle: isTr
+          ? "Panodaki ham metni yerel LLM ile analiz et, yeni başlıkla kaydet"
+          : "Synthesize clipboard text with local LLM into a titled Obsidian/Markdown note",
+        keywords: "smart note clipboard obsidian onenote voice transcript markdown ai",
+        icon: <FileText size={14} />,
+        run: async () => {
+          setStatusNotice(
+            isTr ? "Pano içeriği yerel LLM ile analiz ediliyor..." : "Analyzing clipboard with local LLM..."
+          );
+          try {
+            const clip = (await navigator.clipboard.readText()).trim();
+            if (!clip || clip.length < 12) {
+              setStatusNotice(
+                isTr
+                  ? "Panoda analiz edilecek yeterli metin bulunamadı."
+                  : "Clipboard does not have enough text to synthesize."
+              );
+              return;
+            }
+            const res = await dockBridge.synthesizeAndExportVoiceNote({
+              transcript: clip,
+              destination: "obsidian",
+              language: isTr ? "tr" : "en",
+              addTasks: true,
+              alsoOnenote: false,
+            });
+            setStatusNotice(`✓ ${res.message}`);
+          } catch (err) {
+            setStatusNotice(String(err));
+          }
+        },
+      },
+      {
         id: "settings-local-ai",
         group: isTr ? "Yerel AI & Flows" : "Local AI & Flows",
         title: isTr ? "Yerel AI & Modeller Kurulumu" : "Open Local AI & Models Setup",
@@ -304,9 +343,18 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
     );
   }, [items, query]);
 
+  const listRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     setSelectedIdx(0);
   }, [query]);
+
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector(".omni-palette-row.is-selected");
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedIdx]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -353,7 +401,7 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
 
       {statusNotice && <div className="omni-palette-notice">{statusNotice}</div>}
 
-      <div className="omni-palette-list">
+      <div className="omni-palette-list" ref={listRef}>
         {filtered.length === 0 ? (
           <div className="omni-palette-empty">
             {isTr ? "Eşleşen komut bulunamadı." : "No matching commands."}
