@@ -220,6 +220,7 @@ pub struct MainThreadDockRuntime {
     pub geom_drift_retries: HashMap<String, ((i32, i32, u32, u32), u8)>,
     pub last_panel_geom: Option<(i32, i32, u32, u32)>,
     pub last_panel_open: bool,
+    pub last_panel_kind: String,
     pub last_agent_center_geom: Option<(i32, i32, u32, u32)>,
     pub last_agent_center_open: bool,
     pub last_agent_center_pinned: Option<bool>,
@@ -589,16 +590,15 @@ impl MainThreadDockRuntime {
 
         if input.panel_state.kind == "none" {
             self.last_panel_open = false;
+            self.last_panel_kind.clear();
             self.last_panel_geom = None;
             if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {
                 if let Ok(mut ds) = st.dock_state.lock() {
                     ds.panel_shown_at = None;
                 }
             }
-            PANEL_CREATING.store(false, Ordering::SeqCst);
             if let Some(panel_win) = app.get_webview_window("dock-panel") {
                 let _ = panel_win.close();
-                crate::trim_process_working_set();
             }
             return;
         }
@@ -839,8 +839,10 @@ impl MainThreadDockRuntime {
         }
 
         let just_opened = !self.last_panel_open;
+        let kind_changed = self.last_panel_kind != input.panel_state.kind;
         self.last_panel_open = true;
-        if just_opened || !panel_win.is_visible().unwrap_or(false) {
+        self.last_panel_kind = input.panel_state.kind.clone();
+        if just_opened || kind_changed || !panel_win.is_visible().unwrap_or(false) {
             if let Some(st) = app.try_state::<std::sync::Arc<crate::commands::AppState>>() {
                 if let Ok(mut ds) = st.dock_state.lock() {
                     ds.panel_shown_at = Some(Instant::now());
@@ -927,7 +929,11 @@ impl MainThreadDockRuntime {
             }
             return;
         };
-        self.ensure_dwm_clean(&win);
+        if let Ok(hwnd) = win.hwnd() {
+            let hwnd_val = hwnd.0 as isize;
+            let apply_dwm = self.configured_dwm_hwnds.insert(hwnd_val);
+            configure_transparent_dwm_window_ex(hwnd_val, apply_dwm, input.settings.edge_panel_pinned);
+        }
 
         if self.last_agent_center_pinned != Some(input.settings.edge_panel_pinned) {
             let _ = win.set_always_on_top(input.settings.edge_panel_pinned);
@@ -968,7 +974,15 @@ impl MainThreadDockRuntime {
             self.last_agent_center_geom = None;
         } else if self.last_agent_center_geom != Some(next_geom) {
             if let Ok(hwnd) = win.hwnd() {
-                set_webview_bounds_clean(&win, hwnd.0 as isize, target_x, target_y, phys_w, phys_h);
+                set_webview_bounds_clean_ex(
+                    &win,
+                    hwnd.0 as isize,
+                    target_x,
+                    target_y,
+                    phys_w,
+                    phys_h,
+                    input.settings.edge_panel_pinned,
+                );
                 self.last_agent_center_geom = Some(next_geom);
             }
         }
@@ -982,9 +996,13 @@ impl MainThreadDockRuntime {
                 }
             }
             let _ = win.show();
-            self.ensure_dwm_clean(&win);
             if let Ok(hwnd) = win.hwnd() {
-                crate::windows::activation::focus_owned_window(hwnd.0 as isize);
+                let hwnd_val = hwnd.0 as isize;
+                let apply_dwm = self.configured_dwm_hwnds.insert(hwnd_val);
+                configure_transparent_dwm_window_ex(hwnd_val, apply_dwm, input.settings.edge_panel_pinned);
+                if input.settings.edge_panel_pinned {
+                    crate::windows::activation::focus_owned_window(hwnd_val);
+                }
             }
             let _ = win.set_focus();
         }
@@ -1885,6 +1903,10 @@ fn monitor_for_label(
 }
 
 fn configure_transparent_dwm_window(hwnd_val: isize, apply_dwm: bool) {
+    configure_transparent_dwm_window_ex(hwnd_val, apply_dwm, true);
+}
+
+fn configure_transparent_dwm_window_ex(hwnd_val: isize, apply_dwm: bool, topmost: bool) {
     let hwnd = HWND(hwnd_val as *mut _);
     if hwnd.0.is_null() {
         return;
@@ -1896,8 +1918,10 @@ fn configure_transparent_dwm_window(hwnd_val: isize, apply_dwm: bool) {
         let strip_ex = WS_EX_WINDOWEDGE.0
             | WS_EX_DLGMODALFRAME.0
             | WS_EX_CLIENTEDGE.0
-            | WS_EX_APPWINDOW.0;
-        let new_ex = (cur_ex & !strip_ex) | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0;
+            | WS_EX_APPWINDOW.0
+            | if topmost { 0 } else { WS_EX_TOPMOST.0 };
+        let add_ex = WS_EX_TOOLWINDOW.0 | if topmost { WS_EX_TOPMOST.0 } else { 0 };
+        let new_ex = (cur_ex & !strip_ex) | add_ex;
         if new_ex != cur_ex {
             SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
             let _ = SetWindowPos(
@@ -1938,6 +1962,18 @@ fn set_webview_bounds_clean(
     w: u32,
     h: u32,
 ) {
+    set_webview_bounds_clean_ex(window, hwnd_val, x, y, w, h, true);
+}
+
+fn set_webview_bounds_clean_ex(
+    window: &WebviewWindow,
+    hwnd_val: isize,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    topmost: bool,
+) {
     let hwnd = HWND(hwnd_val as *mut _);
     if hwnd.0.is_null() {
         let _ = window.set_position(Position::Physical(PhysicalPosition::new(x, y)));
@@ -1954,16 +1990,22 @@ fn set_webview_bounds_clean(
     // SAFETY: `hwnd` belongs to our own `WebviewWindow`.
     let target_w = w as i32;
     let target_h = h as i32;
+    let z_after = if topmost { HWND_TOPMOST } else { HWND(std::ptr::null_mut()) };
+    let z_flags = if topmost {
+        SWP_NOACTIVATE | SWP_NOOWNERZORDER
+    } else {
+        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER
+    };
     unsafe {
         for pass in 0..2 {
             let _ = SetWindowPos(
                 hwnd,
-                HWND_TOPMOST,
+                z_after,
                 x,
                 y,
                 target_w,
                 target_h,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                z_flags,
             );
             let mut wr = RECT::default();
             if GetWindowRect(hwnd, &mut wr).is_ok()

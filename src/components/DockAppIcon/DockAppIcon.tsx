@@ -98,9 +98,6 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
         style={{
           width: `${slotSize}px`,
           height: `${slotSize}px`,
-          transform: isMergePreview
-            ? "scale(1.12)"
-            : `translateY(${liftY}px) scale(${hoverScale})`,
         }}
         onPointerDown={(e) => onPointerStart?.(e, group)}
         onMouseEnter={() => onHover(group.appKey)}
@@ -129,6 +126,11 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
           style={{
             width: `${iconSize}px`,
             height: `${iconSize}px`,
+            transform: isMergePreview
+              ? "scale(1.12)"
+              : liftY !== 0 || hoverScale !== 1
+              ? `translateY(${liftY}px) scale(${hoverScale})`
+              : undefined,
           }}
         >
           {isMergePreview ? (

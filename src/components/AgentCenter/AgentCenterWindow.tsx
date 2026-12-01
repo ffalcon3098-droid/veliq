@@ -159,6 +159,7 @@ export const AgentCenterWindow: React.FC = () => {
           payload === "assist" ||
           payload === "notes" ||
           payload === "workspace" ||
+          payload === "flows" ||
           payload === "connect"
         ) {
           setTab(payload);
@@ -180,10 +181,10 @@ export const AgentCenterWindow: React.FC = () => {
     return () => window.clearInterval(id);
   }, [tab, agentSnapshot.sessions.length]);
 
-  // Only allow Escape to close if NOT manually pinned always-on-top
+  // Only allow Escape to close if NOT manually pinned always-on-top and not consumed by an input/drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !settings.edgePanelPinned) {
+      if (e.key === "Escape" && !e.defaultPrevented && !settings.edgePanelPinned) {
         toggleAgentCenter(false);
       }
     };

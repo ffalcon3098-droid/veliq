@@ -1501,21 +1501,28 @@ pub fn list_active_chat_streams() -> Vec<ActiveChatStreamSnapshot> {
     Vec::new()
 }
 
+static PICO_CHATS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
 pub fn load_pico_chats(data_dir: &Path) -> Option<serde_json::Value> {
+    let _guard = PICO_CHATS_LOCK.get_or_init(|| Mutex::new(())).lock().ok();
     let path = data_dir.join("pico_chats.json");
     let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
 pub fn save_pico_chats(data_dir: &Path, payload: &serde_json::Value) -> Result<(), String> {
+    let _guard = PICO_CHATS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| "Pico chats lock poisoned".to_string())?;
     fs::create_dir_all(data_dir).map_err(|e| format!("create_dir_all failed: {e}"))?;
     let path = data_dir.join("pico_chats.json");
-    let tmp = data_dir.join("pico_chats.json.tmp");
+    let tmp = data_dir.join(format!("pico_chats.{}.tmp", now_ms()));
     let serialized = serde_json::to_string_pretty(payload)
         .map_err(|e| format!("Failed to serialize chats: {e}"))?;
-    fs::write(&tmp, serialized).map_err(|e| format!("Failed to write chat tmp: {e}"))?;
-    if let Err(_) = fs::rename(&tmp, &path) {
-        fs::write(&path, fs::read(&tmp).unwrap_or_default())
+    fs::write(&tmp, serialized.as_bytes()).map_err(|e| format!("Failed to write chat tmp: {e}"))?;
+    if fs::rename(&tmp, &path).is_err() {
+        fs::write(&path, serialized.as_bytes())
             .map_err(|e| format!("Failed to save pico_chats.json: {e}"))?;
         let _ = fs::remove_file(&tmp);
     }
@@ -1713,14 +1720,22 @@ pub fn run_quick_assist_stream(
 
     let reader = BufReader::new(resp.into_reader());
     let mut full_answer = String::new();
+    let mut reasoning_fallback = String::new();
     let mut was_cancelled = false;
+    let mut stream_io_err: Option<String> = None;
 
     for line_res in reader.lines() {
         if cancel_flag.load(Ordering::SeqCst) {
             was_cancelled = true;
             break;
         }
-        let Ok(line) = line_res else { break };
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                stream_io_err = Some(format!("Stream interrupted: {e}"));
+                break;
+            }
+        };
         let trimmed_line = line.trim();
         let Some(data_str) = trimmed_line.strip_prefix("data:") else {
             continue;
@@ -1730,11 +1745,20 @@ pub fn run_quick_assist_stream(
             break;
         }
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(payload_str) {
-            if let Some(delta) = val
+            let delta_obj = val
                 .get("choices")
                 .and_then(|c| c.as_array())
                 .and_then(|a| a.first())
-                .and_then(|ch| ch.get("delta"))
+                .and_then(|ch| ch.get("delta"));
+            if let Some(r_txt) = delta_obj
+                .and_then(|d| d.get("reasoning_content").or_else(|| d.get("reasoning")))
+                .and_then(|s| s.as_str())
+            {
+                if !r_txt.is_empty() && reasoning_fallback.len() < 4000 {
+                    reasoning_fallback.push_str(r_txt);
+                }
+            }
+            if let Some(delta) = delta_obj
                 .and_then(|d| d.get("content"))
                 .and_then(|s| s.as_str())
             {
@@ -1769,8 +1793,67 @@ pub fn run_quick_assist_stream(
         }
     }
 
+    // Reasoning-model fallback: if model spent its token budget in reasoning_content and emitted 0 content tokens,
+    // surface the reasoning text instead of leaving an empty assistant bubble.
+    if full_answer.trim().is_empty() && !was_cancelled && !reasoning_fallback.trim().is_empty() {
+        full_answer = reasoning_fallback.trim().to_string();
+        let elapsed = t0.elapsed().as_millis() as u64;
+        {
+            let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+            if let Ok(mut guard) = states.lock() {
+                if let Some(st) = guard.get_mut(request_id) {
+                    st.text = full_answer.clone();
+                    st.elapsed_ms = elapsed;
+                    st.updated_at_ms = now_ms();
+                }
+            }
+        }
+        let _ = app.emit(
+            "pico://chat-delta",
+            ChatStreamDeltaEvent {
+                request_id: request_id.to_string(),
+                thread_id: thread_id.to_string(),
+                msg_id: msg_id.to_string(),
+                delta: full_answer.clone(),
+                done: false,
+                cancelled: false,
+                model: model.clone(),
+                elapsed_ms: elapsed,
+            },
+        );
+    }
+
     cleanup();
     let elapsed_ms = t0.elapsed().as_millis() as u64;
+    if let Some(err_msg) = stream_io_err {
+        if full_answer.trim().is_empty() {
+            {
+                let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+                if let Ok(mut guard) = states.lock() {
+                    if let Some(st) = guard.get_mut(request_id) {
+                        st.done = true;
+                        st.error = Some(err_msg.clone());
+                        st.elapsed_ms = elapsed_ms;
+                        st.updated_at_ms = now_ms();
+                    }
+                }
+            }
+            let _ = app.emit(
+                "pico://chat-delta",
+                ChatStreamDeltaEvent {
+                    request_id: request_id.to_string(),
+                    thread_id: thread_id.to_string(),
+                    msg_id: msg_id.to_string(),
+                    delta: String::new(),
+                    done: true,
+                    cancelled: false,
+                    model: model.clone(),
+                    elapsed_ms,
+                },
+            );
+            return Err(err_msg);
+        }
+    }
     {
         let states = ACTIVE_STREAM_STATES.get_or_init(|| Mutex::new(HashMap::new()));
         if let Ok(mut guard) = states.lock() {

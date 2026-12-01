@@ -187,8 +187,32 @@ function notifyStreams() {
   for (const fn of streamListeners) fn();
 }
 
-function scheduleDiskSave(stateToSave: PicoPersistedState) {
+const completedRequestIds = new Set<string>();
+
+function markRequestCompleted(requestId: string) {
+  completedRequestIds.add(requestId);
+  if (completedRequestIds.size > 120) {
+    const first = completedRequestIds.values().next().value;
+    if (first) completedRequestIds.delete(first);
+  }
+}
+
+function flushDiskSave(stateToSave: PicoPersistedState) {
   if (typeof window === "undefined") return;
+  if (diskSaveTimer !== null) {
+    window.clearTimeout(diskSaveTimer);
+    diskSaveTimer = null;
+  }
+  lastDiskWriteMs = Date.now();
+  void dockBridge.picoChatSave(stateToSave).catch(() => {});
+}
+
+function scheduleDiskSave(stateToSave: PicoPersistedState, immediate = false) {
+  if (typeof window === "undefined") return;
+  if (immediate) {
+    flushDiskSave(stateToSave);
+    return;
+  }
   if (diskSaveTimer !== null) {
     window.clearTimeout(diskSaveTimer);
   }
@@ -199,7 +223,7 @@ function scheduleDiskSave(stateToSave: PicoPersistedState) {
   }, 120);
 }
 
-function saveToStorage(next: PicoPersistedState, persistDisk = true) {
+function saveToStorage(next: PicoPersistedState, persistDisk = true, immediateDisk = false) {
   cachedState = next;
   if (persistDisk && typeof window !== "undefined") {
     try {
@@ -207,9 +231,46 @@ function saveToStorage(next: PicoPersistedState, persistDisk = true) {
     } catch {
       // ignore quota errors
     }
-    scheduleDiskSave(next);
+    scheduleDiskSave(next, immediateDisk);
   }
   notifyAll();
+}
+
+function pickBetterMessage(a: PicoChatMessage, b: PicoChatMessage): PicoChatMessage {
+  const aTrim = a.content.trim();
+  const bTrim = b.content.trim();
+  const aFinal = a.meta !== "streaming" && a.meta !== "interrupted";
+  const bFinal = b.meta !== "streaming" && b.meta !== "interrupted";
+  if (aTrim && !bTrim) return a;
+  if (bTrim && !aTrim) return b;
+  if (aFinal && !bFinal && aTrim) return a;
+  if (bFinal && !aFinal && bTrim) return b;
+  if (bTrim.length > aTrim.length) return b;
+  return a;
+}
+
+function mergeThreadMessages(
+  diskMsgs: PicoChatMessage[],
+  localMsgs: PicoChatMessage[]
+): PicoChatMessage[] {
+  const byId = new Map<string, PicoChatMessage>();
+  const order: string[] = [];
+  for (const m of diskMsgs) {
+    byId.set(m.id, m);
+    order.push(m.id);
+  }
+  for (const m of localMsgs) {
+    const existing = byId.get(m.id);
+    if (!existing) {
+      byId.set(m.id, m);
+      order.push(m.id);
+    } else {
+      byId.set(m.id, pickBetterMessage(existing, m));
+    }
+  }
+  return order
+    .map((id) => byId.get(id)!)
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function mergeThreads(
@@ -221,15 +282,19 @@ function mergeThreads(
   for (const lt of localThreads) {
     const existing = byId.get(lt.id);
     if (!existing) {
-      // Only pull non-empty local threads or keep if disk has nothing
       if (lt.messages.length > 0 || byId.size === 0) {
         byId.set(lt.id, lt);
       }
-    } else if (
-      lt.updatedAt > existing.updatedAt ||
-      lt.messages.length > existing.messages.length
-    ) {
-      byId.set(lt.id, lt);
+    } else {
+      const mergedMsgs = mergeThreadMessages(existing.messages, lt.messages);
+      const newer = lt.updatedAt >= existing.updatedAt ? lt : existing;
+      byId.set(lt.id, {
+        ...existing,
+        title: newer.title || existing.title,
+        pinned: Boolean(existing.pinned || lt.pinned),
+        updatedAt: Math.max(existing.updatedAt, lt.updatedAt),
+        messages: mergedMsgs,
+      });
     }
   }
   return Array.from(byId.values())
@@ -331,6 +396,15 @@ function applyBackendStreamSnapshots(snapshots: ActiveChatStreamSnapshot[]) {
 
   // Auto-heal any orphaned "streaming" bubble that has NO live backend stream (e.g. from prior crash/close)
   const now = Date.now();
+  // Preserve locally-initiated streams still booting (< 6s) so concurrent hydrate never wipes activeStreamsMap!
+  const mergedActive: Record<string, PicoActiveStreamMeta> = { ...activeByThread };
+  for (const [tid, meta] of Object.entries(activeStreamsMap)) {
+    if (!mergedActive[tid] && !completedRequestIds.has(meta.requestId) && now - meta.startMs < 6000) {
+      mergedActive[tid] = meta;
+      liveMsgIds.add(meta.msgId);
+    }
+  }
+
   nextState = {
     ...nextState,
     threads: nextState.threads.map((t) => ({
@@ -338,9 +412,9 @@ function applyBackendStreamSnapshots(snapshots: ActiveChatStreamSnapshot[]) {
       messages: t.messages.map((m) => {
         if (m.meta !== "streaming") return m;
         if (liveMsgIds.has(m.id)) return m;
-        if (activeStreamsMap[t.id]?.msgId === m.id) return m;
-        // Grace period 2.5s in case local_ai_chat_stream is still registering
-        if (now - m.createdAt < 2500) return m;
+        if (mergedActive[t.id]?.msgId === m.id) return m;
+        // Grace period 6s in case local_ai_chat_stream is still warming up PicoCode
+        if (now - m.createdAt < 6000) return m;
         stateChanged = true;
         return {
           ...m,
@@ -353,11 +427,11 @@ function applyBackendStreamSnapshots(snapshots: ActiveChatStreamSnapshot[]) {
     })),
   };
 
-  activeStreamsMap = { ...activeByThread };
+  activeStreamsMap = mergedActive;
   notifyStreams();
 
   if (stateChanged) {
-    saveToStorage(sanitizeState(nextState), true);
+    saveToStorage(sanitizeState(nextState), true, true);
   }
 }
 
@@ -409,10 +483,19 @@ export function ensurePicoRuntimeListeners(): void {
   if (runtimeInitialized || typeof window === "undefined") return;
   runtimeInitialized = true;
 
-  // 1. Cross-window localStorage sync
+  // 1. Cross-window localStorage sync (merge per-message so another window never wipes live text)
   window.addEventListener("storage", (ev) => {
     if (ev.key === STORAGE_KEY) {
-      cachedState = loadFromLocalStorage();
+      const fromStorage = loadFromLocalStorage();
+      const mergedThreads = mergeThreads(fromStorage.threads, cachedState.threads);
+      cachedState = sanitizeState({
+        ...fromStorage,
+        ...cachedState,
+        threads: mergedThreads,
+        activeThreadId: mergedThreads.some((t) => t.id === cachedState.activeThreadId)
+          ? cachedState.activeThreadId
+          : fromStorage.activeThreadId,
+      });
       notifyAll();
     }
   });
@@ -420,8 +503,8 @@ export function ensurePicoRuntimeListeners(): void {
   // 2. Cross-window Tauri disk sync event (from dock-panel <-> agent-center)
   void dockBridge
     .onPicoChatsSynced(() => {
-      // Ignore our own echo within 250ms
-      if (Date.now() - lastDiskWriteMs < 250) return;
+      // Ignore our own echo within 600ms
+      if (Date.now() - lastDiskWriteMs < 600) return;
       void hydratePicoStoreFromDisk();
     })
     .catch(() => {});
@@ -429,6 +512,7 @@ export function ensurePicoRuntimeListeners(): void {
   // 3. Global persistent SSE token listener (NEVER unsubscribes on tab/popover unmount!)
   void dockBridge
     .onPicoChatDelta((ev) => {
+      if (completedRequestIds.has(ev.requestId)) return;
       let entry = streamAccByRequest.get(ev.requestId);
       const resolvedMsgId = entry?.msgId || ev.msgId || "";
       if (!entry && resolvedMsgId && ev.threadId) {
@@ -462,14 +546,16 @@ export function ensurePicoRuntimeListeners(): void {
       }
 
       if (ev.done) {
+        markRequestCompleted(ev.requestId);
         const finalMeta = ev.cancelled
           ? `stopped · ${(ev.elapsedMs / 1000).toFixed(1)}s`
           : `${ev.model || "local"} · ${(ev.elapsedMs / 1000).toFixed(1)}s`;
         updatePicoMessage(
           entry.threadId,
           entry.msgId,
-          entry.text || (ev.cancelled ? "(Stopped)" : "(Empty response)"),
+          entry.text.trim() || (ev.cancelled ? "(Stopped)" : "(Empty response)"),
           finalMeta,
+          true,
           true
         );
         streamAccByRequest.delete(ev.requestId);
@@ -558,30 +644,32 @@ export function updatePicoMessage(
   msgId: string,
   content: string,
   meta?: string,
-  persistDisk = true
+  persistDisk = true,
+  immediateDisk = false
 ): void {
-  updatePicoState(
-    (prev) => ({
-      ...prev,
-      threads: prev.threads.map((t) => {
-        if (t.id !== threadId) return t;
-        return {
-          ...t,
-          updatedAt: Date.now(),
-          messages: t.messages.map((m) =>
-            m.id === msgId
-              ? {
-                  ...m,
-                  content,
-                  meta: meta !== undefined ? meta : m.meta,
-                }
-              : m
-          ),
-        };
-      }),
-    }),
-    persistDisk
-  );
+  const prev = cachedState;
+  let matched = false;
+  const nextThreads = prev.threads.map((t) => {
+    if (t.id !== threadId) return t;
+    if (!t.messages.some((m) => m.id === msgId)) return t;
+    matched = true;
+    return {
+      ...t,
+      updatedAt: Date.now(),
+      messages: t.messages.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              content,
+              meta: meta !== undefined ? meta : m.meta,
+            }
+          : m
+      ),
+    };
+  });
+  // Never bump updatedAt or overwrite disk if msgId does not exist in this window's thread
+  if (!matched) return;
+  saveToStorage(sanitizeState({ ...prev, threads: nextThreads }), persistDisk, immediateDisk);
 }
 
 /**
@@ -643,19 +731,21 @@ export async function startPicoChatStream(opts: {
       history,
       attachedDocName: attachedDocName ?? null,
     });
-    const acc = streamAccByRequest.get(requestId);
-    const finalText = res.answer || acc?.text || "(Empty response)";
-    const finalMeta =
-      res.preset === "cancelled"
-        ? `stopped · ${(res.elapsedMs / 1000).toFixed(1)}s`
-        : `${res.model} · ${(res.elapsedMs / 1000).toFixed(1)}s`;
-    updatePicoMessage(threadId, assistantMsg.id, finalText, finalMeta, true);
+    if (!completedRequestIds.has(requestId)) {
+      markRequestCompleted(requestId);
+      const acc = streamAccByRequest.get(requestId);
+      const finalText = (res.answer || "").trim() || (acc?.text || "").trim() || "(Empty response)";
+      const finalMeta = `${res.model} · ${(res.elapsedMs / 1000).toFixed(1)}s`;
+      updatePicoMessage(threadId, assistantMsg.id, finalText, finalMeta, true, true);
+    }
   } catch (err) {
+    markRequestCompleted(requestId);
     updatePicoMessage(
       threadId,
       assistantMsg.id,
       `Error: ${String(err)}`,
       "error",
+      true,
       true
     );
   } finally {
@@ -748,7 +838,7 @@ export function setAttachedDoc(doc: PicoAttachedDoc | null): void {
   updatePicoState((prev) => ({ ...prev, attachedDoc: doc }));
 }
 
-export function requestEdgePanelTab(tab: "agents" | "assist" | "notes" | "workspace" | "connect") {
+export function requestEdgePanelTab(tab: "agents" | "assist" | "notes" | "workspace" | "flows" | "connect") {
   try {
     window.localStorage.setItem(EDGE_TAB_KEY, JSON.stringify({ tab, ts: Date.now() }));
   } catch {
@@ -761,11 +851,13 @@ export function consumeRequestedEdgeTab():
   | "assist"
   | "notes"
   | "workspace"
+  | "flows"
   | "connect"
   | null {
   try {
     const raw = window.localStorage.getItem(EDGE_TAB_KEY);
     if (!raw) return null;
+    window.localStorage.removeItem(EDGE_TAB_KEY);
     const parsed = JSON.parse(raw) as { tab?: string; ts?: number };
     if (typeof parsed.ts === "number" && Date.now() - parsed.ts > 15_000) return null;
     if (
@@ -773,6 +865,7 @@ export function consumeRequestedEdgeTab():
       parsed.tab === "assist" ||
       parsed.tab === "notes" ||
       parsed.tab === "workspace" ||
+      parsed.tab === "flows" ||
       parsed.tab === "connect"
     ) {
       return parsed.tab;

@@ -1136,41 +1136,48 @@ pub fn run() {
                     ..
                 } if label == "dock-panel" => {
                     if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
-                        let closed_panel = {
-                            let mut ds = state
-                                .dock_state
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            let allow_dismiss = ds.panel_state.kind != "none"
-                                && ds.panel_state.kind != "settings"
-                                && ds
-                                    .panel_shown_at
-                                    .or(ds.panel_opened_at)
-                                    .map(|t| t.elapsed() >= Duration::from_millis(140))
-                                    .unwrap_or(false);
-                            if allow_dismiss {
-                                let prev_kind = ds.panel_state.kind.clone();
-                                let prev_pop = ds.panel_state.popover_id.clone();
-                                ds.panel_closed_at =
-                                    Some((std::time::Instant::now(), prev_kind, prev_pop));
-                                ds.panel_state = dock::controller::PanelState {
-                                    kind: "none".to_string(),
-                                    popover_id: None,
-                                    context_app_key: None,
-                                    source_label: ds.panel_state.source_label.clone(),
-                                };
-                                ds.panel_opened_at = None;
-                                ds.panel_shown_at = None;
-                                ds.panel_anchor_x = None;
-                                ds.panel_anchor_y = None;
-                                Some(ds.panel_state.clone())
-                            } else {
-                                None
+                        // Do NOT dismiss if focus shifted to a WebView2 <select> dropdown, native file dialog (#32770),
+                        // or while the pointer is still inside dock-panel / any dock bar (click-toggle handles itself).
+                        if fg_is_webview_popup_or_dialog()
+                            || cursor_in_window_label(app_handle, "dock-panel")
+                        {
+                            // Keep panel alive for dropdowns / file pickers
+                        } else {
+                            let closed_panel = {
+                                let mut ds = state
+                                    .dock_state
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                let allow_dismiss = ds.panel_state.kind != "none"
+                                    && ds.panel_state.kind != "settings"
+                                    && ds
+                                        .panel_shown_at
+                                        .map(|t| t.elapsed() >= Duration::from_millis(180))
+                                        .unwrap_or(false);
+                                if allow_dismiss {
+                                    let prev_kind = ds.panel_state.kind.clone();
+                                    let prev_pop = ds.panel_state.popover_id.clone();
+                                    ds.panel_closed_at =
+                                        Some((std::time::Instant::now(), prev_kind, prev_pop));
+                                    ds.panel_state = dock::controller::PanelState {
+                                        kind: "none".to_string(),
+                                        popover_id: None,
+                                        context_app_key: None,
+                                        source_label: ds.panel_state.source_label.clone(),
+                                    };
+                                    ds.panel_opened_at = None;
+                                    ds.panel_shown_at = None;
+                                    ds.panel_anchor_x = None;
+                                    ds.panel_anchor_y = None;
+                                    Some(ds.panel_state.clone())
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(panel) = closed_panel {
+                                crate::events::emit_panel_changed(app_handle, &panel);
+                                state.sync_dock_window(app_handle);
                             }
-                        };
-                        if let Some(panel) = closed_panel {
-                            crate::events::emit_panel_changed(app_handle, &panel);
-                            state.sync_dock_window(app_handle);
                         }
                     }
                 }
@@ -1214,7 +1221,11 @@ pub fn run() {
                             .read()
                             .map(|s| s.edge_panel_pinned)
                             .unwrap_or(true);
-                        if !pinned {
+                        if !pinned
+                            && !fg_is_webview_popup_or_dialog()
+                            && !cursor_in_window_label(app_handle, "agent-center")
+                            && !cursor_in_any_dock(app_handle)
+                        {
                             let closed = state
                                 .dock_state
                                 .lock()
@@ -1348,6 +1359,49 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn is_transient_popup_class(hwnd: ::windows::Win32::Foundation::HWND) -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 {
+        return false;
+    }
+    let cls = String::from_utf16_lossy(&buf[..len as usize]);
+    cls.starts_with("Chrome_WidgetWin_") || cls == "#32770" || cls == "ComboLBox"
+}
+
+fn fg_is_webview_popup_or_dialog() -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let fg = unsafe { GetForegroundWindow() };
+    is_transient_popup_class(fg)
+}
+
+fn cursor_in_window_label(app: &tauri::AppHandle, label: &str) -> bool {
+    use ::windows::Win32::Foundation::POINT;
+    use ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let Some(win) = app.get_webview_window(label) else {
+        return false;
+    };
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt).is_err() } {
+        return false;
+    }
+    pt_in_win_rect(&win, pt.x, pt.y)
+}
+
+fn cursor_in_any_dock(app: &tauri::AppHandle) -> bool {
+    use ::windows::Win32::Foundation::POINT;
+    use ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt).is_err() } {
+        return false;
+    }
+    pt_in_any_dock_bar(app, pt.x, pt.y)
+}
+
 fn pt_in_win_rect(win: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
     use ::windows::Win32::Foundation::{HWND, RECT};
     use ::windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
@@ -1411,8 +1465,12 @@ fn dismiss_outside_popups_if_needed(
     *prev_lmb = lmb_down;
     *prev_rmb = rmb_down;
 
-    let fg_switched_to_foreign =
-        fg_hwnd != 0 && fg_hwnd != *prev_fg_hwnd && fg_pid != 0 && fg_pid != state.exclude_pid;
+    let fg_is_transient = is_transient_popup_class(::windows::Win32::Foundation::HWND(fg_hwnd as *mut _));
+    let fg_switched_to_foreign = fg_hwnd != 0
+        && fg_hwnd != *prev_fg_hwnd
+        && fg_pid != 0
+        && fg_pid != state.exclude_pid
+        && !fg_is_transient;
     *prev_fg_hwnd = fg_hwnd;
 
     let (panel_ready, orbit_ready, agent_ready) = state
@@ -1423,7 +1481,6 @@ fn dismiss_outside_popups_if_needed(
                 && ds.panel_state.kind != "settings"
                 && ds
                     .panel_shown_at
-                    .or(ds.panel_opened_at)
                     .map(|t| t.elapsed() >= Duration::from_millis(180))
                     .unwrap_or(false);
             let o = ds.layout_orbit_open

@@ -396,6 +396,16 @@ impl AgentStore {
         )
         .map_err(|e| e.to_string())?;
 
+        // Supersede any stale open approvals when the session transitions out of `needs_approval`
+        if next_status != AgentStatus::NeedsApproval {
+            tx.execute(
+                "UPDATE pending_approvals SET decision = 'superseded'
+                 WHERE session_id = ?1 AND decision IS NULL",
+                params![event.session_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
         // Keep event history compact (latest 500 events)
         tx.execute(
             "DELETE FROM agent_events WHERE id NOT IN (
@@ -463,6 +473,23 @@ impl AgentStore {
                 changed = true;
             }
         }
+
+        // Expire overdue pending approvals so zombie ribbons never stick on the Dock
+        let expired_aprs = conn
+            .execute(
+                "UPDATE pending_approvals SET decision = 'expired'
+                 WHERE decision IS NULL AND expires_epoch < ?1",
+                params![now_epoch],
+            )
+            .map_err(|e| e.to_string())?;
+        if expired_aprs > 0 {
+            changed = true;
+        }
+        // Prune decided approvals older than 24 hours to bound table size
+        let _ = conn.execute(
+            "DELETE FROM pending_approvals WHERE decision IS NOT NULL AND expires_epoch < ?1",
+            params![now_epoch - 86_400],
+        );
 
         Ok(changed)
     }
@@ -891,16 +918,46 @@ impl AgentStore {
         can_remote_decide: bool,
         ttl_secs: i64,
     ) -> Result<PendingApprovalItem, String> {
-        let now_ts = now_iso_utc();
         let now_epoch = now_epoch_secs();
         let id = next_uid("apr", now_epoch);
+        self.open_pending_approval_with_id(
+            &id,
+            session_id,
+            provider,
+            workspace_path,
+            tool_name,
+            summary,
+            can_remote_decide,
+            ttl_secs,
+        )
+    }
+
+    pub fn open_pending_approval_with_id(
+        &self,
+        approval_id: &str,
+        session_id: &str,
+        provider: &str,
+        workspace_path: Option<&str>,
+        tool_name: &str,
+        summary: &str,
+        can_remote_decide: bool,
+        ttl_secs: i64,
+    ) -> Result<PendingApprovalItem, String> {
+        let now_ts = now_iso_utc();
+        let now_epoch = now_epoch_secs();
+        let id = approval_id.trim();
+        let id = if id.is_empty() {
+            next_uid("apr", now_epoch)
+        } else {
+            id.to_string()
+        };
         let project_id = workspace_path.map(project_id_from_workspace);
         let project_name = workspace_path.map(project_name_from_workspace);
         let expires_epoch = now_epoch + ttl_secs.max(5);
 
         let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
         conn.execute(
-            "INSERT INTO pending_approvals
+            "INSERT OR REPLACE INTO pending_approvals
                 (id, session_id, provider, project_id, workspace_path, tool_name, summary, can_remote_decide, created_at, expires_epoch, decision)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL)",
             params![
@@ -934,12 +991,73 @@ impl AgentStore {
 
     pub fn resolve_pending_approval(&self, approval_id: &str, decision: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let sid: Option<String> = conn
+            .query_row(
+                "SELECT session_id FROM pending_approvals WHERE id = ?1",
+                params![approval_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         conn.execute(
             "UPDATE pending_approvals SET decision = ?1 WHERE id = ?2 AND decision IS NULL",
             params![decision, approval_id],
         )
         .map_err(|e| e.to_string())?;
+        if let Some(session_id) = sid {
+            let next_st = if decision == "allow" { "working" } else { "idle" };
+            let _ = conn.execute(
+                "UPDATE agent_sessions SET status = ?1
+                 WHERE id = ?2 AND status = 'needs_approval'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM pending_approvals WHERE session_id = ?2 AND decision IS NULL
+                   )",
+                params![next_st, session_id],
+            );
+        }
         Ok(())
+    }
+
+    pub fn cancel_pending_approvals(
+        &self,
+        approval_id: Option<&str>,
+        session_id: Option<&str>,
+        reason: &str,
+    ) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "AgentStore mutex poisoned".to_string())?;
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(aid) = approval_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let changed = conn
+                .execute(
+                    "UPDATE pending_approvals SET decision = ?1 WHERE id = ?2 AND decision IS NULL",
+                    params![reason, aid],
+                )
+                .map_err(|e| e.to_string())?;
+            if changed > 0 {
+                ids.push(aid.to_string());
+            }
+        } else if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut stmt = conn
+                .prepare("SELECT id FROM pending_approvals WHERE session_id = ?1 AND decision IS NULL")
+                .map_err(|e| e.to_string())?;
+            let found: Vec<String> = stmt
+                .query_map(params![sid], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            drop(stmt);
+            conn.execute(
+                "UPDATE pending_approvals SET decision = ?1 WHERE session_id = ?2 AND decision IS NULL",
+                params![reason, sid],
+            )
+            .map_err(|e| e.to_string())?;
+            ids.extend(found);
+            let _ = conn.execute(
+                "UPDATE agent_sessions SET status = 'idle' WHERE id = ?1 AND status = 'needs_approval'",
+                params![sid],
+            );
+        }
+        Ok(ids)
     }
 
     /// Atomically verifies session identity, expiry, remote-approval policy, and single-use
@@ -1040,8 +1158,12 @@ impl AgentStore {
             )
             .optional()
             .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
-        if sess_status.as_deref() != Some("needs_approval") {
-            return Err(ApprovalClaimError::SessionNotAwaiting);
+        // Only reject when an existing agent_sessions row has moved away from `needs_approval`.
+        // Standalone HITL approvals (`RequestApproval` / Automation flows) may not have a session row.
+        if let Some(st) = sess_status.as_deref() {
+            if st != "needs_approval" {
+                return Err(ApprovalClaimError::SessionNotAwaiting);
+            }
         }
 
         let changed = tx
@@ -1052,6 +1174,17 @@ impl AgentStore {
             .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;
         if changed != 1 {
             return Err(ApprovalClaimError::AlreadyDecided);
+        }
+        if sess_status.is_some() {
+            let next_st = if decision == "allow" { "working" } else { "idle" };
+            let _ = tx.execute(
+                "UPDATE agent_sessions SET status = ?1
+                 WHERE id = ?2 AND status = 'needs_approval'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM pending_approvals WHERE session_id = ?2 AND decision IS NULL
+                   )",
+                params![next_st, session_id],
+            );
         }
         tx.commit()
             .map_err(|e| ApprovalClaimError::Db(e.to_string()))?;

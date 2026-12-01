@@ -959,7 +959,7 @@ export const DockWidgetStrip: React.FC<DockWidgetStripProps> = React.memo(({
       {inlineIds.map((id) => (
         <React.Fragment key={id}>{renderWidget(id)}</React.Fragment>
       ))}
-      <CustomPluginPills />
+      {renderMode !== "agents-only" && <CustomPluginPills />}
       {overflowDefs.length > 0 && (
         <button
           type="button"

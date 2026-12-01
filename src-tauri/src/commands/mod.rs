@@ -133,8 +133,9 @@ impl AppState {
         }
 
         let state_arc = Arc::clone(self);
+        let state_err = Arc::clone(self);
         let app_handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
+        if app.run_on_main_thread(move || {
             state_arc.sync_queued.store(false, Ordering::SeqCst);
 
             // Copy plain input data and drop all Mutex/RwLock guards immediately
@@ -189,12 +190,14 @@ impl AppState {
                 if let Ok(mut ds) = state_arc.dock_state.lock() {
                     ds.layout_orbit_origin_x = origin_x;
                     ds.layout_orbit_origin_y = origin_y;
-                    if ds.layout_orbit_open {
+                    if ds.layout_orbit_open && ds.layout_orbit_opened_at.is_none() {
                         ds.layout_orbit_opened_at = Some(std::time::Instant::now());
                     }
                 }
             }
-        });
+        }).is_err() {
+            state_err.sync_queued.store(false, Ordering::SeqCst);
+        }
     }
 
     fn persist_and_broadcast_settings(
@@ -2212,6 +2215,10 @@ fn refresh_layout_registry(state: &AppState) {
 }
 
 fn capture_layout_shot(state: &AppState) -> LayoutShot {
+    capture_layout_shot_opts(state, true)
+}
+
+fn capture_layout_shot_opts(state: &AppState, capture_previews: bool) -> LayoutShot {
     refresh_layout_registry(state);
     let registry = state.registry.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut windows = Vec::new();
@@ -2282,17 +2289,21 @@ fn capture_layout_shot(state: &AppState) -> LayoutShot {
         }
     }
     drop(registry);
-    let previews = hwnds
-        .iter()
-        .take(12)
-        .map(|hwnd| {
-            if *hwnd == 0 {
-                None
-            } else {
-                crate::windows::preview::capture_window_png(*hwnd)
-            }
-        })
-        .collect();
+    let previews = if capture_previews {
+        hwnds
+            .iter()
+            .take(12)
+            .map(|hwnd| {
+                if *hwnd == 0 {
+                    None
+                } else {
+                    crate::windows::preview::capture_window_png(*hwnd)
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     LayoutShot {
         windows,
         previews,
@@ -2648,14 +2659,19 @@ pub fn remove_layout_pin(id: String, index: usize, state: State<'_, Arc<AppState
 }
 
 #[tauri::command]
-pub fn work_layout_drift(state: State<'_, Arc<AppState>>) -> bool {
-    let settings = state.settings.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    let file = load_layouts(&state.app_data_dir, &settings);
-    let Some(layout) = file.layouts.iter().find(|layout| layout.id == file.active_id) else {
-        return false;
-    };
-    let shot = capture_layout_shot(&state);
-    crate::windows::placement::desks_differ(&layout.windows, &shot.windows)
+pub async fn work_layout_drift(state: State<'_, Arc<AppState>>) -> Result<bool, String> {
+    let st = Arc::clone(state.inner());
+    Ok(tokio::task::spawn_blocking(move || {
+        let settings = st.settings.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let file = load_layouts(&st.app_data_dir, &settings);
+        let Some(layout) = file.layouts.iter().find(|layout| layout.id == file.active_id) else {
+            return false;
+        };
+        let shot = capture_layout_shot_opts(&st, false);
+        crate::windows::placement::desks_differ(&layout.windows, &shot.windows)
+    })
+    .await
+    .unwrap_or(false))
 }
 
 #[tauri::command]
@@ -3653,18 +3669,25 @@ pub fn local_ai_chat_active_streams() -> Vec<crate::integrations::local_ai::Acti
 }
 
 #[tauri::command]
-pub fn pico_chat_load(state: State<'_, AppState>) -> Option<serde_json::Value> {
-    crate::integrations::local_ai::load_pico_chats(&state.app_data_dir)
+pub async fn pico_chat_load(state: State<'_, Arc<AppState>>) -> Result<Option<serde_json::Value>, String> {
+    let dir = state.app_data_dir.clone();
+    Ok(tokio::task::spawn_blocking(move || crate::integrations::local_ai::load_pico_chats(&dir))
+        .await
+        .ok()
+        .flatten())
 }
 
 #[tauri::command]
-pub fn pico_chat_save(
+pub async fn pico_chat_save(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     payload: serde_json::Value,
 ) -> Result<(), String> {
     use tauri::Emitter;
-    crate::integrations::local_ai::save_pico_chats(&state.app_data_dir, &payload)?;
+    let dir = state.app_data_dir.clone();
+    tokio::task::spawn_blocking(move || crate::integrations::local_ai::save_pico_chats(&dir, &payload))
+        .await
+        .map_err(|e| format!("Join error: {e}"))??;
     let _ = app.emit("pico://chats-synced", ());
     Ok(())
 }

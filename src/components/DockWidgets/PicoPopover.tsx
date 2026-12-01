@@ -177,6 +177,7 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
     const warmedRef = useRef<Set<string>>(new Set());
     const chatScrollRef = useRef<HTMLDivElement | null>(null);
+    const sendingRef = useRef(false);
 
     const activeThreadStream = activeStreams[activeThread.id] ?? null;
     const anyChatBusy = Object.keys(activeStreams).length > 0;
@@ -432,8 +433,9 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
         overridePrompt?: string,
         overrideFlags?: { clip?: boolean; win?: boolean; proj?: boolean }
       ) => {
-        const currentStore = getPicoState();
-        const raw = (overridePrompt ?? currentStore.promptDraft).trim();
+        if (sendingRef.current) return;
+        const initialStore = getPicoState();
+        const raw = (overridePrompt ?? initialStore.promptDraft).trim();
         if (!raw) {
           flashFeedback("Type a message or attach Clipboard / Window / Project / Doc");
           return;
@@ -469,50 +471,63 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
           return;
         }
 
-        const flags = {
-          clip: overrideFlags?.clip ?? attachClipboard,
-          win: overrideFlags?.win ?? attachWindow,
-          proj: overrideFlags?.proj ?? attachProject,
-        };
+        sendingRef.current = true;
+        try {
+          const flags = {
+            clip: overrideFlags?.clip ?? attachClipboard,
+            win: overrideFlags?.win ?? attachWindow,
+            proj: overrideFlags?.proj ?? attachProject,
+          };
 
-        let freshCtx = desktopCtx;
-        if (flags.clip || flags.win || flags.proj) {
-          freshCtx = (await refreshDesktopContext()) ?? desktopCtx;
+          let freshCtx = desktopCtx;
+          if (flags.clip || flags.win || flags.proj) {
+            freshCtx = (await refreshDesktopContext()) ?? desktopCtx;
+          }
+          const { contextStr, tags } = assembleAttachedContext(freshCtx, flags);
+
+          // Re-read store AFTER async context fetch so thread/history is fresh
+          const currentStore = getPicoState();
+          const thread =
+            currentStore.threads.find((t) => t.id === currentStore.activeThreadId) ??
+            currentStore.threads[0];
+          const historyTurns = thread.messages
+            .filter(
+              (m) =>
+                m.meta !== "streaming" &&
+                m.meta !== "error" &&
+                m.meta !== "interrupted" &&
+                m.content.trim().length > 0
+            )
+            .slice(-10)
+            .map((m) => ({
+              role: m.role,
+              content: m.content,
+            }));
+
+          if (!overridePrompt) {
+            updatePicoState((prev) => ({ ...prev, promptDraft: "" }));
+          }
+          setFeedback("");
+
+          // Clear one-shot clipboard/window attachments after sending so they don't bloat next turns
+          if (attachClipboard) setAttachClipboard(false);
+          if (attachWindow) setAttachWindow(false);
+
+          const attachedName = currentStore.attachedDoc?.name ?? null;
+          if (attachedName) tags.push(`doc: ${attachedName.slice(0, 18)}`);
+
+          await runStreamingPrompt({
+            threadId: thread.id,
+            prompt: raw,
+            preset: "ask",
+            context: contextStr,
+            history: historyTurns,
+            attachedDocName: attachedName,
+            userBubbleMeta: tags.join(" · ") || undefined,
+          });
+        } finally {
+          sendingRef.current = false;
         }
-        const { contextStr, tags } = assembleAttachedContext(freshCtx, flags);
-
-        const thread =
-          currentStore.threads.find((t) => t.id === currentStore.activeThreadId) ??
-          currentStore.threads[0];
-        const historyTurns = thread.messages
-          .filter((m) => m.meta !== "streaming" && m.meta !== "error")
-          .slice(-10)
-          .map((m) => ({
-            role: m.role,
-            content: m.content,
-          }));
-
-        if (!overridePrompt) {
-          updatePicoState((prev) => ({ ...prev, promptDraft: "" }));
-        }
-        setFeedback("");
-
-        // Clear one-shot clipboard/window attachments after sending so they don't bloat next turns
-        if (attachClipboard) setAttachClipboard(false);
-        if (attachWindow) setAttachWindow(false);
-
-        const attachedName = currentStore.attachedDoc?.name ?? null;
-        if (attachedName) tags.push(`doc: ${attachedName.slice(0, 18)}`);
-
-        await runStreamingPrompt({
-          threadId: thread.id,
-          prompt: raw,
-          preset: "ask",
-          context: contextStr,
-          history: historyTurns,
-          attachedDocName: attachedName,
-          userBubbleMeta: tags.join(" · ") || undefined,
-        });
       },
       [
         assembleAttachedContext,
@@ -1334,6 +1349,8 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                                     renamePicoThread(t.id, renameDraft);
                                     setRenamingId(null);
                                   } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
                                     setRenamingId(null);
                                   }
                                 }}

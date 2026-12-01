@@ -476,6 +476,7 @@ export function useDockState() {
         setAuditLogs(initialAudit);
         setMacros(initialMacros);
         setVibeSeconds(initialSettings.vibePresetMinutes * 60);
+        setVibeTotalSeconds(initialSettings.vibePresetMinutes * 60);
 
         const register = async (promise: Promise<() => void>) => {
           const fn = await promise;

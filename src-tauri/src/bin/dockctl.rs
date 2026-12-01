@@ -96,7 +96,14 @@ fn send_pipe_message(payload: &Value) -> Option<Value> {
                         let _ = file.read_to_string(&mut resp_buf);
                         let _ = tx.send(resp_buf);
                     });
-                    if let Ok(resp_buf) = rx.recv_timeout(Duration::from_secs(2)) {
+                    let read_timeout_secs = if let Some(t) = payload.get("timeout_secs").and_then(|v| v.as_u64()) {
+                        t.clamp(5, 300) + 5
+                    } else if payload.get("await_decision").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        30
+                    } else {
+                        2
+                    };
+                    if let Ok(resp_buf) = rx.recv_timeout(Duration::from_secs(read_timeout_secs)) {
                         if let Ok(v) = serde_json::from_str::<Value>(resp_buf.trim()) {
                             return Some(v);
                         }

@@ -100,7 +100,7 @@ export const DockPanelHost: React.FC = () => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         closePanel();
       }
     };

@@ -206,6 +206,11 @@ export function DockShellView({ state, nativeChrome = false }: {
   }, [nativeChrome]);
 
   useEffect(() => {
+    lastSizeRef.current = null;
+    lastReportedRef.current = "";
+  }, [settings.position, settings.layoutStyle, settings.theme]);
+
+  useEffect(() => {
     const el = barRef.current;
     if (!el || !initialized) return;
 
@@ -220,18 +225,17 @@ export function DockShellView({ state, nativeChrome = false }: {
       let finalW = neededW;
       if (asymmetric) {
         if (prev) {
-          // NEVER block growing (prevents right-edge clipping!); add 32px transparent slack so
-          // minor live telemetry/badge changes never trigger another OS resize.
-          // Only shrink if content shrank by >= 96px (eliminates grow/shrink jitter loops!).
-          if (neededW > prev.w - 8) {
-            finalW = Math.ceil((neededW + 32) / 32) * 32;
-          } else if (prev.w - neededW >= 96) {
-            finalW = Math.ceil((neededW + 24) / 32) * 32;
+          // Symmetric tight deadband: grow immediately with 16px slack, shrink once >=24px narrower
+          // (eliminates both right-edge clipping and 95px invisible hitbox dead zones).
+          if (neededW > prev.w - 6) {
+            finalW = Math.ceil((neededW + 16) / 16) * 16;
+          } else if (prev.w - neededW >= 24) {
+            finalW = Math.ceil((neededW + 12) / 16) * 16;
           } else {
             finalW = prev.w;
           }
         } else {
-          finalW = Math.ceil((neededW + 32) / 32) * 32;
+          finalW = Math.ceil((neededW + 16) / 16) * 16;
         }
       }
       if (maxAllowedW && finalW > maxAllowedW) {
@@ -241,7 +245,7 @@ export function DockShellView({ state, nativeChrome = false }: {
       if (
         prev &&
         finalW === prev.w &&
-        Math.abs(prev.h - targetH) < 8
+        Math.abs(prev.h - targetH) < 2
       ) {
         return;
       }
@@ -347,7 +351,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     let debounce = 0;
     const schedule = () => {
       window.clearTimeout(debounce);
-      debounce = window.setTimeout(measureAndSync, 320);
+      debounce = window.setTimeout(measureAndSync, 48);
     };
     const raf = window.requestAnimationFrame(schedule);
     const resizeObs = new ResizeObserver(schedule);
@@ -379,6 +383,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     settings.appFolders?.length,
     settings.companionOffload,
     vibeActive,
+    telemetry.media?.active,
+    Boolean(urgentMmoEvent),
     agentSnapshot.pendingApprovals?.[0]?.id,
     syncContentWidth,
   ]);
@@ -388,17 +394,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     snapshot.compositionEnabled &&
     settings.theme !== "solid-dark";
 
-  const isSignatureTheme =
-    settings.theme === "split-islands" ||
-    settings.theme === "monolith-hud" ||
-    settings.theme === "kinetic-shelf" ||
-    settings.theme === "editorial-mono" ||
-    settings.theme === "aurora-glass";
-
-  const themeClass =
-    !useGlass && !isSignatureTheme
-      ? "theme-solid-dark"
-      : `theme-${settings.theme}`;
+  const themeClass = `theme-${settings.theme}`;
   const glassModeClass = useGlass ? "is-glass" : "is-opaque";
 
   const positionClass =
@@ -706,7 +702,6 @@ export function DockShellView({ state, nativeChrome = false }: {
               return renderMorphOrAgents();
             case "widgets":
               if (
-                activeApproval ||
                 isVibeMorph ||
                 companionOffloaded ||
                 nonAgentWidgets.length === 0

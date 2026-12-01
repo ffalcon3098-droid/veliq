@@ -4,14 +4,14 @@ use crate::agents::model::{
 };
 use crate::agents::store::AgentStore;
 use crate::agents::PendingApprovalHub;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL,
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -21,9 +21,21 @@ use windows::Win32::Storage::FileSystem::{
     FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
+
+static HITL_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn pipe_client_disconnected(handle: HANDLE) -> bool {
+    let mut avail = 0u32;
+    let ok = unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut avail), None).is_ok() };
+    if ok {
+        false
+    } else {
+        unsafe { GetLastError() == ERROR_BROKEN_PIPE }
+    }
+}
 
 pub fn start_pipe_server<F, R>(
     store: Arc<AgentStore>,
@@ -378,65 +390,145 @@ fn handle_pipe_client<F, R>(
             workspace_path,
             tool_name,
             timeout_secs,
+            provider,
+            session_id,
+            approval_id,
         }) => {
             let timeout = timeout_secs.unwrap_or(60).clamp(5, 300);
             let tool = tool_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Automation");
+            let prov = provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("veliq-flow");
             let summary = match command.as_deref().filter(|s| !s.trim().is_empty()) {
                 Some(cmd) => format!("{title} — {cmd}"),
                 None => title.clone(),
             };
-            let session_id = format!("hitl-{}", crate::agents::model::now_epoch_secs());
-            match store.open_pending_approval(
-                &session_id,
-                "veliq-flow",
+            let seq = HITL_SEQ.fetch_add(1, Ordering::Relaxed);
+            let now_ep = crate::agents::model::now_epoch_secs();
+            let sid = session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("hitl-{now_ep}-{seq}"));
+            let aid = approval_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("apr-{now_ep}-{seq}"));
+            // Register in hub BEFORE inserting into SQLite so an immediate click never races registration
+            let rx = approval_hub.register(&aid);
+            match store.open_pending_approval_with_id(
+                &aid,
+                &sid,
+                prov,
                 workspace_path.as_deref(),
                 tool,
                 &summary,
                 true,
                 timeout as i64,
             ) {
-                Ok(item) => {
-                    let aid = item.id.clone();
-                    let rx = approval_hub.register(&aid);
+                Ok(_item) => {
                     if let Ok(snap) = store.snapshot() {
                         on_snapshot(snap);
                     }
-                    match rx.recv_timeout(Duration::from_secs(timeout)) {
-                        Ok(allow) => {
-                            let behavior = if allow { "allow" } else { "deny" };
-                            let _ = store.resolve_pending_approval(&aid, behavior);
-                            if let Ok(after) = store.snapshot() {
-                                on_snapshot(after);
+                    let deadline = Instant::now() + Duration::from_secs(timeout);
+                    let mut decided: Option<bool> = None;
+                    let mut cancelled_or_disconnected = false;
+                    loop {
+                        let rem = deadline.saturating_duration_since(Instant::now());
+                        if rem.is_zero() {
+                            break;
+                        }
+                        let step = rem.min(Duration::from_millis(250));
+                        match rx.recv_timeout(step) {
+                            Ok(allow) => {
+                                decided = Some(allow);
+                                break;
                             }
-                            PipeResponse {
-                                ok: true,
-                                message: Some(behavior.to_string()),
-                                data: Some(serde_json::json!({
-                                    "approved": allow,
-                                    "behavior": behavior,
-                                    "approvalId": aid,
-                                })),
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                cancelled_or_disconnected = true;
+                                break;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                if pipe_client_disconnected(handle) {
+                                    cancelled_or_disconnected = true;
+                                    break;
+                                }
                             }
                         }
-                        Err(_) => {
-                            approval_hub.cancel(&aid);
-                            let _ = store.resolve_pending_approval(&aid, "timeout_fallback");
-                            if let Ok(after) = store.snapshot() {
-                                on_snapshot(after);
-                            }
-                            PipeResponse {
-                                ok: false,
-                                message: Some("timeout".to_string()),
-                                data: Some(serde_json::json!({
-                                    "approved": false,
-                                    "behavior": "timeout",
-                                    "approvalId": aid,
-                                })),
-                            }
+                    }
+                    if let Some(allow) = decided {
+                        let behavior = if allow { "allow" } else { "deny" };
+                        let _ = store.resolve_pending_approval(&aid, behavior);
+                        if let Ok(after) = store.snapshot() {
+                            on_snapshot(after);
                         }
+                        PipeResponse {
+                            ok: true,
+                            message: Some(behavior.to_string()),
+                            data: Some(serde_json::json!({
+                                "approved": allow,
+                                "behavior": behavior,
+                                "approvalId": aid,
+                            })),
+                        }
+                    } else {
+                        approval_hub.cancel(&aid);
+                        let reason = if cancelled_or_disconnected { "cancelled" } else { "timeout_fallback" };
+                        let _ = store.resolve_pending_approval(&aid, reason);
+                        if let Ok(after) = store.snapshot() {
+                            on_snapshot(after);
+                        }
+                        PipeResponse {
+                            ok: false,
+                            message: Some(reason.to_string()),
+                            data: Some(serde_json::json!({
+                                "approved": false,
+                                "behavior": reason,
+                                "approvalId": aid,
+                            })),
+                        }
+                    }
+                }
+                Err(err) => {
+                    approval_hub.cancel(&aid);
+                    PipeResponse {
+                        ok: false,
+                        message: Some(err),
+                        data: None,
+                    }
+                }
+            }
+        }
+        Ok(PipeRequest::CancelApproval {
+            approval_id,
+            session_id,
+            reason,
+        }) => {
+            let rsn = reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("cancelled");
+            match store.cancel_pending_approvals(approval_id.as_deref(), session_id.as_deref(), rsn) {
+                Ok(cancelled_ids) => {
+                    for cid in &cancelled_ids {
+                        approval_hub.cancel(cid);
+                    }
+                    if let Ok(after) = store.snapshot() {
+                        on_snapshot(after);
+                    }
+                    PipeResponse {
+                        ok: true,
+                        message: Some(format!("cancelled={}", cancelled_ids.len())),
+                        data: Some(serde_json::json!({ "cancelledIds": cancelled_ids })),
                     }
                 }
                 Err(err) => PipeResponse {

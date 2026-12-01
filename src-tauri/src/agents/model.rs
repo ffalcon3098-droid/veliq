@@ -439,6 +439,20 @@ pub enum PipeRequest {
         tool_name: Option<String>,
         #[serde(default)]
         timeout_secs: Option<u64>,
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        approval_id: Option<String>,
+    },
+    CancelApproval {
+        #[serde(default)]
+        approval_id: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
     },
 }
 
