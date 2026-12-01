@@ -1,15 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArchiveRestore,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
-  Cpu,
   Download,
   ExternalLink,
   FileCode2,
@@ -20,14 +17,12 @@ import {
   Monitor,
   Moon,
   Palette,
-  Pencil,
   Pin,
   Power,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Sun,
   Terminal,
@@ -38,7 +33,6 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { dockBridge } from "../../bridge/dockBridge";
 import { LANGUAGE_OPTIONS, normalizeLanguage } from "../../i18n/types";
-import type { TranslationKey } from "../../i18n/translations";
 import { useI18n } from "../../i18n/useI18n";
 import type {
   AppGroup,
@@ -94,33 +88,34 @@ interface DockSettingsProps {
 }
 
 type StudioCategoryId =
+  | "general"
   | "appearance"
-  | "edit"
-  | "pins"
-  | "local_ai"
   | "widgets"
-  | "behavior"
-  | "dev"
-  | "companion"
-  | "backup"
-  | "about";
+  | "ai"
+  | "system";
+
+type GeneralSubTab = "basics" | "edit" | "pins";
+type AiSubTab = "models" | "workspace" | "companion";
+type SystemSubTab = "about" | "backup";
 
 interface NavCategory {
   id: StudioCategoryId;
-  group: "design" | "workspace" | "system";
-  label: string;
-  subtitle: string;
+  enLabel: string;
+  trLabel: string;
+  enSub: string;
+  trSub: string;
   icon: React.ReactNode;
 }
 
 interface SearchEntry {
   id: string;
   category: StudioCategoryId;
+  subTab?: string;
   categoryLabel: string;
   title: string;
   description: string;
   keywords: string;
-  openSection?: "classic" | "geometry" | "feeds";
+  openSection?: "advancedStyle" | "geometry" | "feeds" | "companionAdv";
 }
 
 const CLASSIC_PRESETS: ReadonlyArray<{
@@ -225,294 +220,209 @@ const DEV_WIDGET_IDS = new Set([
 
 const NAV_CATEGORIES: ReadonlyArray<NavCategory> = [
   {
-    id: "appearance",
-    group: "design",
-    label: "Appearance & Style",
-    subtitle: "Architecture, edge placement, sizing & presets",
-    icon: <Palette size={15} />,
-  },
-  {
-    id: "edit",
-    group: "design",
-    label: "Edit Dock",
-    subtitle: "Zones, open/pinned split & widget order",
-    icon: <Pencil size={15} />,
-  },
-  {
-    id: "pins",
-    group: "design",
-    label: "Pinned Apps",
-    subtitle: "Pinned order, app folders & quick pin",
-    icon: <Pin size={15} />,
-  },
-  {
-    id: "local_ai",
-    group: "workspace",
-    label: "Local AI & Models",
-    subtitle: "1-click Ollama, GGUF models & optional Pico ecosystem",
-    icon: <Sparkles size={15} />,
-  },
-  {
-    id: "widgets",
-    group: "workspace",
-    label: "Widgets & Modules",
-    subtitle: "Enable modules, presets & data feeds",
-    icon: <LayoutGrid size={15} />,
-  },
-  {
-    id: "behavior",
-    group: "workspace",
-    label: "Behavior & Mode",
-    subtitle: "Taskbar replacement, auto-hide & startup",
+    id: "general",
+    enLabel: "General & Dock",
+    trLabel: "Genel & Dock",
+    enSub: "Position, sizing, behavior, zones & pinned apps",
+    trSub: "Konum, boyut, davranış, düzen ve sabit uygulamalar",
     icon: <SlidersHorizontal size={15} />,
   },
   {
-    id: "dev",
-    group: "workspace",
-    label: "AI & Dev Workspace",
-    subtitle: "Edge Panel, Deep Vibe & tracked paths",
-    icon: <Cpu size={15} />,
+    id: "appearance",
+    enLabel: "Appearance",
+    trLabel: "Görünüm",
+    enSub: "Themes, architecture & fine material controls",
+    trSub: "Hazır temalar, mimari ve gelişmiş görünüm",
+    icon: <Palette size={15} />,
   },
   {
-    id: "companion",
-    group: "system",
-    label: "Companion & Mobile",
-    subtitle: "HTTPS/WSS server, mDNS & widget offload",
-    icon: <Smartphone size={15} />,
+    id: "widgets",
+    enLabel: "Widgets & Kits",
+    trLabel: "Widget & Kitler",
+    enSub: "Workspace kits, dock modules, plugins & feeds",
+    trSub: "Çalışma kitleri, modüller, eklentiler ve kaynaklar",
+    icon: <LayoutGrid size={15} />,
   },
   {
-    id: "backup",
-    group: "system",
-    label: "Settings Backup",
-    subtitle: "Export JSON, restore & reset defaults",
-    icon: <ArchiveRestore size={15} />,
+    id: "ai",
+    enLabel: "AI & Connect",
+    trLabel: "AI & Bağlantı",
+    enSub: "Local AI models, Agent Center, Vibe & mobile companion",
+    trSub: "Yerel modeller, Agent Center, Vibe ve telefon bağlantısı",
+    icon: <Sparkles size={15} />,
   },
   {
-    id: "about",
-    group: "system",
-    label: "About veliq.",
-    subtitle: "System info, monitors, shortcuts & quit",
+    id: "system",
+    enLabel: "System",
+    trLabel: "Sistem",
+    enSub: "Updates, backup, monitors, shortcuts & exit",
+    trSub: "Güncelleme, yedekleme, ekranlar, kısayollar ve çıkış",
     icon: <Info size={15} />,
   },
 ];
 
-const NAV_GROUPS: ReadonlyArray<{ id: "design" | "workspace" | "system"; title: string }> = [
-  { id: "design", title: "DESIGN" },
-  { id: "workspace", title: "AI & WORKSPACE" },
-  { id: "system", title: "SYSTEM" },
-];
-
-const NAV_LABEL_KEYS: Record<
-  StudioCategoryId,
-  { label?: TranslationKey; subtitle?: TranslationKey; fallbackLabel: string; fallbackSub: string }
-> = {
-  appearance: {
-    label: "studio.nav.appearance",
-    subtitle: "studio.nav.appearanceSub",
-    fallbackLabel: "Appearance & Style",
-    fallbackSub: "Architecture, edge placement & presets",
-  },
-  edit: {
-    label: "studio.nav.edit",
-    subtitle: "studio.nav.editSub",
-    fallbackLabel: "Edit Dock",
-    fallbackSub: "Zones, open/pinned split & widget order",
-  },
-  pins: {
-    label: "studio.nav.pins",
-    subtitle: "studio.nav.pinsSub",
-    fallbackLabel: "Pinned Apps",
-    fallbackSub: "Pinned order & app folders",
-  },
-  local_ai: {
-    fallbackLabel: "Local AI & Models",
-    fallbackSub: "1-click Ollama, GGUF models & optional ecosystem",
-  },
-  behavior: {
-    label: "studio.nav.behavior",
-    subtitle: "studio.nav.behaviorSub",
-    fallbackLabel: "Behavior & Mode",
-    fallbackSub: "Taskbar replacement, auto-hide & startup",
-  },
-  widgets: {
-    label: "studio.nav.widgets",
-    subtitle: "studio.nav.widgetsSub",
-    fallbackLabel: "Widgets & Modules",
-    fallbackSub: "Enable modules & data feeds",
-  },
-  dev: {
-    label: "studio.nav.dev",
-    subtitle: "studio.nav.devSub",
-    fallbackLabel: "AI & Dev Workspace",
-    fallbackSub: "Edge Panel, Deep Vibe & tracked paths",
-  },
-  companion: {
-    label: "studio.nav.companion",
-    subtitle: "studio.nav.companionSub",
-    fallbackLabel: "Companion & Mobile",
-    fallbackSub: "HTTPS/WSS server & phone pairing",
-  },
-  backup: {
-    label: "studio.nav.backup",
-    subtitle: "studio.nav.backupSub",
-    fallbackLabel: "Settings Backup",
-    fallbackSub: "Export JSON, restore & reset defaults",
-  },
-  about: {
-    label: "studio.nav.about",
-    subtitle: "studio.nav.aboutSub",
-    fallbackLabel: "About veliq.",
-    fallbackSub: "System info, monitors & updates",
-  },
-};
+function resolveRequestedRoute(raw: string | null | undefined): {
+  category: StudioCategoryId;
+  generalSub?: GeneralSubTab;
+  aiSub?: AiSubTab;
+  systemSub?: SystemSubTab;
+} {
+  switch (raw) {
+    case "general":
+    case "behavior":
+      return { category: "general", generalSub: "basics" };
+    case "edit":
+      return { category: "general", generalSub: "edit" };
+    case "pins":
+      return { category: "general", generalSub: "pins" };
+    case "appearance":
+      return { category: "appearance" };
+    case "widgets":
+      return { category: "widgets" };
+    case "ai":
+    case "local_ai":
+      return { category: "ai", aiSub: "models" };
+    case "dev":
+      return { category: "ai", aiSub: "workspace" };
+    case "companion":
+      return { category: "ai", aiSub: "companion" };
+    case "backup":
+      return { category: "system", systemSub: "backup" };
+    case "system":
+    case "about":
+      return { category: "system", systemSub: "about" };
+    default:
+      return { category: "general", generalSub: "basics" };
+  }
+}
 
 const SEARCH_INDEX: ReadonlyArray<SearchEntry> = [
   {
     id: "interface-language",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
+    category: "general",
+    subTab: "basics",
+    categoryLabel: "General & Dock",
     title: "Interface Language (EN / TR / ES / DE)",
-    description: "Switch desktop studio, Macro Ring, Edge Panel & menus between English, Turkish, Spanish and German",
+    description: "Switch veliq. menus, settings & edge panel language",
     keywords: "language dil idioma sprache english turkce espanol deutsch en tr es de",
   },
   {
-    id: "atelier-surface",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
-    title: "Window Aesthetic (Parchment / Nocturne / Timeline), Wallpaper Accent & Element Editor",
-    description: "Follow time of day, sample desktop wallpaper colors, tune bar/menu/widget radii & Reduced Motion",
-    keywords: "atelier surface parchment nocturne timeline wallpaper accent palette element radius opacity shadow reduced motion",
-  },
-  {
-    id: "arch",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
-    title: "Dock Architecture",
-    description: "Split Islands, Monolith Blade, Kinetic Shelf, Editorial Quiet",
-    keywords: "theme architecture split monolith kinetic editorial style",
-  },
-  {
     id: "pos",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
-    title: "Dock Position & Bar Style",
-    description: "Screen edge (Bottom, Top, Left, Right) and Floating Pill vs Full Width",
-    keywords: "position edge bottom top left right pill full width layout",
+    category: "general",
+    subTab: "basics",
+    categoryLabel: "General & Dock",
+    title: "Dock Position, Bar Style, Icon Size & Margin",
+    description: "Bottom/Top/Left/Right edge, Floating Pill vs Full Width & scaling",
+    keywords: "position edge bottom top left right pill full width layout icon size margin gap",
   },
   {
-    id: "icon-size",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
-    title: "Icon Size & Edge Margin",
-    description: "Adjust icon pixel scale (32–64px) and outer clearance margin",
-    keywords: "icon size scale margin gap spacing padding",
-  },
-  {
-    id: "classic",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
-    title: "Classic Material Presets & Translucent Glass",
-    description: "Dark Glass, Midnight Navy, iOS Frost, Light, Emerald & blur toggle",
-    keywords: "classic dark midnight ios light emerald solid blur glass transparent",
-    openSection: "classic",
+    id: "mode",
+    category: "general",
+    subTab: "basics",
+    categoryLabel: "General & Dock",
+    title: "Taskbar Replacement, Auto-Hide, Fullscreen & Startup",
+    description: "AppBar workspace reserve, auto-hide, fullscreen yield & Windows startup",
+    keywords: "mode replacement standard appbar reserve taskbar auto hide fullscreen startup boot",
   },
   {
     id: "display",
-    category: "appearance",
-    categoryLabel: "Appearance & Style",
+    category: "general",
+    subTab: "basics",
+    categoryLabel: "General & Dock",
     title: "Monitor Selection, Multi-Monitor, Max Width & Start Button",
-    description: "Target display, show on all monitors, width cap & Start button",
+    description: "Target display, mirror on all monitors, width cap & Start button",
     keywords: "monitor display multi screen width start button geometry",
     openSection: "geometry",
   },
   {
     id: "edit-dock",
-    category: "edit",
-    categoryLabel: "Edit Dock",
+    category: "general",
+    subTab: "edit",
+    categoryLabel: "General & Dock",
     title: "Edit Dock (Zones, App Split & Widget Order)",
     description: "Assign apps, agents, macro ring, clock & widgets to left/center/right zones",
     keywords: "edit dock customize zones left center right order open pinned split arrange",
   },
   {
-    id: "mode",
-    category: "behavior",
-    categoryLabel: "Behavior & Mode",
-    title: "Standard Mode vs Taskbar Replacement",
-    description: "Reserve AppBar workspace and inspect Windows Taskbar auto-hide",
-    keywords: "mode replacement standard appbar reserve taskbar windows",
-  },
-  {
-    id: "autohide",
-    category: "behavior",
-    categoryLabel: "Behavior & Mode",
-    title: "Smart Auto-Hide, Fullscreen Hide & Autostart",
-    description: "Edge trigger reveal, fullscreen game suppression & Windows startup",
-    keywords: "auto hide fullscreen startup windows boot autostart",
-  },
-  {
     id: "pins",
-    category: "pins",
-    categoryLabel: "Pinned Apps",
+    category: "general",
+    subTab: "pins",
+    categoryLabel: "General & Dock",
     title: "Pinned Apps Order & App Folders",
     description: "Reorder pinned applications, unpin items or pin running windows",
     keywords: "pin pinned apps folder group reorder launch",
   },
   {
-    id: "local-ai",
-    category: "local_ai",
-    categoryLabel: "Local AI & Models",
-    title: "Local AI Runtime, Ollama 1-Click Installer & Ecosystem Apps",
-    description: "Auto-detect PicoCode/Ollama/LM Studio, install Ollama & download models in 1 click, manage PicoCode/PicoStudio/localVid",
-    keywords: "local ai ollama lm studio picocode picostudio localvid gguf model download install vram wake sleep",
+    id: "themes",
+    category: "appearance",
+    categoryLabel: "Appearance",
+    title: "Curated Themes & Dock Architecture",
+    description: "1-click palettes, Split Islands, Monolith Blade, Pastel Chalk, 8-Bit & Terminal sync",
+    keywords: "theme architecture split monolith kinetic editorial pastel pixel aurora terminal sync",
+  },
+  {
+    id: "advanced-style",
+    category: "appearance",
+    categoryLabel: "Appearance",
+    title: "Element Editor, Classic Materials, Wallpaper Accent & Glass",
+    description: "Fine-tune radius/opacity/shadow, classic dark/light glass & Reduced Motion",
+    keywords: "atelier surface parchment nocturne wallpaper accent radius opacity shadow classic glass blur",
+    openSection: "advancedStyle",
   },
   {
     id: "widgets",
     category: "widgets",
-    categoryLabel: "Widgets & Modules",
-    title: "Dock Widgets, Presets, Weather City & GitHub User",
-    description: "Toggle AI Agent Center, Deep Vibe, Port Radar, Git, Docker & feeds",
-    keywords: "widget agents vibe port git snippet eyedropper logs docker media weather github pomodoro",
+    categoryLabel: "Widgets & Kits",
+    title: "Workspace Kits, Dock Modules, Plugins & Data Feeds",
+    description: "Switch Builder/Industrial/Gaming kits, toggle widgets, weather city & GitHub",
+    keywords: "kit builder gaming industrial widget agents vibe port git snippet logs docker media weather github plugin",
     openSection: "feeds",
   },
   {
-    id: "edge-panel",
-    category: "dev",
-    categoryLabel: "AI & Dev Workspace",
-    title: "Edge Panel Side & Deep Vibe Timer",
-    description: "Left/right Agent Center dock side, pin on top & 25/50/90m flow defaults",
-    keywords: "edge panel agent center side right left always top deep vibe timer distractions",
+    id: "local-ai",
+    category: "ai",
+    subTab: "models",
+    categoryLabel: "AI & Connect",
+    title: "Local AI Models, Ollama & Pico Ecosystem",
+    description: "Auto-detect PicoCode/Ollama/LM Studio, download GGUF models & manage local engines",
+    keywords: "local ai ollama lm studio picocode picostudio localvid gguf model download install vram",
   },
   {
-    id: "paths",
-    category: "dev",
-    categoryLabel: "AI & Dev Workspace",
-    title: "Tracked Git Workspace & Log File",
-    description: "Browse default Git repository and live error log tailer file",
-    keywords: "git repo workspace log tailer file browse path",
+    id: "edge-panel",
+    category: "ai",
+    subTab: "workspace",
+    categoryLabel: "AI & Connect",
+    title: "Agent Center Edge Panel, Deep Vibe & Tracked Paths",
+    description: "Left/right edge side, pin on top, Deep Vibe timer & Git/log workspace paths",
+    keywords: "edge panel agent center side right left pin deep vibe timer distractions git repo log file",
   },
   {
     id: "companion",
-    category: "companion",
-    categoryLabel: "Companion & Mobile",
-    title: "Companion Host, mDNS, Approvals & Widget Offload",
-    description: "Phone/tablet pairing host, LAN access, port & automatic widget offload",
+    category: "ai",
+    subTab: "companion",
+    categoryLabel: "AI & Connect",
+    title: "Mobile & Tablet Companion (HTTPS/WSS, Approvals & Port)",
+    description: "Phone/tablet pairing host, LAN access, remote approvals, mDNS & widget offload",
     keywords: "companion mobile phone tablet https wss lan mdns offload approvals port",
-  },
-  {
-    id: "backup",
-    category: "backup",
-    categoryLabel: "Settings Backup",
-    title: "Export, Import & Reset Settings",
-    description: "Download JSON configuration backup, paste import or reset defaults",
-    keywords: "backup export import json reset default",
+    openSection: "companionAdv",
   },
   {
     id: "about",
-    category: "about",
-    categoryLabel: "About veliq.",
-    title: "Version, Detected Monitors, Hotkeys & Quit",
-    description: "Hardware display DPI metrics, global shortcuts and exit veliq.",
-    keywords: "about version shortcut hotkey quit exit monitor dpi",
+    category: "system",
+    subTab: "about",
+    categoryLabel: "System",
+    title: "Updates, Detected Monitors, Hotkeys & Quit",
+    description: "Check signed updates, display DPI metrics, global shortcuts & exit veliq.",
+    keywords: "about version update shortcut hotkey quit exit monitor dpi",
+  },
+  {
+    id: "backup",
+    category: "system",
+    subTab: "backup",
+    categoryLabel: "System",
+    title: "Settings Backup, Import & Factory Reset",
+    description: "Download JSON configuration backup, paste import or reset defaults",
+    keywords: "backup export import json reset default",
   },
 ];
 
@@ -703,34 +613,6 @@ function renderBarStyleSvg(style: DockLayoutStyle, active: boolean): React.React
   );
 }
 
-function renderModeSvg(mode: DockMode, active: boolean): React.ReactNode {
-  const accent = active ? "var(--at-accent)" : "var(--at-muted)";
-  return (
-    <svg viewBox="0 0 116 46" className="vstudio-svg-pos" aria-hidden="true">
-      <rect
-        x="4"
-        y="4"
-        width="108"
-        height="38"
-        rx="4"
-        fill="var(--at-vellum)"
-        stroke="var(--at-rule-strong)"
-        strokeWidth="1.2"
-      />
-      <rect x="14" y="10" width="44" height="16" rx="2" fill="var(--at-card)" stroke="var(--at-rule)" strokeWidth="0.8" />
-      <rect x="64" y="10" width="38" height="16" rx="2" fill="var(--at-tint)" />
-      {mode === "standard" ? (
-        <>
-          <rect x="30" y="28" width="56" height="6" rx="3" fill={accent} />
-          <rect x="4" y="37" width="108" height="5" fill="var(--at-rule-strong)" />
-        </>
-      ) : (
-        <rect x="12" y="32" width="92" height="7" rx="3.5" fill={accent} />
-      )}
-    </svg>
-  );
-}
-
 function renderEdgeSideSvg(side: "left" | "right", active: boolean): React.ReactNode {
   const accent = active ? "var(--at-accent)" : "var(--at-muted)";
   return (
@@ -827,19 +709,6 @@ const CLEAN_RESET_DEFAULTS: Omit<
   elementAppearance: DEFAULT_ELEMENT_APPEARANCE,
 };
 
-const VALID_CATEGORIES = new Set<StudioCategoryId>([
-  "appearance",
-  "edit",
-  "pins",
-  "local_ai",
-  "widgets",
-  "behavior",
-  "dev",
-  "companion",
-  "backup",
-  "about",
-]);
-
 export const DockSettings: React.FC<DockSettingsProps> = ({
   settings,
   monitors,
@@ -854,20 +723,19 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   onClose,
   onQuit,
 }) => {
-  const [category, setCategory] = useState<StudioCategoryId>(() =>
-    requestedCategory && VALID_CATEGORIES.has(requestedCategory as StudioCategoryId)
-      ? (requestedCategory as StudioCategoryId)
-      : "appearance"
-  );
+  const initialRoute = resolveRequestedRoute(requestedCategory);
+  const [category, setCategory] = useState<StudioCategoryId>(initialRoute.category);
+  const [generalSub, setGeneralSub] = useState<GeneralSubTab>(initialRoute.generalSub ?? "basics");
+  const [aiSub, setAiSub] = useState<AiSubTab>(initialRoute.aiSub ?? "models");
+  const [systemSub, setSystemSub] = useState<SystemSubTab>(initialRoute.systemSub ?? "about");
+
   const { lang: appLang, t } = useI18n(settings.language);
   const [searchQuery, setSearchQuery] = useState("");
-  const [subCrumb, setSubCrumb] = useState<string | null>(null);
 
-  const [classicOpen, setClassicOpen] = useState(() =>
-    CLASSIC_PRESETS.some((p) => p.id === settings.theme)
-  );
+  const [advancedStyleOpen, setAdvancedStyleOpen] = useState(false);
   const [moreGeoOpen, setMoreGeoOpen] = useState(false);
   const [feedsOpen, setFeedsOpen] = useState(false);
+  const [companionAdvOpen, setCompanionAdvOpen] = useState(false);
 
   const [iconDraft, setIconDraft] = useState(settings.iconSize);
   const [marginDraft, setMarginDraft] = useState(settings.bottomMargin);
@@ -956,11 +824,13 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   }, [settings.iconSize]);
 
   useEffect(() => {
-    if (requestedCategory && VALID_CATEGORIES.has(requestedCategory as StudioCategoryId)) {
-      setCategory(requestedCategory as StudioCategoryId);
-      setSearchQuery("");
-      setSubCrumb(null);
-    }
+    if (!requestedCategory) return;
+    const next = resolveRequestedRoute(requestedCategory);
+    setCategory(next.category);
+    if (next.generalSub) setGeneralSub(next.generalSub);
+    if (next.aiSub) setAiSub(next.aiSub);
+    if (next.systemSub) setSystemSub(next.systemSub);
+    setSearchQuery("");
   }, [requestedCategory]);
 
   useEffect(() => {
@@ -1033,7 +903,6 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
   const selectCategory = (next: StudioCategoryId) => {
     setCategory(next);
-    setSubCrumb(null);
     setSearchQuery("");
     setConfirmReset(false);
     setBackupNotice(null);
@@ -1397,44 +1266,36 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
   const handleJumpSearch = (entry: SearchEntry) => {
     setCategory(entry.category);
-    setSearchQuery("");
-    if (entry.openSection === "classic") {
-      setClassicOpen(true);
-      setSubCrumb("Classic Material Presets");
-    } else if (entry.openSection === "geometry") {
-      setMoreGeoOpen(true);
-      setSubCrumb("More display & geometry options");
-    } else if (entry.openSection === "feeds") {
-      setFeedsOpen(true);
-      setSubCrumb("Widget Feeds");
-    } else {
-      setSubCrumb(null);
+    if (entry.category === "general" && entry.subTab) {
+      setGeneralSub(entry.subTab as GeneralSubTab);
+    } else if (entry.category === "ai" && entry.subTab) {
+      setAiSub(entry.subTab as AiSubTab);
+    } else if (entry.category === "system" && entry.subTab) {
+      setSystemSub(entry.subTab as SystemSubTab);
     }
+    setSearchQuery("");
+    if (entry.openSection === "advancedStyle") setAdvancedStyleOpen(true);
+    if (entry.openSection === "geometry") setMoreGeoOpen(true);
+    if (entry.openSection === "feeds") setFeedsOpen(true);
+    if (entry.openSection === "companionAdv") setCompanionAdvOpen(true);
   };
 
   const iconPct = `${((iconDraft - 32) / (64 - 32)) * 100}%`;
   const marginPct = `${(marginDraft / 64) * 100}%`;
   const maxWidthPct = `${((maxWidthDraft - 480) / (1800 - 480)) * 100}%`;
 
-  const canStepBack = searchQuery.trim().length > 0 || subCrumb !== null;
-
   const studioSurface = settings.studioSurface ?? "parchment";
   const resolvedSurface = resolveEffectiveSurface(studioSurface);
+  const isTr = appLang === "tr";
 
   const getCategoryLabel = (id: StudioCategoryId): string => {
-    const entry = NAV_LABEL_KEYS[id];
-    if (entry.label) return t(entry.label);
-    if (id === "local_ai" && appLang === "tr") return "Yerel AI & Modeller";
-    return entry.fallbackLabel;
+    const meta = NAV_CATEGORIES.find((c) => c.id === id) ?? NAV_CATEGORIES[0];
+    return isTr ? meta.trLabel : meta.enLabel;
   };
 
-  const getGroupTitle = (groupId: "design" | "workspace" | "system"): string => {
-    if (appLang === "tr") {
-      if (groupId === "design") return "TASARIM";
-      if (groupId === "workspace") return "AI & ÇALIŞMA ALANI";
-      return "SİSTEM";
-    }
-    return NAV_GROUPS.find((g) => g.id === groupId)?.title ?? groupId.toUpperCase();
+  const getCategorySubtitle = (id: StudioCategoryId): string => {
+    const meta = NAV_CATEGORIES.find((c) => c.id === id) ?? NAV_CATEGORIES[0];
+    return isTr ? meta.trSub : meta.enSub;
   };
 
   return (
@@ -1537,22 +1398,6 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
       <div className="vstudio-body">
         <aside className="vstudio-sidebar">
           <div className="vstudio-rail-top">
-            <button
-              type="button"
-              className="vstudio-back-btn"
-              disabled={!canStepBack}
-              title={t("studio.back")}
-              aria-label={t("studio.back")}
-              onClick={() => {
-                if (searchQuery) {
-                  setSearchQuery("");
-                } else {
-                  setSubCrumb(null);
-                }
-              }}
-            >
-              <ArrowLeft size={14} />
-            </button>
             <div className="vstudio-search">
               <Search size={13} className="vstudio-search-icon" />
               <input
@@ -1575,31 +1420,21 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
             </div>
           </div>
 
-          <nav className="vstudio-nav" aria-label="Settings categories">
-            {NAV_GROUPS.map((group) => {
-              const items = NAV_CATEGORIES.filter((c) => c.group === group.id);
+          <nav className="vstudio-nav is-clean-5" aria-label="Settings categories">
+            {NAV_CATEGORIES.map((item) => {
+              const active = !searchQuery && category === item.id;
               return (
-                <div key={group.id} className="vstudio-nav-group">
-                  <span className="vstudio-nav-group-title">
-                    {getGroupTitle(group.id)}
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`vstudio-nav-item ${active ? "is-active" : ""}`}
+                  onClick={() => selectCategory(item.id)}
+                >
+                  <span className="vstudio-nav-icon">{item.icon}</span>
+                  <span className="vstudio-nav-label">
+                    {getCategoryLabel(item.id)}
                   </span>
-                  {items.map((item) => {
-                    const active = !searchQuery && category === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`vstudio-nav-item ${active ? "is-active" : ""}`}
-                        onClick={() => selectCategory(item.id)}
-                      >
-                        <span className="vstudio-nav-icon">{item.icon}</span>
-                        <span className="vstudio-nav-label">
-                          {getCategoryLabel(item.id)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                </button>
               );
             })}
           </nav>
@@ -1612,66 +1447,107 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                 }`}
               />
               <span>
-                {compositionEnabled ? "DWM Glass Active" : "Solid Fallback"}
+                {compositionEnabled ? "DWM Glass" : "Solid Mode"}
               </span>
             </span>
           </div>
         </aside>
 
         <main className="vstudio-main">
-          <div className="vstudio-breadcrumb">
-            <button
-              type="button"
-              className="vstudio-crumb-root"
-              onClick={() => {
-                setSearchQuery("");
-                setSubCrumb(null);
-              }}
-            >
-              veliq.
-            </button>
-            <ChevronRight size={14} className="vstudio-crumb-sep" />
-            {searchQuery.trim() ? (
-              <span className="vstudio-crumb-leaf">
-                Search › &quot;{searchQuery.trim()}&quot;
-              </span>
-            ) : subCrumb ? (
-              <>
-                <button
-                  type="button"
-                  className="vstudio-crumb-parent"
-                  onClick={() => setSubCrumb(null)}
-                >
-                  {getCategoryLabel(activeCategoryMeta.id)}
-                </button>
-                <ChevronRight size={14} className="vstudio-crumb-sep" />
-                <span className="vstudio-crumb-leaf">{subCrumb}</span>
-              </>
-            ) : (
-              <span className="vstudio-crumb-leaf">
-                {getCategoryLabel(activeCategoryMeta.id)}
-              </span>
+          <div className="vstudio-page-head">
+            <div className="vstudio-page-copy">
+              <h2>
+                {searchQuery.trim()
+                  ? isTr
+                    ? `Arama: "${searchQuery.trim()}"`
+                    : `Search: "${searchQuery.trim()}"`
+                  : getCategoryLabel(activeCategoryMeta.id)}
+              </h2>
+              {!searchQuery.trim() && (
+                <p>{getCategorySubtitle(activeCategoryMeta.id)}</p>
+              )}
+            </div>
+
+            {!searchQuery.trim() && category === "general" && (
+              <div className="vstudio-subtabs" role="tablist">
+                {(
+                  [
+                    { id: "basics", label: isTr ? "Temel" : "Basics" },
+                    { id: "edit", label: isTr ? "Düzenle" : "Edit Dock" },
+                    { id: "pins", label: isTr ? `Sabitler (${settings.pinnedApps.length})` : `Pins (${settings.pinnedApps.length})` },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={generalSub === st.id}
+                    className={`vstudio-subtab ${generalSub === st.id ? "is-active" : ""}`}
+                    onClick={() => setGeneralSub(st.id)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!searchQuery.trim() && category === "ai" && (
+              <div className="vstudio-subtabs" role="tablist">
+                {(
+                  [
+                    { id: "models", label: isTr ? "Modeller" : "Models" },
+                    { id: "workspace", label: isTr ? "Çalışma Alanı" : "Workspace" },
+                    { id: "companion", label: isTr ? "Telefon" : "Companion" },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={aiSub === st.id}
+                    className={`vstudio-subtab ${aiSub === st.id ? "is-active" : ""}`}
+                    onClick={() => setAiSub(st.id)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!searchQuery.trim() && category === "system" && (
+              <div className="vstudio-subtabs" role="tablist">
+                {(
+                  [
+                    { id: "about", label: isTr ? "Hakkında" : "About" },
+                    { id: "backup", label: isTr ? "Yedekleme" : "Backup" },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={systemSub === st.id}
+                    className={`vstudio-subtab ${systemSub === st.id ? "is-active" : ""}`}
+                    onClick={() => setSystemSub(st.id)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-
-          {!searchQuery.trim() &&
-            (category === "appearance" || category === "widgets") && (
-              <KitSelectorBar
-                settings={settings}
-                isTurkish={settings.language === "tr"}
-                onUpdate={onUpdate}
-              />
-            )}
 
           <div className="vstudio-scroll">
             {searchQuery.trim() ? (
               <div className="vstudio-section">
                 <span className="vstudio-group-label">
-                  {searchResults.length} matching sections
+                  {searchResults.length} {isTr ? "eşleşen bölüm" : "matching sections"}
                 </span>
                 {searchResults.length === 0 ? (
                   <div className="vstudio-empty">
-                    No settings matched &quot;{searchQuery.trim()}&quot;.
+                    {isTr
+                      ? `"${searchQuery.trim()}" ile eşleşen ayar bulunamadı.`
+                      : `No settings matched "${searchQuery.trim()}".`}
                   </div>
                 ) : (
                   <div className="vstudio-search-list">
@@ -1697,91 +1573,12 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               </div>
             ) : (
               <>
-                {category === "appearance" && (
+                {/* ==================== 1. GENERAL & DOCK ==================== */}
+                {category === "general" && generalSub === "basics" && (
                   <>
                     <div className="vstudio-section">
-                      <div className="vstudio-preset-head">
-                        <span className="vstudio-group-label">
-                          {appLang === "tr" ? "Küratörlü Temalar (Tek Tık)" : "Curated Themes (1-Click)"}
-                        </span>
-                        <div className="vstudio-inline-ctrls">
-                          <button
-                            type="button"
-                            className="vstudio-choice-pill"
-                            onClick={async () => {
-                              try {
-                                const presetId = detectActiveThemePreset(settings) ?? "pastel-chalk";
-                                const res = await dockBridge.syncExternalThemes(presetId);
-                                setTermSyncNotice(res.message);
-                              } catch (err) {
-                                setTermSyncNotice(String(err));
-                              }
-                            }}
-                            title={
-                              appLang === "tr"
-                                ? "Aktif temayı Windows Terminal settings.json ile senkronize et"
-                                : "Sync active palette to Windows Terminal settings.json"
-                            }
-                          >
-                            <Terminal size={11} />
-                            <span>{appLang === "tr" ? "Terminale Senkronize Et" : "Sync Terminal"}</span>
-                          </button>
-                          <span className="vstudio-preset-status">
-                            {detectActiveThemePreset(settings)
-                              ? (appLang === "tr" ? "Hazır Tema" : "Preset Active")
-                              : (appLang === "tr" ? "Özel Ayar" : "Custom")}
-                          </span>
-                        </div>
-                      </div>
-                      {termSyncNotice && (
-                        <div className="vstudio-sync-note">{termSyncNotice}</div>
-                      )}
-                      <div className="vstudio-preset-grid">
-                        {THEME_PRESETS.map((preset) => {
-                          const isSelected = detectActiveThemePreset(settings) === preset.id;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              className={`vstudio-preset-card ${isSelected ? "is-selected" : ""}`}
-                              style={
-                                {
-                                  "--preset-bg": preset.swatches[0],
-                                  "--preset-accent": preset.swatches[1],
-                                  "--preset-accent2": preset.swatches[2],
-                                } as React.CSSProperties
-                              }
-                              onClick={() => {
-                                setSubCrumb("Preset Themes");
-                                onUpdate(applyThemePresetToSettings(settings, preset.id));
-                              }}
-                            >
-                              <div className="vstudio-preset-preview" aria-hidden="true">
-                                <span className="vstudio-preset-bar" />
-                                <span className="vstudio-preset-dots">
-                                  <i style={{ background: preset.swatches[0] }} />
-                                  <i style={{ background: preset.swatches[1] }} />
-                                  <i style={{ background: preset.swatches[2] }} />
-                                </span>
-                              </div>
-                              <div className="vstudio-preset-copy">
-                                <strong>{appLang === "tr" ? preset.trName : preset.name}</strong>
-                                <small>{appLang === "tr" ? preset.trTagline : preset.tagline}</small>
-                              </div>
-                              {isSelected && (
-                                <span className="vstudio-preset-check" aria-hidden="true">
-                                  <Check size={10} />
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        {t("studio.language.heading")}
+                        {isTr ? "Dil & Davranış" : "Language & Behavior"}
                       </span>
                       <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
@@ -1791,74 +1588,111 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           </div>
                           <div className="vstudio-inline-ctrls">
                             {LANGUAGE_OPTIONS.map((opt) => {
-                              const selected =
-                                normalizeLanguage(appLang) === opt.id;
+                              const selected = normalizeLanguage(appLang) === opt.id;
                               return (
                                 <button
                                   key={opt.id}
                                   type="button"
-                                  className={`vstudio-choice-pill ${
-                                    selected ? "is-selected" : ""
-                                  }`}
+                                  className={`vstudio-choice-pill ${selected ? "is-selected" : ""}`}
                                   onClick={() => updateField("language", opt.id)}
                                 >
-                                  {opt.code} · {opt.nativeName}
+                                  {opt.code}
                                 </button>
                               );
                             })}
                           </div>
                         </div>
+
+                        <div className="vstudio-row-item">
+                          <div className="vstudio-row-copy">
+                            <strong>{isTr ? "Görev Çubuğu Modu" : "Dock Mode"}</strong>
+                            <small>
+                              {isTr
+                                ? "Görev çubuğunun yerine geç veya yanında yüz"
+                                : "Replace Windows taskbar or float alongside it"}
+                            </small>
+                          </div>
+                          <div className="vstudio-inline-ctrls">
+                            {(
+                              [
+                                { id: "replacement", label: isTr ? "Görev Çubuğu Yerine" : "Replacement" },
+                                { id: "standard", label: isTr ? "Standart" : "Standard" },
+                              ] as const
+                            ).map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className={`vstudio-choice-pill ${settings.mode === item.id ? "is-selected" : ""}`}
+                                onClick={() => updateField("mode", item.id as DockMode)}
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="vstudio-row-item">
+                          <div className="vstudio-row-copy">
+                            <strong>{isTr ? "Akıllı Otomatik Gizle" : "Smart Auto-Hide"}</strong>
+                            <small>
+                              {isTr
+                                ? "İmleç kenara gelene kadar Dock'u gizle"
+                                : "Collapse off-screen until pointer touches the active edge"}
+                            </small>
+                          </div>
+                          <ToggleSwitch
+                            checked={settings.autoHide}
+                            onChange={(v) => updateField("autoHide", v)}
+                            ariaLabel="Smart Auto-Hide"
+                          />
+                        </div>
+
+                        <div className="vstudio-row-item">
+                          <div className="vstudio-row-copy">
+                            <strong>{isTr ? "Tam Ekranda Gizle" : "Hide on Fullscreen Apps"}</strong>
+                            <small>
+                              {isTr
+                                ? "Oyun, video ve tam ekran uygulamalarda otomatik çekil"
+                                : "Yield automatically during games, videos & fullscreen apps"}
+                            </small>
+                          </div>
+                          <ToggleSwitch
+                            checked={settings.hideOnFullscreen}
+                            onChange={(v) => updateField("hideOnFullscreen", v)}
+                            ariaLabel="Hide on Fullscreen Apps"
+                          />
+                        </div>
+
+                        <div className="vstudio-row-item">
+                          <div className="vstudio-row-copy">
+                            <strong>{isTr ? "Windows ile Başlat" : "Start with Windows"}</strong>
+                            <small>
+                              {isTr
+                                ? "Oturum açıldığında veliq.'i otomatik başlat"
+                                : "Launch veliq. automatically on Windows sign-in"}
+                            </small>
+                          </div>
+                          <ToggleSwitch
+                            checked={settings.startWithWindows}
+                            onChange={(v) => updateField("startWithWindows", v)}
+                            ariaLabel="Start with Windows"
+                          />
+                        </div>
                       </div>
                     </div>
 
-                    <AppearanceElementEditor
-                      settings={settings}
-                      t={t}
-                      onUpdate={onUpdate}
-                    />
-
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Dock Architecture
-                      </span>
-                      <div className="vstudio-card-grid-4">
-                        {ARCHITECTURE_CARDS.map((card) => {
-                          const selected = settings.theme === card.id;
-                          return (
-                            <button
-                              key={card.id}
-                              type="button"
-                              className={`vstudio-visual-card ${
-                                selected ? "is-selected" : ""
-                              }`}
-                              onClick={() => {
-                                setSubCrumb("Architecture");
-                                updateField("theme", card.id);
-                              }}
-                            >
-                              <div className="vstudio-svg-stage">
-                                {renderArchitectureSvg(card.id)}
-                              </div>
-                              <strong>{card.title}</strong>
-                              <small>{card.sub}</small>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        Edge Position & Bar Style
+                        {isTr ? "Konum & Boyut" : "Position & Sizing"}
                       </span>
                       <div className="vstudio-split-geo">
                         <div className="vstudio-card-grid-4 is-compact">
                           {(
                             [
-                              { id: "bottom", label: "Bottom" },
-                              { id: "top", label: "Top" },
-                              { id: "left", label: "Left" },
-                              { id: "right", label: "Right" },
+                              { id: "bottom", label: isTr ? "Alt" : "Bottom" },
+                              { id: "top", label: isTr ? "Üst" : "Top" },
+                              { id: "left", label: isTr ? "Sol" : "Left" },
+                              { id: "right", label: isTr ? "Sağ" : "Right" },
                             ] as const
                           ).map((pos) => {
                             const selected = settings.position === pos.id;
@@ -1866,12 +1700,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               <button
                                 key={pos.id}
                                 type="button"
-                                className={`vstudio-visual-card is-mini ${
-                                  selected ? "is-selected" : ""
-                                }`}
-                                onClick={() =>
-                                  updateField("position", pos.id as DockPosition)
-                                }
+                                className={`vstudio-visual-card is-mini ${selected ? "is-selected" : ""}`}
+                                onClick={() => updateField("position", pos.id as DockPosition)}
                               >
                                 {renderPositionSvg(pos.id, selected)}
                                 <strong>{pos.label}</strong>
@@ -1885,13 +1715,13 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             [
                               {
                                 id: "pill",
-                                label: "Floating Pill",
-                                sub: "Centered adaptive dock",
+                                label: isTr ? "Yüzen Hap" : "Floating Pill",
+                                sub: isTr ? "Ortalanmış kompakt çubuk" : "Centered adaptive dock",
                               },
                               {
                                 id: "full-width",
-                                label: "Full Width",
-                                sub: "Edge-to-edge desktop strip",
+                                label: isTr ? "Tam Genişlik" : "Full Width",
+                                sub: isTr ? "Uçtan uca masaüstü şeridi" : "Edge-to-edge strip",
                               },
                             ] as const
                           ).map((st) => {
@@ -1900,15 +1730,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               <button
                                 key={st.id}
                                 type="button"
-                                className={`vstudio-visual-card is-mini ${
-                                  selected ? "is-selected" : ""
-                                }`}
-                                onClick={() =>
-                                  updateField(
-                                    "layoutStyle",
-                                    st.id as DockLayoutStyle
-                                  )
-                                }
+                                className={`vstudio-visual-card is-mini ${selected ? "is-selected" : ""}`}
+                                onClick={() => updateField("layoutStyle", st.id as DockLayoutStyle)}
                               >
                                 {renderBarStyleSvg(st.id, selected)}
                                 <strong>{st.label}</strong>
@@ -1918,13 +1741,11 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           })}
                         </div>
                       </div>
-                    </div>
 
-                    <div className="vstudio-section">
                       <div className="vstudio-slider-card">
                         <div className="vstudio-slider-copy">
-                          <strong>Icon Size</strong>
-                          <small>Base app & launcher icon dimension</small>
+                          <strong>{isTr ? "İkon Boyutu" : "Icon Size"}</strong>
+                          <small>{isTr ? "Uygulama ve başlatıcı ikon ölçeği" : "App & launcher icon scale"}</small>
                         </div>
                         <div className="vstudio-slider-ctrl">
                           <input
@@ -1945,8 +1766,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                       <div className="vstudio-slider-card">
                         <div className="vstudio-slider-copy">
-                          <strong>Edge Margin</strong>
-                          <small>Clearance offset from monitor border</small>
+                          <strong>{isTr ? "Kenar Boşluğu" : "Edge Margin"}</strong>
+                          <small>{isTr ? "Ekran kenarından mesafe" : "Clearance offset from monitor border"}</small>
                         </div>
                         <div className="vstudio-slider-ctrl">
                           <input
@@ -1961,9 +1782,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               scheduleSliderUpdate({ bottomMargin: v });
                             }}
                           />
-                          <span className="vstudio-readout">
-                            {marginDraft}px
-                          </span>
+                          <span className="vstudio-readout">{marginDraft}px</span>
                         </div>
                       </div>
                     </div>
@@ -1972,113 +1791,19 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <button
                         type="button"
                         className="vstudio-accordion-head"
-                        onClick={() => {
-                          const next = !classicOpen;
-                          setClassicOpen(next);
-                          if (next) setSubCrumb("Classic Material Presets");
-                          else if (subCrumb === "Classic Material Presets")
-                            setSubCrumb(null);
-                        }}
+                        onClick={() => setMoreGeoOpen((v) => !v)}
                       >
                         <div className="vstudio-acc-copy">
-                          <strong>
-                            Classic Material Presets
-                            {isClassicActive && (
-                              <span className="vstudio-pill-badge">Active</span>
-                            )}
-                          </strong>
+                          <strong>{isTr ? "Gelişmiş Ekran, Monitör & AppBar Ayarları" : "Advanced Display, Monitor & AppBar"}</strong>
                           <small>
-                            Frosted surface materials & translucent composition
+                            {isTr
+                              ? "Maksimum genişlik, hedef monitör, çoklu ekran, Başlat tuşu ve Windows görev çubuğu"
+                              : "Max width, target display, multi-monitor, Start button & Windows taskbar"}
                           </small>
                         </div>
                         <ChevronDown
                           size={15}
-                          className={`vstudio-chevron ${
-                            classicOpen ? "is-open" : ""
-                          }`}
-                        />
-                      </button>
-
-                      {classicOpen && (
-                        <div className="vstudio-accordion-body">
-                          <div className="vstudio-swatch-grid">
-                            {CLASSIC_PRESETS.map((preset) => {
-                              const selected = settings.theme === preset.id;
-                              return (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  className={`vstudio-swatch-card ${
-                                    selected ? "is-selected" : ""
-                                  }`}
-                                  onClick={() =>
-                                    updateField("theme", preset.id)
-                                  }
-                                >
-                                  <span
-                                    className="vstudio-swatch-sample"
-                                    style={{
-                                      background: preset.bg,
-                                      borderColor: preset.border,
-                                    }}
-                                  />
-                                  <span className="vstudio-swatch-meta">
-                                    <strong>{preset.label}</strong>
-                                    <small>{preset.desc}</small>
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <div className="vstudio-row-item is-inset">
-                            <div className="vstudio-row-copy">
-                              <strong>
-                                Translucent Glass
-                                {!compositionEnabled &&
-                                  settings.transparentMode && (
-                                    <span className="vstudio-warn-badge">
-                                      Fallback Active
-                                    </span>
-                                  )}
-                              </strong>
-                              <small>
-                                Hardware compositor acrylic translucency behind dock chrome
-                              </small>
-                            </div>
-                            <ToggleSwitch
-                              checked={settings.transparentMode}
-                              onChange={(v) => updateField("transparentMode", v)}
-                              ariaLabel="Translucent Glass"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="vstudio-accordion">
-                      <button
-                        type="button"
-                        className="vstudio-accordion-head"
-                        onClick={() => {
-                          const next = !moreGeoOpen;
-                          setMoreGeoOpen(next);
-                          if (next) setSubCrumb("More display & geometry options");
-                          else if (subCrumb === "More display & geometry options")
-                            setSubCrumb(null);
-                        }}
-                      >
-                        <div className="vstudio-acc-copy">
-                          <strong>More display & geometry options</strong>
-                          <small>
-                            Width limit, target monitor, multi-monitor span & Start launcher
-                          </small>
-                        </div>
-                        <ChevronDown
-                          size={15}
-                          className={`vstudio-chevron ${
-                            moreGeoOpen ? "is-open" : ""
-                          }`}
+                          className={`vstudio-chevron ${moreGeoOpen ? "is-open" : ""}`}
                         />
                       </button>
 
@@ -2086,8 +1811,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         <div className="vstudio-accordion-body">
                           <div className="vstudio-slider-card is-flat">
                             <div className="vstudio-slider-copy">
-                              <strong>Maximum Dock Width</strong>
-                              <small>Horizontal span cap for centered pill mode</small>
+                              <strong>{isTr ? "Maksimum Dock Genişliği" : "Maximum Dock Width"}</strong>
+                              <small>{isTr ? "Yüzen hap modu genişlik üst sınırı" : "Horizontal span cap for pill mode"}</small>
                             </div>
                             <div className="vstudio-slider-ctrl">
                               <input
@@ -2096,61 +1821,48 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                                 max={1800}
                                 step={10}
                                 value={maxWidthDraft}
-                                style={
-                                  { "--pct": maxWidthPct } as React.CSSProperties
-                                }
+                                style={{ "--pct": maxWidthPct } as React.CSSProperties}
                                 onChange={(e) => {
                                   const v = Number(e.target.value);
                                   setMaxWidthDraft(v);
                                   scheduleSliderUpdate({ maxWidth: v });
                                 }}
                               />
-                              <span className="vstudio-readout">
-                                {maxWidthDraft}px
-                              </span>
+                              <span className="vstudio-readout">{maxWidthDraft}px</span>
                             </div>
                           </div>
 
                           <div className="vstudio-monitor-box">
                             <div className="vstudio-row-copy">
                               <strong>
-                                Display Monitor
-                                {settings.showOnAllMonitors &&
-                                  monitors.length > 1 && (
-                                    <span className="vstudio-muted-tag">
-                                      All displays active
-                                    </span>
-                                  )}
+                                {isTr ? "Hedef Monitör" : "Display Monitor"}
+                                {settings.showOnAllMonitors && monitors.length > 1 && (
+                                  <span className="vstudio-muted-tag">
+                                    {isTr ? "Tüm ekranlar aktif" : "All displays active"}
+                                  </span>
+                                )}
                               </strong>
                               <small>
-                                Target screen when Multi-Monitor Mirroring is off
+                                {isTr
+                                  ? "Çoklu ekran kapalıyken kullanılacak monitör"
+                                  : "Target screen when Multi-Monitor Mirroring is off"}
                               </small>
                             </div>
                             <div className="vstudio-monitor-pills">
                               {monitors.map((m) => {
                                 const selected = settings.monitorIndex === m.index;
-                                const disabled =
-                                  settings.showOnAllMonitors &&
-                                  monitors.length > 1;
+                                const disabled = settings.showOnAllMonitors && monitors.length > 1;
                                 return (
                                   <button
                                     key={m.index}
                                     type="button"
                                     disabled={disabled}
-                                    className={`vstudio-choice-pill ${
-                                      selected ? "is-selected" : ""
-                                    }`}
-                                    onClick={() =>
-                                      updateField("monitorIndex", m.index)
-                                    }
+                                    className={`vstudio-choice-pill ${selected ? "is-selected" : ""}`}
+                                    onClick={() => updateField("monitorIndex", m.index)}
                                   >
                                     <Monitor size={12} />
                                     <span>
-                                      {m.isPrimary
-                                        ? "Primary"
-                                        : `Display ${m.index + 1}`}{" "}
-                                      ({m.width}×{m.height} ·{" "}
-                                      {Math.round(m.scaleFactor * 100)}%)
+                                      {m.isPrimary ? "Primary" : `Display ${m.index + 1}`} ({m.width}×{m.height} · {Math.round(m.scaleFactor * 100)}%)
                                     </span>
                                   </button>
                                 );
@@ -2160,189 +1872,78 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                           <div className="vstudio-row-item is-inset">
                             <div className="vstudio-row-copy">
-                              <strong>Show on All Monitors</strong>
-                              <small>
-                                Mirror interactive dock bars across every connected display
-                              </small>
+                              <strong>{isTr ? "Tüm Monitörlerde Göster" : "Show on All Monitors"}</strong>
+                              <small>{isTr ? "Her bağlı ekranda etkileşimli Dock göster" : "Mirror interactive dock bars across every display"}</small>
                             </div>
                             <ToggleSwitch
                               checked={settings.showOnAllMonitors}
-                              onChange={(v) =>
-                                updateField("showOnAllMonitors", v)
-                              }
+                              onChange={(v) => updateField("showOnAllMonitors", v)}
                               ariaLabel="Show on All Monitors"
                             />
                           </div>
 
                           <div className="vstudio-row-item is-inset">
                             <div className="vstudio-row-copy">
-                              <strong>Show Start Button</strong>
-                              <small>
-                                Display quick Start Launcher tile on the leading edge
-                              </small>
+                              <strong>{isTr ? "Başlat Düğmesini Göster" : "Show Start Button"}</strong>
+                              <small>{isTr ? "Sol kenarda hızlı Başlat düğmesi" : "Display Start Launcher tile on the leading edge"}</small>
                             </div>
                             <ToggleSwitch
                               checked={settings.showStartButton}
-                              onChange={(v) =>
-                                updateField("showStartButton", v)
-                              }
+                              onChange={(v) => updateField("showStartButton", v)}
                               ariaLabel="Show Start Button"
                             />
                           </div>
+
+                          {settings.mode === "replacement" && (
+                            <>
+                              <div className="vstudio-row-item is-inset">
+                                <div className="vstudio-row-copy">
+                                  <strong>
+                                    {isTr ? "Windows Görev Çubuğu:" : "Windows Taskbar:"}{" "}
+                                    {taskbarState.windowsTaskbarAutoHide ? (isTr ? "Gizli" : "Auto-Hidden") : (isTr ? "Görünür" : "Visible")}
+                                  </strong>
+                                  <small>
+                                    {taskbarState.windowsTaskbarAutoHide
+                                      ? (isTr ? "Yerel görev çubuğu temiz şekilde gizli." : "Windows Taskbar is cleanly tucked away.")
+                                      : (isTr ? "Çakışmaması için Windows görev çubuğunu otomatik gizleyin." : "Auto-hide Windows taskbar so veliq. owns the edge cleanly.")}
+                                  </small>
+                                </div>
+                                {taskbarState.windowsTaskbarAutoHide ? (
+                                  <span className="vstudio-ok-chip">
+                                    <CheckCircle2 size={13} /> {isTr ? "Hazır" : "Ready"}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="vstudio-action-btn"
+                                    onClick={onOpenTaskbarSettings}
+                                  >
+                                    <ExternalLink size={12} />
+                                    <span>{isTr ? "Görev Çubuğu Ayarları" : "Taskbar Settings"}</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="vstudio-row-item is-inset">
+                                <div className="vstudio-row-copy">
+                                  <strong>{isTr ? "Çalışma Alanı Ayır (AppBar)" : "Reserve Workspace (AppBar)"}</strong>
+                                  <small>{isTr ? "Büyütülmüş pencerelerin Dock'un üstüne binmesini önle" : "Prevent maximized windows from overlapping the dock"}</small>
+                                </div>
+                                <ToggleSwitch
+                                  checked={settings.reserveWorkspace}
+                                  onChange={(v) => updateField("reserveWorkspace", v)}
+                                  ariaLabel="Reserve Workspace"
+                                />
+                              </div>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
                   </>
                 )}
 
-                {category === "behavior" && (
-                  <>
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">Dock Mode</span>
-                      <div className="vstudio-card-grid-2">
-                        {(
-                          [
-                            {
-                              id: "standard",
-                              title: "Standard Mode",
-                              sub: "Floating AI dock alongside the native Windows Taskbar",
-                            },
-                            {
-                              id: "replacement",
-                              title: "Taskbar Replacement",
-                              sub: "Primary desktop dock with AppBar workspace reservation",
-                            },
-                          ] as const
-                        ).map((item) => {
-                          const selected = settings.mode === item.id;
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              className={`vstudio-visual-card ${
-                                selected ? "is-selected" : ""
-                              }`}
-                              onClick={() =>
-                                updateField("mode", item.id as DockMode)
-                              }
-                            >
-                              {renderModeSvg(item.id, selected)}
-                              <strong>{item.title}</strong>
-                              <small>{item.sub}</small>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {settings.mode === "replacement" && (
-                      <div className="vstudio-section">
-                        <div className="vstudio-card-group">
-                          <div className="vstudio-row-item">
-                            <div className="vstudio-row-copy">
-                              <strong>
-                                Windows Taskbar State:{" "}
-                                {taskbarState.windowsTaskbarAutoHide
-                                  ? "Auto-Hidden"
-                                  : "Visible"}
-                              </strong>
-                              <small>
-                                {taskbarState.windowsTaskbarAutoHide
-                                  ? "Windows Taskbar is cleanly tucked away."
-                                  : "Auto-hide the native Windows taskbar so veliq. owns the edge cleanly."}
-                              </small>
-                            </div>
-                            {taskbarState.windowsTaskbarAutoHide ? (
-                              <span className="vstudio-ok-chip">
-                                <CheckCircle2 size={13} /> Ready
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="vstudio-action-btn"
-                                onClick={onOpenTaskbarSettings}
-                              >
-                                <ExternalLink size={12} />
-                                <span>Open Taskbar Settings</span>
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="vstudio-row-item">
-                            <div className="vstudio-row-copy">
-                              <strong>Reserve Workspace (AppBar)</strong>
-                              <small>
-                                Prevent maximized windows from overlapping the dock strip
-                              </small>
-                            </div>
-                            <ToggleSwitch
-                              checked={settings.reserveWorkspace}
-                              onChange={(v) =>
-                                updateField("reserveWorkspace", v)
-                              }
-                              ariaLabel="Reserve Workspace"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        Visibility & Startup
-                      </span>
-                      <div className="vstudio-card-group">
-                        <div className="vstudio-row-item">
-                          <div className="vstudio-row-copy">
-                            <strong>Smart Auto-Hide</strong>
-                            <small>
-                              Collapse off-screen until pointer touches the active edge
-                            </small>
-                          </div>
-                          <ToggleSwitch
-                            checked={settings.autoHide}
-                            onChange={(v) => updateField("autoHide", v)}
-                            ariaLabel="Smart Auto-Hide"
-                          />
-                        </div>
-
-                        <div className="vstudio-row-item">
-                          <div className="vstudio-row-copy">
-                            <strong>Hide on Fullscreen Apps</strong>
-                            <small>
-                              Automatically yield during games, videos & fullscreen IDEs
-                            </small>
-                          </div>
-                          <ToggleSwitch
-                            checked={settings.hideOnFullscreen}
-                            onChange={(v) =>
-                              updateField("hideOnFullscreen", v)
-                            }
-                            ariaLabel="Hide on Fullscreen Apps"
-                          />
-                        </div>
-
-                        <div className="vstudio-row-item">
-                          <div className="vstudio-row-copy">
-                            <strong>Start with Windows</strong>
-                            <small>
-                              Launch veliq. automatically on Windows user sign-in
-                            </small>
-                          </div>
-                          <ToggleSwitch
-                            checked={settings.startWithWindows}
-                            onChange={(v) =>
-                              updateField("startWithWindows", v)
-                            }
-                            ariaLabel="Start with Windows"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {category === "edit" && (
+                {category === "general" && generalSub === "edit" && (
                   <DockEditorTab
                     settings={settings}
                     apps={apps}
@@ -2352,14 +1953,12 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   />
                 )}
 
-                {category === "local_ai" && <LocalAiSettingsTab />}
-
-                {category === "pins" && (
+                {category === "general" && generalSub === "pins" && (
                   <>
                     <div className="vstudio-section">
                       <div className="vstudio-section-head">
                         <span className="vstudio-group-label">
-                          Pinned Dock Items ({settings.pinnedApps.length})
+                          {isTr ? `Sabit Uygulamalar (${settings.pinnedApps.length})` : `Pinned Dock Items (${settings.pinnedApps.length})`}
                         </span>
                         <button
                           type="button"
@@ -2369,14 +1968,16 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           }}
                         >
                           <ExternalLink size={12} />
-                          <span>Open Work Layouts Studio</span>
+                          <span>{isTr ? "Çalışma Düzenleri" : "Work Layouts"}</span>
                         </button>
                       </div>
 
                       <div className="vstudio-card-group">
                         {settings.pinnedApps.length === 0 ? (
                           <div className="vstudio-empty">
-                            No pinned apps yet. Pin any running window below or right-click a Dock icon.
+                            {isTr
+                              ? "Henüz sabitlenmiş uygulama yok. Aşağıdan sabitleyebilir veya Dock ikonuna sağ tıklayabilirsiniz."
+                              : "No pinned apps yet. Pin any running window below or right-click a Dock icon."}
                           </div>
                         ) : (
                           settings.pinnedApps.map((item, idx) => (
@@ -2422,35 +2023,31 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       </div>
                     </div>
 
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        App Folders ({settings.appFolders?.length ?? 0})
-                      </span>
-                      <div className="vstudio-chip-row">
-                        {(settings.appFolders ?? []).length === 0 ? (
-                          <span className="vstudio-muted-note">
-                            Drag one Dock icon onto another to create an app folder.
-                          </span>
-                        ) : (
-                          (settings.appFolders ?? []).map((f) => (
+                    {(settings.appFolders ?? []).length > 0 && (
+                      <div className="vstudio-section">
+                        <span className="vstudio-group-label">
+                          {isTr ? `Klasörler (${settings.appFolders?.length ?? 0})` : `App Folders (${settings.appFolders?.length ?? 0})`}
+                        </span>
+                        <div className="vstudio-chip-row">
+                          {(settings.appFolders ?? []).map((f) => (
                             <span key={f.id} className="vstudio-folder-chip">
                               <FolderOpen size={12} />
                               <strong>{f.name}</strong>
-                              <small>{f.appKeys.length} apps</small>
+                              <small>{f.appKeys.length}</small>
                             </span>
-                          ))
-                        )}
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Running Desktop Apps ({unpinnedRunningApps.length})
+                        {isTr ? `Açık Uygulamalar (${unpinnedRunningApps.length})` : `Running Desktop Apps (${unpinnedRunningApps.length})`}
                       </span>
                       <div className="vstudio-card-group">
                         {unpinnedRunningApps.length === 0 ? (
                           <div className="vstudio-empty">
-                            All currently open apps are already pinned.
+                            {isTr ? "Açık tüm uygulamalar zaten sabitlenmiş." : "All currently open apps are already pinned."}
                           </div>
                         ) : (
                           unpinnedRunningApps.map((g) => (
@@ -2475,7 +2072,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                                   onClick={() => onTogglePin(g)}
                                 >
                                   <Pin size={12} />
-                                  <span>Pin</span>
+                                  <span>{isTr ? "Sabitle" : "Pin"}</span>
                                 </button>
                               )}
                             </div>
@@ -2486,8 +2083,197 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   </>
                 )}
 
+                {/* ==================== 2. APPEARANCE ==================== */}
+                {category === "appearance" && (
+                  <>
+                    <div className="vstudio-section">
+                      <div className="vstudio-preset-head">
+                        <span className="vstudio-group-label">
+                          {isTr ? "Hazır Temalar (Tek Tık)" : "Curated Themes (1-Click)"}
+                        </span>
+                        <div className="vstudio-inline-ctrls">
+                          <button
+                            type="button"
+                            className="vstudio-choice-pill"
+                            onClick={async () => {
+                              try {
+                                const presetId = detectActiveThemePreset(settings) ?? "pastel-chalk";
+                                const res = await dockBridge.syncExternalThemes(presetId);
+                                setTermSyncNotice(res.message);
+                              } catch (err) {
+                                setTermSyncNotice(String(err));
+                              }
+                            }}
+                            title={
+                              isTr
+                                ? "Aktif temayı Windows Terminal settings.json ile senkronize et"
+                                : "Sync active palette to Windows Terminal settings.json"
+                            }
+                          >
+                            <Terminal size={11} />
+                            <span>{isTr ? "Terminale Aktar" : "Sync Terminal"}</span>
+                          </button>
+                        </div>
+                      </div>
+                      {termSyncNotice && (
+                        <div className="vstudio-sync-note">{termSyncNotice}</div>
+                      )}
+                      <div className="vstudio-preset-grid">
+                        {THEME_PRESETS.map((preset) => {
+                          const isSelected = detectActiveThemePreset(settings) === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className={`vstudio-preset-card ${isSelected ? "is-selected" : ""}`}
+                              style={
+                                {
+                                  "--preset-bg": preset.swatches[0],
+                                  "--preset-accent": preset.swatches[1],
+                                  "--preset-accent2": preset.swatches[2],
+                                } as React.CSSProperties
+                              }
+                              onClick={() => onUpdate(applyThemePresetToSettings(settings, preset.id))}
+                            >
+                              <div className="vstudio-preset-preview" aria-hidden="true">
+                                <span className="vstudio-preset-bar" />
+                                <span className="vstudio-preset-dots">
+                                  <i style={{ background: preset.swatches[0] }} />
+                                  <i style={{ background: preset.swatches[1] }} />
+                                  <i style={{ background: preset.swatches[2] }} />
+                                </span>
+                              </div>
+                              <div className="vstudio-preset-copy">
+                                <strong>{isTr ? preset.trName : preset.name}</strong>
+                                <small>{isTr ? preset.trTagline : preset.tagline}</small>
+                              </div>
+                              {isSelected && (
+                                <span className="vstudio-preset-check" aria-hidden="true">
+                                  <Check size={10} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">
+                        {isTr ? "Dock Mimarisi" : "Dock Architecture"}
+                      </span>
+                      <div className="vstudio-card-grid-4">
+                        {ARCHITECTURE_CARDS.map((card) => {
+                          const selected = settings.theme === card.id;
+                          return (
+                            <button
+                              key={card.id}
+                              type="button"
+                              className={`vstudio-visual-card ${selected ? "is-selected" : ""}`}
+                              onClick={() => updateField("theme", card.id)}
+                            >
+                              <div className="vstudio-svg-stage">
+                                {renderArchitectureSvg(card.id)}
+                              </div>
+                              <strong>{card.title}</strong>
+                              <small>{card.sub}</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="vstudio-accordion">
+                      <button
+                        type="button"
+                        className="vstudio-accordion-head"
+                        onClick={() => setAdvancedStyleOpen((v) => !v)}
+                      >
+                        <div className="vstudio-acc-copy">
+                          <strong>
+                            {isTr ? "Gelişmiş Görünüm, Yüzey & Klasik Materyaller" : "Advanced Appearance, Element Editor & Classic Materials"}
+                            {isClassicActive && (
+                              <span className="vstudio-pill-badge">{isTr ? "Klasik" : "Classic"}</span>
+                            )}
+                          </strong>
+                          <small>
+                            {isTr
+                              ? "Duvar kağıdı vurgusu, öğe yarıçap/opaklık ayarları, cam efekti ve klasik cam temaları"
+                              : "Wallpaper accent, radius/opacity sliders, glass blur & classic materials"}
+                          </small>
+                        </div>
+                        <ChevronDown
+                          size={15}
+                          className={`vstudio-chevron ${advancedStyleOpen ? "is-open" : ""}`}
+                        />
+                      </button>
+
+                      {advancedStyleOpen && (
+                        <div className="vstudio-accordion-body">
+                          <AppearanceElementEditor
+                            settings={settings}
+                            t={t}
+                            onUpdate={onUpdate}
+                          />
+
+                          <div className="vstudio-swatch-grid">
+                            {CLASSIC_PRESETS.map((preset) => {
+                              const selected = settings.theme === preset.id;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  className={`vstudio-swatch-card ${selected ? "is-selected" : ""}`}
+                                  onClick={() => updateField("theme", preset.id)}
+                                >
+                                  <span
+                                    className="vstudio-swatch-sample"
+                                    style={{ background: preset.bg, borderColor: preset.border }}
+                                  />
+                                  <span className="vstudio-swatch-meta">
+                                    <strong>{preset.label}</strong>
+                                    <small>{preset.desc}</small>
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="vstudio-row-item is-inset">
+                            <div className="vstudio-row-copy">
+                              <strong>
+                                {isTr ? "Yarı Saydam Cam (Acrylic)" : "Translucent Glass"}
+                                {!compositionEnabled && settings.transparentMode && (
+                                  <span className="vstudio-warn-badge">Fallback</span>
+                                )}
+                              </strong>
+                              <small>
+                                {isTr
+                                  ? "Dock arkasında donanım hızlandırmalı buzlu cam"
+                                  : "Hardware compositor acrylic translucency behind dock chrome"}
+                              </small>
+                            </div>
+                            <ToggleSwitch
+                              checked={settings.transparentMode}
+                              onChange={(v) => updateField("transparentMode", v)}
+                              ariaLabel="Translucent Glass"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {/* ==================== 3. WIDGETS & KITS ==================== */}
                 {category === "widgets" && (
                   <>
+                    <KitSelectorBar
+                      settings={settings}
+                      isTurkish={isTr}
+                      onUpdate={onUpdate}
+                    />
+
                     <div className="vstudio-section">
                       <div className="vstudio-section-head">
                         <span className="vstudio-group-label">
@@ -2524,7 +2310,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        AI & Developer Modules
+                        {isTr ? "AI & Geliştirici Modülleri" : "AI & Developer Modules"}
                       </span>
                       <div className="vstudio-widget-grid">
                         {devWidgets.map((w) => {
@@ -2533,16 +2319,16 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           return (
                             <div
                               key={w.id}
-                              className={`vstudio-widget-card ${
-                                enabled ? "is-selected" : ""
-                              } ${!allowed ? "is-kit-dim" : ""}`}
+                              className={`vstudio-widget-card ${enabled ? "is-selected" : ""} ${!allowed ? "is-kit-dim" : ""}`}
                             >
                               <div className="vstudio-row-copy">
                                 <strong>{w.label}</strong>
                                 <small>{w.description}</small>
                                 {!allowed && (
                                   <span className="vstudio-kit-filtered-note">
-                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit (switch to Builder or Hybrid)
+                                    {isTr
+                                      ? `${getWorkspaceKitMeta(settings.activeKit).label} kitinde gizli`
+                                      : `Hidden in ${getWorkspaceKitMeta(settings.activeKit).label} kit`}
                                   </span>
                                 )}
                               </div>
@@ -2559,25 +2345,25 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Industrial & Gaming Kit Modules
+                        {isTr ? "Sistem & Üretkenlik" : "System & Productivity"}
                       </span>
                       <div className="vstudio-widget-grid">
-                        {kitWidgets.map((w) => {
+                        {[...sysWidgets, ...kitWidgets].map((w) => {
                           const enabled = settings.enabledWidgets.includes(w.id);
                           const allowed = isWidgetAllowedInKit(w.id, settings.activeKit);
                           return (
                             <div
                               key={w.id}
-                              className={`vstudio-widget-card ${
-                                enabled ? "is-selected" : ""
-                              } ${!allowed ? "is-kit-dim" : ""}`}
+                              className={`vstudio-widget-card ${enabled ? "is-selected" : ""} ${!allowed ? "is-kit-dim" : ""}`}
                             >
                               <div className="vstudio-row-copy">
                                 <strong>{w.label}</strong>
                                 <small>{w.description}</small>
                                 {!allowed && (
                                   <span className="vstudio-kit-filtered-note">
-                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit (switch kit or use Hybrid)
+                                    {isTr
+                                      ? `${getWorkspaceKitMeta(settings.activeKit).label} kitinde gizli`
+                                      : `Hidden in ${getWorkspaceKitMeta(settings.activeKit).label} kit`}
                                   </span>
                                 )}
                               </div>
@@ -2591,43 +2377,6 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         })}
                       </div>
                     </div>
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        System & Productivity
-                      </span>
-                      <div className="vstudio-widget-grid">
-                        {sysWidgets.map((w) => {
-                          const enabled = settings.enabledWidgets.includes(w.id);
-                          const allowed = isWidgetAllowedInKit(w.id, settings.activeKit);
-                          return (
-                            <div
-                              key={w.id}
-                              className={`vstudio-widget-card ${
-                                enabled ? "is-selected" : ""
-                              } ${!allowed ? "is-kit-dim" : ""}`}
-                            >
-                              <div className="vstudio-row-copy">
-                                <strong>{w.label}</strong>
-                                <small>{w.description}</small>
-                                {!allowed && (
-                                  <span className="vstudio-kit-filtered-note">
-                                    Hidden in {getWorkspaceKitMeta(settings.activeKit).label} kit
-                                  </span>
-                                )}
-                              </div>
-                              <ToggleSwitch
-                                checked={enabled}
-                                onChange={() => toggleWidget(w.id)}
-                                ariaLabel={w.label}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <DockPluginsManager isTurkish={appLang === "tr"} />
 
                     <div className="vstudio-accordion">
                       <button
@@ -2636,25 +2385,27 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         onClick={() => setFeedsOpen((v) => !v)}
                       >
                         <div className="vstudio-acc-copy">
-                          <strong>Widget Feeds & Locations</strong>
+                          <strong>{isTr ? "Özel Eklentiler & Veri Kaynakları" : "Custom Plugins & Data Feeds"}</strong>
                           <small>
-                            Weather city & GitHub account handle for feed widgets
+                            {isTr
+                              ? "Özel Dock eklentileri, Hava Durumu şehri ve GitHub kullanıcı adı"
+                              : "Custom Dock plugins, Weather city & GitHub account handle"}
                           </small>
                         </div>
                         <ChevronDown
                           size={15}
-                          className={`vstudio-chevron ${
-                            feedsOpen ? "is-open" : ""
-                          }`}
+                          className={`vstudio-chevron ${feedsOpen ? "is-open" : ""}`}
                         />
                       </button>
 
                       {feedsOpen && (
                         <div className="vstudio-accordion-body">
+                          <DockPluginsManager isTurkish={isTr} />
+
                           <div className="vstudio-path-row">
                             <div className="vstudio-row-copy">
-                              <strong>Weather City</strong>
-                              <small>Location used by Open-Meteo telemetry</small>
+                              <strong>{isTr ? "Hava Durumu Şehri" : "Weather City"}</strong>
+                              <small>{isTr ? "Open-Meteo konumu" : "Location used by Open-Meteo"}</small>
                             </div>
                             <div className="vstudio-path-ctrls">
                               <input
@@ -2664,26 +2415,23 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                                 placeholder="Istanbul"
                                 onChange={(e) => setCityDraft(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter")
-                                    updateField("weatherCity", cityDraft);
+                                  if (e.key === "Enter") updateField("weatherCity", cityDraft);
                                 }}
                               />
                               <button
                                 type="button"
                                 className="vstudio-action-btn"
-                                onClick={() =>
-                                  updateField("weatherCity", cityDraft)
-                                }
+                                onClick={() => updateField("weatherCity", cityDraft)}
                               >
-                                <Check size={12} /> Save
+                                <Check size={12} /> {isTr ? "Kaydet" : "Save"}
                               </button>
                             </div>
                           </div>
 
                           <div className="vstudio-path-row">
                             <div className="vstudio-row-copy">
-                              <strong>GitHub Username</strong>
-                              <small>Account handle polled by GitHub Activity</small>
+                              <strong>{isTr ? "GitHub Kullanıcı Adı" : "GitHub Username"}</strong>
+                              <small>{isTr ? "GitHub etkinliği için kullanıcı" : "Account handle polled by GitHub Activity"}</small>
                             </div>
                             <div className="vstudio-path-ctrls">
                               <input
@@ -2693,18 +2441,15 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                                 placeholder="octocat"
                                 onChange={(e) => setGithubDraft(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter")
-                                    updateField("githubUsername", githubDraft);
+                                  if (e.key === "Enter") updateField("githubUsername", githubDraft);
                                 }}
                               />
                               <button
                                 type="button"
                                 className="vstudio-action-btn"
-                                onClick={() =>
-                                  updateField("githubUsername", githubDraft)
-                                }
+                                onClick={() => updateField("githubUsername", githubDraft)}
                               >
-                                <Check size={12} /> Save
+                                <Check size={12} /> {isTr ? "Kaydet" : "Save"}
                               </button>
                             </div>
                           </div>
@@ -2714,24 +2459,27 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   </>
                 )}
 
-                {category === "dev" && (
+                {/* ==================== 4. AI & CONNECT ==================== */}
+                {category === "ai" && aiSub === "models" && <LocalAiSettingsTab />}
+
+                {category === "ai" && aiSub === "workspace" && (
                   <>
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Agent Center Edge Panel
+                        {isTr ? "Agent Center Kenar Paneli" : "Agent Center Edge Panel"}
                       </span>
                       <div className="vstudio-card-grid-2">
                         {(
                           [
                             {
                               id: "left",
-                              title: "Left Screen Edge",
-                              sub: "Slide Agent Center from the left border",
+                              title: isTr ? "Sol Kenar" : "Left Screen Edge",
+                              sub: isTr ? "Agent Center soldan açılsın" : "Slide Agent Center from left border",
                             },
                             {
                               id: "right",
-                              title: "Right Screen Edge",
-                              sub: "Slide Agent Center from the right border",
+                              title: isTr ? "Sağ Kenar" : "Right Screen Edge",
+                              sub: isTr ? "Agent Center sağdan açılsın" : "Slide Agent Center from right border",
                             },
                           ] as const
                         ).map((side) => {
@@ -2740,12 +2488,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             <button
                               key={side.id}
                               type="button"
-                              className={`vstudio-visual-card ${
-                                selected ? "is-selected" : ""
-                              }`}
-                              onClick={() =>
-                                updateField("edgePanelSide", side.id)
-                              }
+                              className={`vstudio-visual-card ${selected ? "is-selected" : ""}`}
+                              onClick={() => updateField("edgePanelSide", side.id)}
                             >
                               {renderEdgeSideSvg(side.id, selected)}
                               <strong>{side.title}</strong>
@@ -2757,9 +2501,11 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                       <div className="vstudio-row-item is-standalone">
                         <div className="vstudio-row-copy">
-                          <strong>Keep Edge Panel Always on Top</strong>
+                          <strong>{isTr ? "Kenar Panelini Her Zaman Üstte Tut" : "Keep Edge Panel Always on Top"}</strong>
                           <small>
-                            Pin Agent Center above IDE and terminal windows while monitoring
+                            {isTr
+                              ? "Agent Center'ı IDE ve terminal pencerelerinin üzerinde sabitle"
+                              : "Pin Agent Center above IDE and terminal windows"}
                           </small>
                         </div>
                         <ToggleSwitch
@@ -2772,29 +2518,21 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Deep Vibe Flow Defaults
+                        {isTr ? "Deep Vibe & Takip Yolları" : "Deep Vibe & Tracked Paths"}
                       </span>
                       <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Focus Session Duration</strong>
-                            <small>
-                              Default sprint timer preset when Deep Vibe starts
-                            </small>
+                            <strong>{isTr ? "Odak Süresi" : "Focus Session Duration"}</strong>
+                            <small>{isTr ? "Deep Vibe varsayılan sprint süresi" : "Default sprint timer preset"}</small>
                           </div>
                           <div className="vstudio-inline-ctrls">
                             {([25, 50, 90] as const).map((mins) => (
                               <button
                                 key={mins}
                                 type="button"
-                                className={`vstudio-choice-pill ${
-                                  settings.vibePresetMinutes === mins
-                                    ? "is-selected"
-                                    : ""
-                                }`}
-                                onClick={() =>
-                                  updateField("vibePresetMinutes", mins)
-                                }
+                                className={`vstudio-choice-pill ${settings.vibePresetMinutes === mins ? "is-selected" : ""}`}
+                                onClick={() => updateField("vibePresetMinutes", mins)}
                               >
                                 {mins}m
                               </button>
@@ -2804,42 +2542,30 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Minimize Distractions on Start</strong>
-                            <small>
-                              Hide unrelated chat/browser windows automatically on Vibe entry
-                            </small>
+                            <strong>{isTr ? "Dikkat Dağıtıcıları Küçült" : "Minimize Distractions on Start"}</strong>
+                            <small>{isTr ? "Deep Vibe başlayınca ilgisiz pencereleri küçült" : "Hide unrelated windows on Vibe entry"}</small>
                           </div>
                           <ToggleSwitch
                             checked={settings.vibeMinimizeDistractions}
-                            onChange={(v) =>
-                              updateField("vibeMinimizeDistractions", v)
-                            }
+                            onChange={(v) => updateField("vibeMinimizeDistractions", v)}
                             ariaLabel="Minimize Distractions on Start"
                           />
                         </div>
-                      </div>
-                    </div>
 
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        Tracked Workspace Paths
-                      </span>
-                      <div className="vstudio-card-group">
                         <div className="vstudio-path-row is-in-group">
                           <div className="vstudio-row-copy">
-                            <strong>Tracked Git Workspace</strong>
-                            <small>Auto-detected from active agents when empty</small>
+                            <strong>{isTr ? "Git Çalışma Alanı" : "Tracked Git Workspace"}</strong>
+                            <small>{isTr ? "Boşsa aktif ajanlardan otomatik algılanır" : "Auto-detected from active agents when empty"}</small>
                           </div>
                           <div className="vstudio-path-ctrls">
                             <input
                               type="text"
                               className="vstudio-input"
-                              placeholder="Auto (latest agent project)"
+                              placeholder="Auto"
                               value={gitRepoDraft}
                               onChange={(e) => setGitRepoDraft(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter")
-                                  updateField("trackedGitRepo", gitRepoDraft);
+                                if (e.key === "Enter") updateField("trackedGitRepo", gitRepoDraft);
                               }}
                             />
                             <button
@@ -2847,35 +2573,32 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               className="vstudio-mini-btn"
                               onClick={() => void handleBrowsePath("folder")}
                             >
-                              <FolderOpen size={12} /> Browse
+                              <FolderOpen size={12} />
                             </button>
                             <button
                               type="button"
                               className="vstudio-action-btn"
-                              onClick={() =>
-                                updateField("trackedGitRepo", gitRepoDraft)
-                              }
+                              onClick={() => updateField("trackedGitRepo", gitRepoDraft)}
                             >
-                              <Check size={12} /> Save
+                              <Check size={12} />
                             </button>
                           </div>
                         </div>
 
                         <div className="vstudio-path-row is-in-group">
                           <div className="vstudio-row-copy">
-                            <strong>Tracked Log File</strong>
-                            <small>Live tailer target (defaults to veliq dock.log)</small>
+                            <strong>{isTr ? "Takip Edilen Log Dosyası" : "Tracked Log File"}</strong>
+                            <small>{isTr ? "Varsayılan: veliq dock.log" : "Defaults to veliq dock.log"}</small>
                           </div>
                           <div className="vstudio-path-ctrls">
                             <input
                               type="text"
                               className="vstudio-input"
-                              placeholder="Auto (veliq dock.log)"
+                              placeholder="Auto"
                               value={logFileDraft}
                               onChange={(e) => setLogFileDraft(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter")
-                                  updateField("trackedLogFile", logFileDraft);
+                                if (e.key === "Enter") updateField("trackedLogFile", logFileDraft);
                               }}
                             />
                             <button
@@ -2883,16 +2606,14 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               className="vstudio-mini-btn"
                               onClick={() => void handleBrowsePath("file")}
                             >
-                              <FileCode2 size={12} /> Browse
+                              <FileCode2 size={12} />
                             </button>
                             <button
                               type="button"
                               className="vstudio-action-btn"
-                              onClick={() =>
-                                updateField("trackedLogFile", logFileDraft)
-                              }
+                              onClick={() => updateField("trackedLogFile", logFileDraft)}
                             >
-                              <Check size={12} /> Save
+                              <Check size={12} />
                             </button>
                           </div>
                         </div>
@@ -2901,19 +2622,17 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   </>
                 )}
 
-                {category === "companion" && (
+                {category === "ai" && aiSub === "companion" && (
                   <>
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Mobile & Tablet Companion Host
+                        {isTr ? "Mobil & Tablet Companion" : "Mobile & Tablet Companion"}
                       </span>
                       <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Enable HTTPS/WSS Companion Host</strong>
-                            <small>
-                              Run embedded TLS companion server for phone & tablet pairing
-                            </small>
+                            <strong>{isTr ? "Companion Sunucusunu Aç" : "Enable HTTPS/WSS Companion Host"}</strong>
+                            <small>{isTr ? "Telefon ve tablet eşleştirme için yerel TLS sunucu" : "Run embedded TLS server for phone & tablet pairing"}</small>
                           </div>
                           <ToggleSwitch
                             checked={settings.companionEnabled}
@@ -2924,58 +2643,32 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Allow Local Wi-Fi / LAN Connections</strong>
-                            <small>
-                              Bind local network interface so nearby devices can connect
-                            </small>
+                            <strong>{isTr ? "Yerel Wi-Fi / LAN Erişimi" : "Allow Local Wi-Fi / LAN Connections"}</strong>
+                            <small>{isTr ? "Aynı ağdaki telefonların bağlanmasına izin ver" : "Bind local network interface for nearby devices"}</small>
                           </div>
                           <ToggleSwitch
                             checked={settings.companionLanAccess}
-                            onChange={(v) =>
-                              updateField("companionLanAccess", v)
-                            }
+                            onChange={(v) => updateField("companionLanAccess", v)}
                             ariaLabel="Allow Local Wi-Fi / LAN Connections"
                           />
                         </div>
 
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Advertise mDNS (_veliq._tcp.local)</strong>
-                            <small>
-                              Enable zero-config discovery on your local wireless network
-                            </small>
-                          </div>
-                          <ToggleSwitch
-                            checked={settings.companionMdnsEnabled}
-                            onChange={(v) =>
-                              updateField("companionMdnsEnabled", v)
-                            }
-                            ariaLabel="Advertise mDNS"
-                          />
-                        </div>
-
-                        <div className="vstudio-row-item">
-                          <div className="vstudio-row-copy">
-                            <strong>Allow Remote Agent Approvals</strong>
-                            <small>
-                              Approve or reject CLI agent tool confirmations from Companion
-                            </small>
+                            <strong>{isTr ? "Telefondan Ajan Onayı" : "Allow Remote Agent Approvals"}</strong>
+                            <small>{isTr ? "CLI/IDE araç izinlerini telefondan onayla veya reddet" : "Approve or reject agent confirmations from phone"}</small>
                           </div>
                           <ToggleSwitch
                             checked={settings.companionAllowRemoteApprovals}
-                            onChange={(v) =>
-                              updateField("companionAllowRemoteApprovals", v)
-                            }
+                            onChange={(v) => updateField("companionAllowRemoteApprovals", v)}
                             ariaLabel="Allow Remote Agent Approvals"
                           />
                         </div>
 
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Offload Dock Widgets when Online</strong>
-                            <small>
-                              Hand desktop widgets off to a paired Companion screen for an ultra-clean dock
-                            </small>
+                            <strong>{isTr ? "Bağlıyken Widget'ları Telefona Aktar" : "Offload Dock Widgets when Online"}</strong>
+                            <small>{isTr ? "Companion açıkken Dock'u sade tut" : "Hand desktop widgets off to paired Companion screen"}</small>
                           </div>
                           <ToggleSwitch
                             checked={Boolean(settings.companionOffload)}
@@ -2986,51 +2679,227 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       </div>
                     </div>
 
+                    <div className="vstudio-accordion">
+                      <button
+                        type="button"
+                        className="vstudio-accordion-head"
+                        onClick={() => setCompanionAdvOpen((v) => !v)}
+                      >
+                        <div className="vstudio-acc-copy">
+                          <strong>{isTr ? "Gelişmiş Ağ (mDNS & Port)" : "Advanced Network (mDNS & Port)"}</strong>
+                          <small>{isTr ? "Zero-config keşif ve özel port" : "mDNS advertisement & custom server port"}</small>
+                        </div>
+                        <ChevronDown
+                          size={15}
+                          className={`vstudio-chevron ${companionAdvOpen ? "is-open" : ""}`}
+                        />
+                      </button>
+
+                      {companionAdvOpen && (
+                        <div className="vstudio-accordion-body">
+                          <div className="vstudio-row-item is-inset">
+                            <div className="vstudio-row-copy">
+                              <strong>Advertise mDNS (_veliq._tcp.local)</strong>
+                              <small>{isTr ? "Yerel Wi-Fi'da otomatik keşif" : "Enable zero-config discovery on local network"}</small>
+                            </div>
+                            <ToggleSwitch
+                              checked={settings.companionMdnsEnabled}
+                              onChange={(v) => updateField("companionMdnsEnabled", v)}
+                              ariaLabel="Advertise mDNS"
+                            />
+                          </div>
+
+                          <div className="vstudio-row-item is-inset">
+                            <div className="vstudio-row-copy">
+                              <strong>{isTr ? "Companion Portu" : "Companion Server Port"}</strong>
+                              <small>1024 – 65535</small>
+                            </div>
+                            <div className="vstudio-inline-ctrls">
+                              <input
+                                type="number"
+                                min={1024}
+                                max={65535}
+                                className="vstudio-input is-narrow"
+                                value={portDraft}
+                                onChange={(e) => setPortDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") savePort();
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="vstudio-action-btn"
+                                onClick={savePort}
+                              >
+                                <Check size={12} /> {isTr ? "Uygula" : "Apply"}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {/* ==================== 5. SYSTEM ==================== */}
+                {category === "system" && systemSub === "about" && (
+                  <>
                     <div className="vstudio-section">
-                      <span className="vstudio-group-label">Network Port</span>
-                      <div className="vstudio-row-item is-standalone">
-                        <div className="vstudio-row-copy">
-                          <strong>Companion Server Port</strong>
-                          <small>Valid range: 1024 – 65535 (default 47221)</small>
+                      <div className="vstudio-brand-card">
+                        <div className="vstudio-brand-copy">
+                          <strong>veliq v0.3.7</strong>
+                          <small>Windows Dock &amp; Local AI Workspace</small>
                         </div>
                         <div className="vstudio-inline-ctrls">
-                          <input
-                            type="number"
-                            min={1024}
-                            max={65535}
-                            className="vstudio-input is-narrow"
-                            value={portDraft}
-                            onChange={(e) => setPortDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") savePort();
-                            }}
-                          />
+                          <span
+                            className={`vstudio-status-chip ${compositionEnabled ? "" : "is-warn"}`}
+                          >
+                            {compositionEnabled ? "DWM Glass" : "Fallback"}
+                          </span>
                           <button
                             type="button"
                             className="vstudio-action-btn"
-                            onClick={savePort}
+                            onClick={onRefresh}
                           >
-                            <Check size={12} /> Apply
+                            <RefreshCw size={12} />
+                            <span>{isTr ? "Yenile" : "Refresh"}</span>
                           </button>
                         </div>
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">{isTr ? "Güncellemeler" : "App Updates"}</span>
+                      <div className="vstudio-row-item is-tile">
+                        <div className="vstudio-row-copy">
+                          <strong>
+                            {updateState.status === "available"
+                              ? `Update Ready: v${updateState.version}`
+                              : updateState.status === "downloading"
+                              ? `Downloading update${typeof updateState.progress === "number" ? ` (${updateState.progress}%)` : "..."}`
+                              : updateState.status === "latest"
+                              ? (isTr ? "Güncel (v0.3.7)" : "Up to date (v0.3.7)")
+                              : updateState.status === "error"
+                              ? (isTr ? "Güncelleme kontrolü başarısız" : "Update check failed")
+                              : (isTr ? "İmzalı Otomatik Güncellemeler" : "Signed Auto-Updates")}
+                          </strong>
+                          <small>
+                            {updateState.status === "available"
+                              ? updateState.notes || "Click Download & Restart to install."
+                              : updateState.message ||
+                                (isTr
+                                  ? "GitHub Releases üzerinden yeni sürümleri kontrol et."
+                                  : "Verify and install signed updates directly from GitHub Releases.")}
+                          </small>
+                        </div>
+                        <div className="vstudio-inline-ctrls">
+                          {updateState.status === "available" ? (
+                            <button
+                              type="button"
+                              className="vstudio-action-btn is-primary"
+                              onClick={() => void handleInstallUpdate()}
+                            >
+                              <Download size={12} />
+                              <span>{isTr ? "İndir & Yeniden Başlat" : "Download & Restart"}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="vstudio-action-btn"
+                              disabled={updateState.status === "checking" || updateState.status === "downloading"}
+                              onClick={() => void handleCheckUpdates()}
+                            >
+                              <RefreshCw size={12} />
+                              <span>
+                                {updateState.status === "checking"
+                                  ? (isTr ? "Kontrol ediliyor..." : "Checking...")
+                                  : (isTr ? "Güncellemeleri Kontrol Et" : "Check for Updates")}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">
+                        <Keyboard size={12} /> {t("studio.about.shortcuts")}
+                      </span>
+                      <div className="vstudio-card-group">
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">Omni Command Palette</span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + Space</kbd>
+                        </div>
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">AI Agent Center</span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + A</kbd>
+                        </div>
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">Deep Vibe Flow</span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + V</kbd>
+                        </div>
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">Work Layouts</span>
+                          <kbd className="vstudio-kbd">Ctrl + Alt + L</kbd>
+                        </div>
+                        <div className="vstudio-row-item">
+                          <span className="vstudio-shortcut-desc">{isTr ? "Pencereyi Kapat" : "Close Panel"}</span>
+                          <kbd className="vstudio-kbd">Esc</kbd>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <span className="vstudio-group-label">
+                        {isTr ? `Algılanan Ekranlar (${monitors.length})` : `Detected Displays (${monitors.length})`}
+                      </span>
+                      <div className="vstudio-widget-grid">
+                        {monitors.map((m) => (
+                          <div key={m.index} className="vstudio-row-item is-tile">
+                            <div className="vstudio-row-copy">
+                              <strong>{m.isPrimary ? "Primary" : `Display ${m.index + 1}`}</strong>
+                              <small>{m.width}×{m.height} · {Math.round(m.scaleFactor * 100)}% ({m.dpi} DPI)</small>
+                            </div>
+                            <Monitor size={15} className="vstudio-dim-icon" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="vstudio-section">
+                      <div className="vstudio-danger-row">
+                        <div className="vstudio-row-copy">
+                          <strong>{isTr ? "veliq.'ten Çık" : "Exit veliq."}</strong>
+                          <small>
+                            {isTr
+                              ? "AppBar alanını temiz şekilde bırakır ve arka plan izlemeyi durdurur"
+                              : "Unregisters AppBar workspace cleanly and stops all background watchers"}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="vstudio-quit-btn"
+                          onClick={onQuit}
+                        >
+                          <Power size={13} />
+                          <span>{t("studio.about.quitBtn")}</span>
+                        </button>
                       </div>
                     </div>
                   </>
                 )}
 
-                {category === "backup" && (
+                {category === "system" && systemSub === "backup" && (
                   <>
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Export Configuration
+                        {isTr ? "Dışa & İçe Aktar" : "Export & Import"}
                       </span>
                       <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Backup All Dock Preferences</strong>
-                            <small>
-                              Save theme, widgets, monitor layout, Dev & Companion flags to portable JSON
-                            </small>
+                            <strong>{isTr ? "Ayarları Yedekle (JSON)" : "Backup All Preferences"}</strong>
+                            <small>{isTr ? "Tema, widget, monitör ve AI ayarlarını JSON olarak indir" : "Save all settings to portable JSON"}</small>
                           </div>
                           <div className="vstudio-inline-ctrls">
                             <button
@@ -3039,7 +2908,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               onClick={handleExportDownload}
                             >
                               <Download size={12} />
-                              <span>Download JSON</span>
+                              <span>{isTr ? "İndir" : "Download"}</span>
                             </button>
                             <button
                               type="button"
@@ -3047,24 +2916,15 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               onClick={() => void handleCopyJson()}
                             >
                               <ClipboardCopy size={12} />
-                              <span>Copy JSON</span>
+                              <span>{isTr ? "Kopyala" : "Copy"}</span>
                             </button>
                           </div>
                         </div>
-                      </div>
-                    </div>
 
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        Restore & Import
-                      </span>
-                      <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Import Configuration JSON</strong>
-                            <small>
-                              Applies saved appearance & module settings while keeping verified pinned apps safe
-                            </small>
+                            <strong>{isTr ? "JSON Yedeği Geri Yükle" : "Import Configuration JSON"}</strong>
+                            <small>{isTr ? "Sabit uygulamalar korunarak kayıtlı ayarlar uygulanır" : "Applies saved settings while keeping pins safe"}</small>
                           </div>
                           <div className="vstudio-inline-ctrls">
                             <input
@@ -3080,14 +2940,14 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               onClick={() => fileInputRef.current?.click()}
                             >
                               <Upload size={12} />
-                              <span>Upload .json</span>
+                              <span>{isTr ? "Dosya Seç" : "Upload .json"}</span>
                             </button>
                             <button
                               type="button"
                               className="vstudio-mini-btn"
                               onClick={() => setPasteOpen((v) => !v)}
                             >
-                              {pasteOpen ? "Hide Editor" : "Paste JSON"}
+                              {pasteOpen ? (isTr ? "Gizle" : "Hide") : (isTr ? "Yapıştır" : "Paste")}
                             </button>
                           </div>
                         </div>
@@ -3099,20 +2959,16 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               rows={5}
                               placeholder='Paste veliq-settings-backup JSON here...'
                               value={importJsonText}
-                              onChange={(e) =>
-                                setImportJsonText(e.target.value)
-                              }
+                              onChange={(e) => setImportJsonText(e.target.value)}
                             />
                             <div className="vstudio-import-actions">
                               <button
                                 type="button"
                                 className="vstudio-action-btn"
                                 disabled={!importJsonText.trim()}
-                                onClick={() =>
-                                  applyImportedJson(importJsonText)
-                                }
+                                onClick={() => applyImportedJson(importJsonText)}
                               >
-                                <Check size={12} /> Apply Imported Settings
+                                <Check size={12} /> {isTr ? "Uygula" : "Apply Imported Settings"}
                               </button>
                             </div>
                           </div>
@@ -3122,15 +2978,13 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                     <div className="vstudio-section">
                       <span className="vstudio-group-label">
-                        Reset to Defaults
+                        {isTr ? "Fabrika Ayarları" : "Reset to Defaults"}
                       </span>
                       <div className="vstudio-card-group">
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Preserve Pinned Apps & Folders</strong>
-                            <small>
-                              Keep your Dock app pins when restoring visual defaults
-                            </small>
+                            <strong>{isTr ? "Sabit Uygulamaları Koru" : "Preserve Pinned Apps & Folders"}</strong>
+                            <small>{isTr ? "Sıfırlarken Dock'taki sabit uygulamalar silinmesin" : "Keep your Dock app pins on reset"}</small>
                           </div>
                           <ToggleSwitch
                             checked={keepPinsOnReset}
@@ -3141,10 +2995,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                         <div className="vstudio-row-item">
                           <div className="vstudio-row-copy">
-                            <strong>Restore Factory Defaults</strong>
-                            <small>
-                              Reset Split Islands architecture, sizing, widgets & companion toggles
-                            </small>
+                            <strong>{isTr ? "Varsayılanlara Sıfırla" : "Restore Factory Defaults"}</strong>
+                            <small>{isTr ? "Tema, boyut ve modülleri başlangıç durumuna döndür" : "Reset theme, sizing & widgets to defaults"}</small>
                           </div>
                           {!confirmReset ? (
                             <button
@@ -3153,7 +3005,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               onClick={() => setConfirmReset(true)}
                             >
                               <RotateCcw size={12} />
-                              <span>Reset Settings</span>
+                              <span>{isTr ? "Sıfırla" : "Reset"}</span>
                             </button>
                           ) : (
                             <div className="vstudio-inline-ctrls">
@@ -3162,14 +3014,14 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                                 className="vstudio-mini-btn is-danger"
                                 onClick={handleResetDefaults}
                               >
-                                Confirm Reset
+                                {isTr ? "Onayla" : "Confirm"}
                               </button>
                               <button
                                 type="button"
                                 className="vstudio-mini-btn"
                                 onClick={() => setConfirmReset(false)}
                               >
-                                Cancel
+                                {isTr ? "Vazgeç" : "Cancel"}
                               </button>
                             </div>
                           )}
@@ -3179,190 +3031,11 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                     {backupNotice && (
                       <div
-                        className={`vstudio-notice ${
-                          backupNotice.kind === "err" ? "is-err" : "is-ok"
-                        }`}
+                        className={`vstudio-notice ${backupNotice.kind === "err" ? "is-err" : "is-ok"}`}
                       >
                         {backupNotice.text}
                       </div>
                     )}
-                  </>
-                )}
-
-                {category === "about" && (
-                  <>
-                    <div className="vstudio-section">
-                      <div className="vstudio-brand-card">
-                        <div className="vstudio-brand-copy">
-                          <strong>veliq v0.2.0</strong>
-                          <small>Windows Dock &amp; Workspace Host</small>
-                        </div>
-                        <div className="vstudio-inline-ctrls">
-                          <span
-                            className={`vstudio-status-chip ${
-                              compositionEnabled ? "" : "is-warn"
-                            }`}
-                          >
-                            {compositionEnabled
-                              ? "DWM Acrylic Ready"
-                              : "Composition Fallback"}
-                          </span>
-                          <button
-                            type="button"
-                            className="vstudio-action-btn"
-                            onClick={onRefresh}
-                          >
-                            <RefreshCw size={12} />
-                            <span>Refresh State</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">App Updates</span>
-                      <div className="vstudio-row-item is-tile">
-                        <div className="vstudio-row-copy">
-                          <strong>
-                            {updateState.status === "available"
-                              ? `Update Ready: v${updateState.version}`
-                              : updateState.status === "downloading"
-                              ? `Downloading update${
-                                  typeof updateState.progress === "number"
-                                    ? ` (${updateState.progress}%)`
-                                    : "..."
-                                }`
-                              : updateState.status === "latest"
-                              ? "Up to date (v0.2.0)"
-                              : updateState.status === "error"
-                              ? "Update check failed"
-                              : "Signed Auto-Updates (veliq-releases)"}
-                          </strong>
-                          <small>
-                            {updateState.status === "available"
-                              ? updateState.notes || "Click Download & Restart to install."
-                              : updateState.message ||
-                                "Verify and install signed updates directly from GitHub Releases."}
-                          </small>
-                        </div>
-                        <div className="vstudio-inline-ctrls">
-                          {updateState.status === "available" ? (
-                            <button
-                              type="button"
-                              className="vstudio-action-btn is-primary"
-                              onClick={() => void handleInstallUpdate()}
-                            >
-                              <Download size={12} />
-                              <span>Download &amp; Restart</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="vstudio-action-btn"
-                              disabled={
-                                updateState.status === "checking" ||
-                                updateState.status === "downloading"
-                              }
-                              onClick={() => void handleCheckUpdates()}
-                            >
-                              <RefreshCw size={12} />
-                              <span>
-                                {updateState.status === "checking"
-                                  ? "Checking..."
-                                  : "Check for Updates"}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        Detected Displays ({monitors.length})
-                      </span>
-                      <div className="vstudio-widget-grid">
-                        {monitors.map((m) => (
-                          <div key={m.index} className="vstudio-row-item is-tile">
-                            <div className="vstudio-row-copy">
-                              <strong>
-                                {m.isPrimary
-                                  ? "Primary Display"
-                                  : `Display ${m.index + 1}`}
-                              </strong>
-                              <small>
-                                {m.width}×{m.height} · Scale{" "}
-                                {Math.round(m.scaleFactor * 100)}% ({m.dpi} DPI)
-                              </small>
-                            </div>
-                            <Monitor size={15} className="vstudio-dim-icon" />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
-                      <span className="vstudio-group-label">
-                        <Keyboard size={12} /> {t("studio.about.shortcuts")}
-                      </span>
-                      <div className="vstudio-card-group">
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Open Omni Command Palette (Themes, Flows, AI)
-                          </span>
-                          <kbd className="vstudio-kbd">Ctrl + Alt + Space</kbd>
-                        </div>
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Show Master Hotkey Cheat Sheet
-                          </span>
-                          <kbd className="vstudio-kbd">Ctrl + Alt + K</kbd>
-                        </div>
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Toggle AI Agent Center Edge Panel
-                          </span>
-                          <kbd className="vstudio-kbd">Ctrl + Alt + A</kbd>
-                        </div>
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Toggle Deep Vibe Flow Mode
-                          </span>
-                          <kbd className="vstudio-kbd">Ctrl + Alt + V</kbd>
-                        </div>
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Open Spatial Work Layouts Studio
-                          </span>
-                          <kbd className="vstudio-kbd">Ctrl + Alt + L</kbd>
-                        </div>
-                        <div className="vstudio-row-item">
-                          <span className="vstudio-shortcut-desc">
-                            Close Management Studio or Active Popover
-                          </span>
-                          <kbd className="vstudio-kbd">Esc</kbd>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="vstudio-section">
-                      <div className="vstudio-danger-row">
-                        <div className="vstudio-row-copy">
-                          <strong>Exit veliq.</strong>
-                          <small>
-                            Unregisters AppBar workspace cleanly and stops all background watchers
-                          </small>
-                        </div>
-                        <button
-                          type="button"
-                          className="vstudio-quit-btn"
-                          onClick={onQuit}
-                        >
-                          <Power size={13} />
-                          <span>{t("studio.about.quitBtn")}</span>
-                        </button>
-                      </div>
-                    </div>
                   </>
                 )}
               </>

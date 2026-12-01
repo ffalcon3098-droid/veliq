@@ -666,10 +666,10 @@ impl MainThreadDockRuntime {
         let is_settings = input.panel_state.kind == "settings";
         let is_centered_modal = matches!(
             input.panel_state.kind.as_str(),
-            "command-palette" | "cheat-sheet"
+            "settings" | "command-palette" | "cheat-sheet"
         );
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
-            "settings" => (max_panel.min(760.0), max_panel_h.min(500.0)),
+            "settings" => (max_panel.min(860.0), max_panel_h.min(620.0)),
             "command-palette" => (max_panel.min(580.0), max_panel_h.min(460.0)),
             "cheat-sheet" => (max_panel.min(720.0), max_panel_h.min(470.0)),
             "start" if input.panel_state.popover_id.as_deref() == Some("search") => {
@@ -763,7 +763,9 @@ impl MainThreadDockRuntime {
         };
         let phys_h = phys_h.min(max_phys_h);
 
-        let tx = if is_left {
+        let tx = if is_centered_modal {
+            monitor.x + (monitor.width - phys_w as i32) / 2
+        } else if is_left {
             monitor.x + phys_margin + dock_bar_thickness + gap
         } else if is_right {
             (monitor.x + monitor.width - phys_margin - dock_bar_thickness - gap - phys_w as i32)
@@ -794,7 +796,13 @@ impl MainThreadDockRuntime {
             } else {
                 2
             };
-            (monitor.y + (monitor.height - phys_h as i32) / frac).max(monitor.y + pad_y)
+            let centered = (monitor.y + (monitor.height - phys_h as i32) / frac).max(monitor.y + pad_y);
+            if is_settings && !is_vertical && !is_top {
+                let dock_top = anchor_bottom - phys_margin - dock_bar_thickness;
+                centered.min((dock_top - gap - phys_h as i32).max(monitor.y + pad_y))
+            } else {
+                centered
+            }
         } else if is_vertical {
             if tray {
                 dock_box
