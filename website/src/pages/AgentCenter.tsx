@@ -29,7 +29,7 @@ export function AgentCenter() {
             One calm <span>command center.</span>
           </>
         }
-        copy="Streamlined into Vibe, Workspace, and Connect tabs with live dock Approval Ribbons, Dev Port Radar, and local dockctl CLI + MCP integration."
+        copy="Six focused tabs—Pico AI, Notes, Agents, Work, Flows, and Link—with live dock Approval Ribbons, persistent local LLM chat, Dev Port Radar, and local dockctl CLI + MCP integration."
       />
 
       <ScrollReveal>
@@ -39,7 +39,7 @@ export function AgentCenter() {
       <ScrollReveal>
         <section className="section agent-page-show">
           <div className="show-copy">
-            <Eyebrow>VIBE · WORKSPACE · CONNECT</Eyebrow>
+            <Eyebrow>PICO AI · AGENTS · WORK · FLOWS · LINK</Eyebrow>
             <h2>
               Keep the signal.
               <br />
@@ -47,16 +47,16 @@ export function AgentCenter() {
             </h2>
             <div className="agent-flow-cards">
               <div>
-                <b>1. Vibe Tab</b>
-                <p>25/50/90m Deep Vibe focus strip, Ambient Lo-Fi/Rain/Cafe mixer, pending Allow/Deny approvals, and 1-click Prompt Vault.</p>
+                <b>1. Pico AI &amp; Notes</b>
+                <p>Local LLM chat with persistent disk history, document Vault search, and workspace-scoped Notes that survive panel closes mid-stream.</p>
               </div>
               <div>
-                <b>2. Workspace Tab</b>
-                <p>Project To-Do checklist, live Dev Port Radar (open, copy LAN URL, stop server), and 1-click Git WIP checkpoints.</p>
+                <b>2. Agents, Work &amp; Flows</b>
+                <p>Live Allow/Deny approval cards, Deep Vibe sprint timer, Dev Port Radar, Git WIP checkpoints, and local automation Flows.</p>
               </div>
               <div>
-                <b>3. Connect Tab</b>
-                <p>1-click local hook installation for 5 AI coding providers plus QR Mobile Companion pairing controls.</p>
+                <b>3. Link (AI Connect)</b>
+                <p>1-click hooks for 5 AI CLIs, automatic named-pipe bridging for PicoCode &amp; PicoStudio, plus QR Mobile Companion pairing.</p>
               </div>
             </div>
             <Button href="/docs#agents">Read the setup guide</Button>
@@ -106,10 +106,10 @@ export function AgentCenter() {
               <>
                 Built around your
                 <br />
-                <span>5 coding tools.</span>
+                <span>7 coding tools.</span>
               </>
             }
-            copy="VELIQ’s Hook Manager writes safe, reversible local hook entries (with .veliq.bak backups) for each provider installed on your machine."
+            copy="VELIQ’s Hook Manager writes safe, reversible local hooks (with .veliq.bak backups), while PicoCode and PicoStudio auto-connect over the VELIQ named pipe."
           />
           <div className="provider-cards">
             {AI_PROVIDERS.map((a) => (

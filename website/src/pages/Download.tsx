@@ -35,7 +35,7 @@ export function Download() {
           for <span>Windows.</span>
         </h1>
         <p>
-          Version {DOWNLOAD_ARTIFACTS.version} {DOWNLOAD_ARTIFACTS.edition} is ready for Windows 10 &amp; 11 (x64). Includes 4 dock architectures, 3-zone Edit Dock, orbital Macro Ring, 15 widgets, Vibe Agent Center, and LAN Companion.
+          Version {DOWNLOAD_ARTIFACTS.version} ({DOWNLOAD_ARTIFACTS.edition}) is ready for Windows 10 &amp; 11 (x64). Includes 4 dock architectures, 3-zone Edit Dock, orbital Macro Ring, persistent Pico AI chat, 7 AI Connect providers, 15 widgets, centered 5-tab Settings, and LAN Companion.
         </p>
 
         <div className="release-card">

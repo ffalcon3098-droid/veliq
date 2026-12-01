@@ -32,7 +32,7 @@ import type { LucideIcon } from 'lucide-react';
 
 export const NAV_LINKS = [
   { label: 'Features', href: '/features', sub: '4 architectures, Desks & 15 widgets' },
-  { label: 'Agent Center', href: '/agent-center', sub: 'Vibe, Workspace & Connect monitor' },
+  { label: 'Agent Center', href: '/agent-center', sub: 'Pico AI, Agents, Work, Flows & Link' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone UI & QA Canvas' },
   { label: 'Documentation', href: '/docs', sub: 'Shortcuts, dockctl & hook setup' },
   { label: 'Changelog', href: '/changelog', sub: 'v0.3 stability & Pico AI milestones' },
@@ -154,7 +154,7 @@ export const SHOWCASE_TABS: ShowcaseTabSpec[] = [
     id: 'agents',
     label: 'Agent Center',
     title: 'Built for calm vibe coding across every CLI',
-    copy: 'Organized into Vibe, Workspace, and Connect tabs: handle live Allow/Deny approvals on the dock, inspect Dev Port Radar, and run 1-click CLI hooks.',
+    copy: 'Organized into Pico AI, Notes, Agents, Work, Flows, and Link tabs: chat with local LLMs, handle live Allow/Deny approvals on the dock, inspect Dev Port Radar, and connect 7 AI coding tools.',
     points: [
       { Icon: Sparkles, name: 'Vibe Tab & Inline Approvals', desc: '25/50/90m Deep Vibe focus strip, Ambient mixer, 1-click prompts & live Allow/Deny ribbon.' },
       { Icon: Network, name: 'Workspace Tab & Port Radar', desc: 'Open localhost ports, copy LAN URLs, stop servers & trigger Git WIP checkpoints cleanly.' },
@@ -434,7 +434,7 @@ export const DOCKCTL_EXAMPLES = [
     cmd: 'dockctl mcp',
     label: 'Stdio MCP server',
     output: `$ dockctl mcp
-{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"veliq-dockctl","version":"0.2.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"veliq-agent-mcp","version":"0.3.7"}}}
 // Exposes local workspace tasks, agent snapshots & approval bridge over stdio`,
   },
   {
@@ -446,21 +446,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.2.0',
-  edition: 'Atelier Edition',
+  version: '0.3.7',
+  edition: 'Pico AI & Atelier Edition',
   exe: {
     label: 'VELIQ for Windows (NSIS Setup)',
-    filename: 'veliq_0.2.0_x64-setup.exe',
-    size: '6.45 MB',
-    url: '/downloads/veliq_0.2.0_x64-setup.exe',
-    sha256: 'e7ceada88391cb8a2ec08f055e828389da69c6bc6a0b606f1fb40bb0141936a3',
+    filename: 'veliq_0.3.7_x64-setup.exe',
+    size: '10.39 MB',
+    url: '/downloads/veliq_0.3.7_x64-setup.exe',
+    sha256: 'db32589163dab169682f313881e74d7b65bede80e0084824bab6ff9bd4208f48',
   },
   msi: {
     label: 'VELIQ for Windows (MSI Installer)',
-    filename: 'veliq_0.2.0_x64_en-US.msi',
-    size: '9.29 MB',
-    url: '/downloads/veliq_0.2.0_x64_en-US.msi',
-    sha256: '622255e83e0b69091a8c4cd23d0f7bff1814eb0ebc9aaf0262a5054a3c8c9d11',
+    filename: 'veliq_0.3.7_x64_en-US.msi',
+    size: '10.52 MB',
+    url: '/downloads/veliq_0.3.7_x64_en-US.msi',
+    sha256: 'aec0e9d0eea2294ae8b0309f7eb6476ddbb5ec5cffe3adbd2bdf4d8b31b3c1c1',
   },
   updaterRepo: 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',
 } as const;

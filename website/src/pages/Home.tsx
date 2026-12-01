@@ -76,7 +76,7 @@ export function Home() {
               <i style={{ background: '#b38961' }} />
             </span>
             <span className="sky-proof-sep" aria-hidden="true" />
-            <span>v0.2 Atelier Edition · Free &amp; Local-First for Windows 10 &amp; 11</span>
+            <span>v0.3.7 · Free &amp; Local-First AI Workspace for Windows 10 &amp; 11</span>
           </div>
           <span className="sky-proof-rule" aria-hidden="true" />
         </div>
@@ -88,12 +88,12 @@ export function Home() {
         </h1>
 
         <p className="sky-masthead-sub">
-          4 native dock architectures, orbital Macro Ring (0–8), inline AI Approval Ribbon, 15 developer widgets, and LAN Companion with QA Canvas—running locally with zero cloud subscription.
+          4 native dock architectures, orbital Macro Ring (0–8), persistent Pico AI chat &amp; Flows, inline AI Approval Ribbon for 7 providers, 15 developer widgets, and LAN Companion—running locally with zero cloud subscription.
         </p>
 
         <div className="sky-masthead-actions">
           <SiteLink href="/download" className="sky-cta-btn is-lg">
-            Get VELIQ v0.2 Free <ArrowRight size={15} aria-hidden="true" />
+            Get VELIQ v0.3.7 Free <ArrowRight size={15} aria-hidden="true" />
           </SiteLink>
           <a href="#workspace-showcase" className="sky-ghost-link">
             Try interactive studio <ArrowUpRight size={14} aria-hidden="true" />
@@ -196,8 +196,8 @@ export function Home() {
                 {tabIdx === 2 && (
                   <div className="sky-float-inner is-iframe">
                     <div className="sky-float-bar">
-                      <b>Agent Center · Vibe / Workspace / Connect</b>
-                      <span>Ports, hooks &amp; dockctl bridge</span>
+                      <b>Agent Center · Pico AI / Agents / Work / Flows / Link</b>
+                      <span>Local LLM chat, 7 AI providers &amp; dockctl bridge</span>
                     </div>
                     <div className="sky-float-frame-wrap">
                       <iframe
@@ -296,9 +296,9 @@ export function Home() {
             <div>
               <span className="swiss-step-num">02</span>
               <Command size={20} className="swiss-step-icon" aria-hidden="true" />
-              <h3>Configure Desks &amp; Hooks</h3>
+              <h3>Configure Desks &amp; AI Connect</h3>
               <p>
-                Record Spatial Desk slots 0–8 and enable 1-click local hooks for Claude Code, Codex CLI, Cursor, Antigravity &amp; Gemini CLI.
+                Record Spatial Desk slots 0–8, enable 1-click hooks for Claude Code, Codex CLI, Cursor, Antigravity &amp; Gemini CLI, and auto-connect PicoCode &amp; PicoStudio over the local pipe.
               </p>
             </div>
             <div>
@@ -337,7 +337,7 @@ export function Home() {
             <details>
               <summary>Which AI coding tools can I connect?</summary>
               <p>
-                VELIQ includes 1-click local hook setup for Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI (plus generic CLI hooks via <code>dockctl emit</code> and an MCP stdio bridge via <code>dockctl mcp</code>).
+                VELIQ connects 7 providers: 1-click local hooks for Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI, plus automatic named-pipe bridging for PicoCode and PicoStudio (alongside <code>dockctl emit</code> and <code>dockctl mcp</code>).
               </p>
             </details>
             <details>
@@ -362,7 +362,7 @@ export function Home() {
         </h2>
         <p>Free · Local-first · Signed Windows 10 &amp; 11 Installer</p>
         <div className="sky-masthead-actions">
-          <Button href="/download">Download VELIQ v0.2</Button>
+          <Button href="/download">Download VELIQ v0.3.7</Button>
           <SiteLink className="sky-ghost-link" href="/docs">
             Read the documentation <ArrowUpRight size={14} aria-hidden="true" />
           </SiteLink>

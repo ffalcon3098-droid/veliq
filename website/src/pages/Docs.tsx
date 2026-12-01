@@ -12,8 +12,8 @@ const DOC_SECTIONS = [
   ],
   [
     'first-launch',
-    'Atelier Studio & Languages',
-    'Click the gear icon on the dock or right-click the bar → Edit Dock to open Management Studio. Switch between English, Turkish, Spanish, and German, choose Parchment, Nocturne, or automatic time-of-day Timeline aesthetic, sample a matching accent color from your Windows wallpaper, and fine-tune per-element radius, opacity, shadow depth, and Reduced Motion.',
+    '5-Tab Centered Settings & Atelier Surfaces',
+    'Click the gear icon on the dock or right-click the bar → Edit Dock to open the centered 5-tab Settings studio (General & Dock, Appearance, Widgets & Kits, AI & Connect, System). Switch between English, Turkish, Spanish, and German, pick Parchment, Nocturne, Aurora Glass, or automatic Timeline surfaces, and expand Advanced accordions only when you need fine-grained tuning.',
   ],
   [
     'dock',
@@ -27,8 +27,8 @@ const DOC_SECTIONS = [
   ],
   [
     'agents',
-    'Vibe-Coder Agent Center & dockctl CLI',
-    'Open Agent Center for three views: Vibe (25/50/90m Deep Vibe sprint, Ambient Lo-Fi/Rain/Cafe soundscape, pending Allow/Deny approvals & Prompt Vault), Workspace (To-Do checklist, live Dev Port Radar & Git WIP checkpoints), and Connect (1-click AI CLI hooks & Mobile Companion). Run dockctl fetch, dockctl status, or dockctl mcp anytime.',
+    'Agent Center, Pico AI & dockctl CLI',
+    'Open Agent Center for six focused views: Pico AI (persistent local LLM chat & document Vault), Notes, Agents (live sessions, Deep Vibe sprint, pending Allow/Deny approvals & Prompt Vault), Work (Dev Port Radar & Git WIP checkpoints), Flows, and Link (1-click hooks for 5 CLIs, auto-connected PicoCode & PicoStudio, plus Mobile Companion). Run dockctl fetch, dockctl status, or dockctl mcp anytime.',
   ],
   [
     'companion',
@@ -80,7 +80,7 @@ const MCP_CONFIG_SAMPLE = `{
 }`;
 
 const VERIFY_INSTALLER_SAMPLE = `irm 'https://veliq.online/install.ps1' -OutFile install.ps1
-(Get-FileHash .\\veliq_0.2.0_x64-setup.exe -Algorithm SHA256).Hash`;
+(Get-FileHash .\\veliq_0.3.7_x64-setup.exe -Algorithm SHA256).Hash`;
 
 export function Docs() {
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export function Docs() {
               <p>{body}</p>
               {id === 'install' && (
                 <SiteLink href="/download" className="arrow-link">
-                  Download v0.2.0 installers <ArrowRight size={15} aria-hidden="true" />
+                  Download v0.3.7 installers <ArrowRight size={15} aria-hidden="true" />
                 </SiteLink>
               )}
               {id === 'dock' && (

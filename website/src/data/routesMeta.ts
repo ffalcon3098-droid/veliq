@@ -23,9 +23,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/agent-center': {
     path: '/agent-center',
-    title: 'Vibe Agent Center — Monitor AI CLIs, Approvals & Dev Ports | VELIQ',
+    title: 'Agent Center — Pico AI, 7 Coding Providers & Dev Ports | VELIQ',
     description:
-      'Streamlined Vibe, Workspace, and Connect tabs with inline Allow/Deny Approval Ribbon, Deep Vibe Focus, Dev Port Radar, and dockctl CLI/MCP integration.',
+      'Six focused tabs (Pico AI, Notes, Agents, Work, Flows, Link) with inline Allow/Deny Approval Ribbon, Deep Vibe Focus, Dev Port Radar, and dockctl CLI/MCP.',
     breadcrumb: 'Agent Center',
   },
   '/companion': {
@@ -37,9 +37,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.2.0 for Windows',
+    title: 'Download VELIQ v0.3.7 for Windows',
     description:
-      'Download the official VELIQ v0.2.0 Windows 10 & 11 installer (.exe and .msi) with SHA-256 verification and signed Tauri v2 auto-updates.',
+      'Download the official VELIQ v0.3.7 Windows 10 & 11 installer (.exe and .msi) with SHA-256 verification and signed Tauri v2 auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {

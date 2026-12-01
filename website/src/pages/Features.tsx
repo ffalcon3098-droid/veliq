@@ -123,12 +123,12 @@ export function Features() {
           <div className="detail-copy">
             <Eyebrow>THE AGENT CENTER</Eyebrow>
             <h2>
-              Vibe, Workspace,
+              Pico AI, Agents, Work,
               <br />
-              and Connect in one panel.
+              Flows, and Link in one panel.
             </h2>
             <p>
-              Follow Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI in one calm surface. Approve permissions inline on the dock and inspect live Dev Port Radar without tab juggling.
+              Chat with local models in Pico AI, track Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, PicoCode, and PicoStudio in one calm surface, approve permissions inline on the dock, and inspect live Dev Port Radar.
             </p>
             <Button href="/agent-center">Explore Agent Center</Button>
           </div>
