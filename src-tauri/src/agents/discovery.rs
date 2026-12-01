@@ -295,6 +295,31 @@ pub fn discover_from_state(
         });
     }
 
+    // 5b. PicoCode / PicoStudio (local agents; window title based)
+    for (key, provider, label) in [
+        ("picostudio", "picostudio", "PicoStudio"),
+        ("picocode", "picocode", "PicoCode"),
+    ] {
+        let win = windows.iter().find(|w| {
+            w.app_key.to_ascii_lowercase().contains(key)
+                || w.title.to_ascii_lowercase().contains(key)
+        });
+        if let Some(w) = win {
+            found.push(DiscoveredSession {
+                id: format!("disc-{provider}-live"),
+                provider: provider.to_string(),
+                workspace_path: default_ws.clone(),
+                status: if w.is_active {
+                    AgentStatus::Working
+                } else {
+                    AgentStatus::Idle
+                },
+                task_title: format!("{label} active"),
+                timestamp: now.clone(),
+            });
+        }
+    }
+
     // 6. Gemini CLI (`gemini.exe`)
     if exe_names.contains("gemini.exe") {
         found.push(DiscoveredSession {

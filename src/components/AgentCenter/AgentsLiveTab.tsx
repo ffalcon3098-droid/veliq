@@ -71,6 +71,10 @@ function providerLabel(provider: string): string {
       return "Codex CLI";
     case "freeforge":
       return "FreeForge";
+    case "picocode":
+      return "PicoCode";
+    case "picostudio":
+      return "PicoStudio";
     default:
       return provider;
   }

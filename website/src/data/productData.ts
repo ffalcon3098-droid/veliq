@@ -35,7 +35,7 @@ export const NAV_LINKS = [
   { label: 'Agent Center', href: '/agent-center', sub: 'Vibe, Workspace & Connect monitor' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone UI & QA Canvas' },
   { label: 'Documentation', href: '/docs', sub: 'Shortcuts, dockctl & hook setup' },
-  { label: 'Changelog', href: '/changelog', sub: 'v0.2 Atelier Edition milestones' },
+  { label: 'Changelog', href: '/changelog', sub: 'v0.3 stability & Pico AI milestones' },
   { label: 'Privacy', href: '/privacy', sub: 'Local-first SQLite & named pipe' },
 ] as const;
 
@@ -45,6 +45,8 @@ export const AI_PROVIDERS = [
   { code: 'CU', name: 'Cursor', tone: 'blue', config: '~/.cursor/hooks.json', approval: false },
   { code: 'AG', name: 'Antigravity', tone: 'orange', config: '~/.gemini/config/hooks.json', approval: false },
   { code: 'GM', name: 'Gemini CLI', tone: 'green', config: '~/.gemini/settings.json', approval: false },
+  { code: 'PC', name: 'PicoCode', tone: 'violet', config: 'auto (VELIQ pipe bridge)', approval: true },
+  { code: 'PS', name: 'PicoStudio', tone: 'cyan', config: 'auto (VELIQ pipe bridge)', approval: true },
 ] as const;
 
 export const INTEGRATION_LOGOS: { name: string; Icon: LucideIcon }[] = [
@@ -156,7 +158,7 @@ export const SHOWCASE_TABS: ShowcaseTabSpec[] = [
     points: [
       { Icon: Sparkles, name: 'Vibe Tab & Inline Approvals', desc: '25/50/90m Deep Vibe focus strip, Ambient mixer, 1-click prompts & live Allow/Deny ribbon.' },
       { Icon: Network, name: 'Workspace Tab & Port Radar', desc: 'Open localhost ports, copy LAN URLs, stop servers & trigger Git WIP checkpoints cleanly.' },
-      { Icon: PlugIconFallback(), name: 'Connect Tab (5 Providers)', desc: '1-click local hooks for Claude Code, Codex CLI, Cursor, Antigravity & Gemini CLI.' },
+      { Icon: PlugIconFallback(), name: 'Connect Tab (7 Providers)', desc: '1-click hooks for Claude Code, Codex CLI, Cursor, Antigravity & Gemini CLI, plus auto-connected PicoCode & PicoStudio.' },
       { Icon: LockKeyhole, name: 'dockctl fetch, emit & MCP', desc: 'Local named-pipe CLI + stdio MCP server for agent events and Atelier terminal cards.' },
     ],
   },

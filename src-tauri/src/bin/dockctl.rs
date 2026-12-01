@@ -181,7 +181,7 @@ fn run_mcp_stdio_server() {
             "initialize" => Some(json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "veliq-agent-mcp", "version": "0.2.0" }
+                "serverInfo": { "name": "veliq-agent-mcp", "version": env!("CARGO_PKG_VERSION") }
             })),
             "notifications/initialized" => None,
             "tools/list" => Some(json!({

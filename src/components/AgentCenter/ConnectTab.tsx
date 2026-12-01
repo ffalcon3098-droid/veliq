@@ -130,6 +130,20 @@ export const ConnectTab: React.FC<ConnectTabProps> = React.memo(({
       <div className="agent-dev-card">
         <div className="agent-session-top">
           <span className="agent-provider-name">
+            <Plug size={13} /> PicoCode &amp; PicoStudio
+          </span>
+          <span className="agent-confidence-tag">Auto</span>
+        </div>
+        <span className="settings-hint">
+          Local agents connect automatically through the VELIQ pipe — approvals
+          appear on the Dock and can be allowed/denied here or from your phone.
+          No hook install needed.
+        </span>
+      </div>
+
+      <div className="agent-dev-card">
+        <div className="agent-session-top">
+          <span className="agent-provider-name">
             <Smartphone size={13} className="widget-accent-cyan" /> Mobile Companion (
             {companionStatus.running ? "Live" : "Off"})
           </span>

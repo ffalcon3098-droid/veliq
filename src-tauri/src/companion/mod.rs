@@ -247,7 +247,7 @@ impl CompanionManager {
                         host_label,
                         lan_ip.as_str(),
                         port,
-                        &[("ver", "0.2.0")][..],
+                        &[("ver", env!("CARGO_PKG_VERSION"))][..],
                     );
                     if let Ok(svc_info) = svc {
                         if daemon.register(svc_info).is_ok() {
