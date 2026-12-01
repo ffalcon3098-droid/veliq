@@ -213,7 +213,8 @@ export function DockShellView({ state, nativeChrome = false }: {
       neededW: number,
       targetH: number,
       keyPrefix: string,
-      asymmetric = false
+      asymmetric = false,
+      maxAllowedW?: number
     ) => {
       const prev = lastSizeRef.current;
       let finalW = neededW;
@@ -232,6 +233,9 @@ export function DockShellView({ state, nativeChrome = false }: {
         } else {
           finalW = Math.ceil((neededW + 32) / 32) * 32;
         }
+      }
+      if (maxAllowedW && finalW > maxAllowedW) {
+        finalW = maxAllowedW;
       }
 
       if (
@@ -335,7 +339,8 @@ export function DockShellView({ state, nativeChrome = false }: {
         neededWindowW,
         scaledBarHeight,
         `pill:${window.devicePixelRatio}`,
-        true
+        true,
+        monitorLogicalW
       );
     };
 

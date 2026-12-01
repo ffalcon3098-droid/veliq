@@ -217,6 +217,7 @@ pub struct MainThreadDockRuntime {
     pub hide_after: HashMap<String, Instant>,
     pub faded_out_labels: HashSet<String>,
     pub last_geometries: HashMap<String, (i32, i32, u32, u32)>,
+    pub geom_drift_retries: HashMap<String, ((i32, i32, u32, u32), u8)>,
     pub last_panel_geom: Option<(i32, i32, u32, u32)>,
     pub last_panel_open: bool,
     pub last_agent_center_geom: Option<(i32, i32, u32, u32)>,
@@ -266,6 +267,7 @@ impl MainThreadDockRuntime {
 
         if orient_changed || layout_changed {
             self.last_geometries.clear();
+            self.geom_drift_retries.clear();
             self.pending_recreate = true;
             self.recreate_attempts = 0;
             self.last_recreate_retry = None;
@@ -399,6 +401,7 @@ impl MainThreadDockRuntime {
                 }
                 let _ = win.close();
                 self.last_geometries.remove(&label);
+                self.geom_drift_retries.remove(&label);
                 self.auto_hidden_by_label.remove(&label);
                 self.last_cursor_near_by_label.remove(&label);
                 self.faded_out_labels.remove(&label);
@@ -521,6 +524,23 @@ impl MainThreadDockRuntime {
                 let _ = window.show();
             }
             self.ensure_dwm_clean(window);
+            // Re-verify physical HWND + WebView2 bounds right after first show in case
+            // ShowWindow triggered a multi-DPI rescale on a secondary monitor.
+            if let (Ok(raw), Some(&(gx, gy, gw, gh))) =
+                (window.hwnd(), self.last_geometries.get(label))
+            {
+                let mut post_wr = RECT::default();
+                let drifted_after_show = unsafe {
+                    GetWindowRect(HWND(raw.0 as *mut _), &mut post_wr).is_ok()
+                        && ((post_wr.left - gx).abs() > 2
+                            || (post_wr.top - gy).abs() > 2
+                            || ((post_wr.right - post_wr.left).max(0) as u32).abs_diff(gw) > 2
+                            || ((post_wr.bottom - post_wr.top).max(0) as u32).abs_diff(gh) > 2)
+                };
+                if drifted_after_show {
+                    set_webview_bounds_clean(window, raw.0 as isize, gx, gy, gw, gh);
+                }
+            }
             let _ = app.emit_to(
                 EventTarget::webview_window(label),
                 "dock-chrome",
@@ -1340,14 +1360,38 @@ impl MainThreadDockRuntime {
             };
             let geom_drifted = actual_geom
                 .map(|a| {
-                    (a.0 - next_geom.0).abs() > 4
-                        || (a.1 - next_geom.1).abs() > 4
-                        || a.2.abs_diff(next_geom.2) > 4
-                        || a.3.abs_diff(next_geom.3) > 4
+                    (a.0 - next_geom.0).abs() > 2
+                        || (a.1 - next_geom.1).abs() > 2
+                        || a.2.abs_diff(next_geom.2) > 2
+                        || a.3.abs_diff(next_geom.3) > 2
                 })
                 .unwrap_or(true);
             let first_apply = !self.last_geometries.contains_key(label);
-            if first_apply || (self.last_geometries.get(label) != Some(&next_geom) && geom_drifted) {
+            let target_changed = self.last_geometries.get(label) != Some(&next_geom);
+            if !geom_drifted {
+                self.geom_drift_retries.remove(label);
+            }
+            let should_apply = if first_apply || target_changed {
+                self.geom_drift_retries.remove(label);
+                true
+            } else if geom_drifted {
+                let entry = self
+                    .geom_drift_retries
+                    .entry(label.to_string())
+                    .or_insert((next_geom, 0));
+                if entry.0 != next_geom {
+                    *entry = (next_geom, 0);
+                }
+                if entry.1 < 3 {
+                    entry.1 += 1;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if should_apply {
                 set_webview_bounds_clean(
                     window,
                     hwnd.0 as isize,
@@ -1385,7 +1429,8 @@ impl MainThreadDockRuntime {
                     cli_h = cr.bottom - cr.top,
                     "Applied dock geometry"
                 );
-                // Store `next_geom` (the target) so minor Win32/DPI rounding deltas never trigger infinite resize loops.
+                // Store `next_geom` (the target) so minor Win32/DPI rounding deltas never trigger infinite resize loops,
+                // while `geom_drifted` with bounded retries ensures cross-DPI/OS drift always self-heals.
                 self.last_geometries.insert(label.to_string(), next_geom);
             }
         }
@@ -1529,15 +1574,15 @@ fn create_agent_center_window(
 }
 
 fn bar_logical_thickness(input: &DockSyncInput) -> f64 {
-    // Match the actual painted bar height (icon_size + 10px slot + 10px padding/borders)
-    // so initial HWND height equals final height and WebView2 stays flush at y = monitor.bottom.
-    if input.settings.theme == "kinetic-shelf" {
-        return (input.settings.icon_size as f64 + 22.0).clamp(52.0, 78.0);
+    // Match the actual painted CSS bar height per theme so initial HWND height equals final
+    // height and the top border / hovered icons are never clipped inside the 6px hover overhang.
+    if input.settings.theme == "split-islands" || input.settings.theme == "kinetic-shelf" {
+        return (input.settings.icon_size as f64 + 28.0).clamp(58.0, 86.0);
     }
     if input.settings.theme == "monolith-hud" {
-        return (input.settings.icon_size as f64 + 16.0).clamp(46.0, 70.0);
+        return (input.settings.icon_size as f64 + 20.0).clamp(50.0, 74.0);
     }
-    (input.settings.icon_size as f64 + 20.0).clamp(52.0, 76.0)
+    (input.settings.icon_size as f64 + 24.0).clamp(54.0, 80.0)
 }
 
 fn hover_overflow_logical(_input: &DockSyncInput) -> f64 {
@@ -1546,6 +1591,18 @@ fn hover_overflow_logical(_input: &DockSyncInput) -> f64 {
 
 fn model_bar_height(input: &DockSyncInput) -> f64 {
     bar_logical_thickness(input)
+}
+
+fn effective_bar_logical_height(input: &DockSyncInput, label: &str) -> f64 {
+    let modeled = model_bar_height(input);
+    let measured = input
+        .content_logical_heights
+        .get(label)
+        .copied()
+        .filter(|&h| (44..=120).contains(&h))
+        .map(|h| h as f64)
+        .unwrap_or(modeled);
+    modeled.max(measured)
 }
 
 fn model_window_span(input: &DockSyncInput) -> f64 {
@@ -1622,9 +1679,11 @@ fn logical_dock_size(
         } else {
             (model_logical_width(input) as f64).clamp(280.0, screen_w - 8.0)
         };
-        // Keep vertical span constant from creation onwards so WebView2's swap-chain height
-        // never desyncs from the HWND and never leaves a wallpaper gap at the bottom edge.
-        (logical_w, model_window_span(input))
+        // Expand vertical span if the rendered bar exceeds the modeled height so top borders
+        // and icon hover lift never clip, while keeping initial height equal to final height
+        // for standard themes.
+        let logical_h = effective_bar_logical_height(input, label) + hover_overflow_logical(input);
+        (logical_w, logical_h)
     }
 }
 
@@ -1635,9 +1694,11 @@ fn dock_phys_size(
     scale: f64,
 ) -> (u32, u32) {
     let (logical_w, logical_h) = logical_dock_size(input, monitor, label, scale);
+    let max_w = monitor.width.max(1) as u32;
+    let max_h = monitor.height.max(1) as u32;
     (
-        (logical_w * scale).round() as u32,
-        (logical_h * scale).round() as u32,
+        ((logical_w * scale).round() as u32).min(max_w),
+        ((logical_h * scale).round() as u32).min(max_h),
     )
 }
 
@@ -1654,14 +1715,15 @@ fn physical_dock_origin_x(
     let pos = input.settings.position.as_str();
     let (phys_width, _) = dock_phys_size(input, monitor, label, scale);
     let phys_margin = dock_phys_margin(input, scale);
+    let max_x = monitor.x + (monitor.width - phys_width as i32).max(0);
     if pos == "left" {
-        monitor.x + phys_margin
+        (monitor.x + phys_margin).clamp(monitor.x, max_x)
     } else if pos == "right" {
-        (monitor.x + monitor.width - phys_width as i32 - phys_margin).max(monitor.x)
+        (monitor.x + monitor.width - phys_width as i32 - phys_margin).clamp(monitor.x, max_x)
     } else if input.settings.layout_style == "full-width" {
         monitor.x
     } else {
-        monitor.x + (monitor.width - phys_width as i32) / 2
+        (monitor.x + (monitor.width - phys_width as i32) / 2).clamp(monitor.x, max_x)
     }
 }
 
@@ -1747,6 +1809,7 @@ fn create_dock_window(
 ) -> Option<WebviewWindow> {
     let scale = monitor.scale_factor.max(1.0);
     let (init_logical_w, init_logical_h) = logical_dock_size(input, monitor, label, scale);
+    let (init_phys_w, init_phys_h) = dock_phys_size(input, monitor, label, scale);
     let init_x = physical_dock_origin_x(input, monitor, label, scale);
     let anchor_bottom = monitor.work_y + monitor.work_height;
     let init_y = physical_dock_origin_y(input, monitor, label, scale, anchor_bottom);
@@ -1777,6 +1840,7 @@ fn create_dock_window(
     {
         Ok(win) => {
             let _ = win.set_position(Position::Physical(PhysicalPosition::new(init_x, init_y)));
+            let _ = win.set_size(Size::Physical(PhysicalSize::new(init_phys_w, init_phys_h)));
             Some(win)
         }
         Err(err) => {
@@ -1881,20 +1945,49 @@ fn set_webview_bounds_clean(
         return;
     }
 
-    // 1) Move + resize atomically in ONE Win32 SetWindowPos call BEFORE querying GetClientRect
-    //    or updating WebView2 Bounds. Avoids 3x intermediate DWM flashes and prevents stale
-    //    multi-DPI WebView2 SetBounds from clipping the right 20% of the dock on 125%+ monitors.
+    // 1) Move + resize atomically via Win32 SetWindowPos BEFORE querying GetClientRect or
+    //    updating WebView2 Bounds. When moving a window across monitors with different DPIs
+    //    (e.g. 100% -> 125%), Windows synchronously dispatches WM_DPICHANGED inside the first
+    //    SetWindowPos and tao rescales the window by the DPI ratio (e.g. 1910x73 -> 2388x91),
+    //    spilling the dock onto the adjacent monitor. Verify GetWindowRect and run a second
+    //    SetWindowPos pass once the HWND is on the target monitor DPI so exact physical bounds lock.
     // SAFETY: `hwnd` belongs to our own `WebviewWindow`.
+    let target_w = w as i32;
+    let target_h = h as i32;
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            x,
-            y,
-            w as i32,
-            h as i32,
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
+        for pass in 0..2 {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                target_w,
+                target_h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            let mut wr = RECT::default();
+            if GetWindowRect(hwnd, &mut wr).is_ok()
+                && wr.left == x
+                && wr.top == y
+                && (wr.right - wr.left) == target_w
+                && (wr.bottom - wr.top) == target_h
+            {
+                break;
+            }
+            if pass == 0 {
+                debug!(
+                    x,
+                    y,
+                    target_w,
+                    target_h,
+                    got_x = wr.left,
+                    got_y = wr.top,
+                    got_w = wr.right - wr.left,
+                    got_h = wr.bottom - wr.top,
+                    "Re-applying SetWindowPos after cross-DPI WM_DPICHANGED rescale"
+                );
+            }
+        }
     }
 
     let mut cr = RECT::default();
@@ -2020,9 +2113,90 @@ mod tests {
         };
         input.content_logical_heights.insert("dock".to_string(), 68);
 
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 53);
-        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 66);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 57);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock-1", 1.25), 71);
         input.settings.bottom_margin = 0;
-        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 53);
+        assert_eq!(reserved_height_px_for_dock(&input, "dock", 1.0), 57);
+    }
+
+    #[test]
+    fn secondary_hidpi_monitor_bounds_never_spill_onto_adjacent_monitor() {
+        let mut input = DockSyncInput {
+            settings: DockSettings {
+                icon_size: 32,
+                theme: "split-islands".to_string(),
+                layout_style: "pill".to_string(),
+                position: "bottom".to_string(),
+                ..DockSettings::default()
+            },
+            panel_state: PanelState::default(),
+            panel_anchor_x: None,
+            panel_anchor_y: None,
+            agent_center_open: false,
+            agent_center_detached: false,
+            agent_center_source_label: String::new(),
+            layout_orbit_open: false,
+            layout_orbit_studio: false,
+            layout_orbit_source_label: String::new(),
+            layout_orbit_anchor_x: 0.0,
+            layout_orbit_anchor_y: 0.0,
+            manually_hidden: false,
+            content_logical_widths: HashMap::new(),
+            content_logical_heights: HashMap::new(),
+            exclude_pid: 0,
+            icon_slots: 10,
+        };
+        input.content_logical_widths.insert("dock-1".to_string(), 1568);
+        input.content_logical_heights.insert("dock-1".to_string(), 60);
+
+        let mut left_125 = monitor(1920, 1080, 1.25);
+        left_125.is_primary = false;
+        left_125.x = -1920;
+        left_125.work_x = -1920;
+
+        let (phys_w, phys_h) = dock_phys_size(&input, &left_125, "dock-1", 1.25);
+        let origin_x = physical_dock_origin_x(&input, &left_125, "dock-1", 1.25);
+
+        assert!(phys_w <= left_125.width as u32);
+        assert!(origin_x >= left_125.x);
+        assert!(origin_x + phys_w as i32 <= left_125.x + left_125.width);
+        // Split-islands at icon_size=32 renders 60px tall -> HWND must include hover headroom (>= 66 logical px -> 83 physical px at 1.25x)
+        assert!(phys_h >= 82);
+    }
+
+    #[test]
+    fn measured_bar_height_expands_window_span_to_prevent_top_clipping() {
+        let mut input = DockSyncInput {
+            settings: DockSettings {
+                icon_size: 32,
+                theme: "split-islands".to_string(),
+                layout_style: "pill".to_string(),
+                position: "bottom".to_string(),
+                ..DockSettings::default()
+            },
+            panel_state: PanelState::default(),
+            panel_anchor_x: None,
+            panel_anchor_y: None,
+            agent_center_open: false,
+            agent_center_detached: false,
+            agent_center_source_label: String::new(),
+            layout_orbit_open: false,
+            layout_orbit_studio: false,
+            layout_orbit_source_label: String::new(),
+            layout_orbit_anchor_x: 0.0,
+            layout_orbit_anchor_y: 0.0,
+            manually_hidden: false,
+            content_logical_widths: HashMap::new(),
+            content_logical_heights: HashMap::new(),
+            exclude_pid: 0,
+            icon_slots: 4,
+        };
+        let fhd = monitor(1920, 1080, 1.0);
+        let (_, base_h) = logical_dock_size(&input, &fhd, "dock", 1.0);
+        assert_eq!(base_h, 66.0);
+
+        input.content_logical_heights.insert("dock".to_string(), 68);
+        let (_, expanded_h) = logical_dock_size(&input, &fhd, "dock", 1.0);
+        assert_eq!(expanded_h, 74.0);
     }
 }

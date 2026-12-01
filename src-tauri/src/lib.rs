@@ -1239,6 +1239,15 @@ pub fn run() {
                         }
                     }
                 }
+                RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::ScaleFactorChanged { .. },
+                    ..
+                } if label == "dock" || (label.starts_with("dock-") && label != "dock-panel") => {
+                    if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                        state.sync_dock_window(app_handle);
+                    }
+                }
                 RunEvent::Exit => {
                     info!("Application exiting, stopping WindowTracker and watchers");
                     cursor_shutdown_exit.store(true, Ordering::SeqCst);
