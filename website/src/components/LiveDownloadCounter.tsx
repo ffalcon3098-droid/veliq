@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-const BASELINE_DOWNLOADS = 24;
+const BASELINE_USERS = 24;
 
 let cachedCount: number | null = null;
 let fetchPromise: Promise<number> | null = null;
@@ -11,20 +11,26 @@ function notifyAll(n: number) {
   listeners.forEach((fn) => fn(n));
 }
 
-async function fetchLiveDownloads(force = false): Promise<number> {
+async function fetchLiveUsers(force = false): Promise<number> {
   if (!force && cachedCount !== null) return cachedCount;
   if (!force && fetchPromise) return fetchPromise;
   fetchPromise = fetch('/api/stats', { headers: { accept: 'application/json' } })
     .then((r) => (r.ok ? r.json() : null))
-    .then((data: { downloads?: unknown } | null) => {
+    .then((data: { users?: unknown; downloads?: unknown } | null) => {
+      const raw =
+        data && typeof data.users === 'number'
+          ? data.users
+          : data && typeof data.downloads === 'number'
+            ? data.downloads
+            : null;
       const val =
-        data && typeof data.downloads === 'number' && Number.isFinite(data.downloads)
-          ? Math.max(BASELINE_DOWNLOADS, Math.floor(data.downloads))
-          : cachedCount ?? BASELINE_DOWNLOADS;
+        raw !== null && Number.isFinite(raw)
+          ? Math.max(BASELINE_USERS, Math.floor(raw))
+          : cachedCount ?? BASELINE_USERS;
       notifyAll(val);
       return val;
     })
-    .catch(() => cachedCount ?? BASELINE_DOWNLOADS)
+    .catch(() => cachedCount ?? BASELINE_USERS)
     .finally(() => {
       fetchPromise = null;
     });
@@ -32,15 +38,15 @@ async function fetchLiveDownloads(force = false): Promise<number> {
 }
 
 export function bumpOptimisticDownload(): void {
-  const next = (cachedCount ?? BASELINE_DOWNLOADS) + 1;
+  const next = (cachedCount ?? BASELINE_USERS) + 1;
   notifyAll(next);
   window.setTimeout(() => {
-    void fetchLiveDownloads(true);
+    void fetchLiveUsers(true);
   }, 2500);
 }
 
 interface LiveDownloadCounterProps {
-  variant?: 'inline' | 'pill';
+  variant?: 'inline' | 'pill' | 'hero';
   suffix?: string;
 }
 
@@ -48,13 +54,13 @@ export const LiveDownloadCounter: React.FC<LiveDownloadCounterProps> = ({
   variant = 'pill',
   suffix,
 }) => {
-  const [target, setTarget] = useState<number>(cachedCount ?? BASELINE_DOWNLOADS);
-  const [display, setDisplay] = useState<number>(cachedCount ?? BASELINE_DOWNLOADS);
-  const prevDisplayRef = useRef<number>(cachedCount ?? BASELINE_DOWNLOADS);
+  const [target, setTarget] = useState<number>(cachedCount ?? BASELINE_USERS);
+  const [display, setDisplay] = useState<number>(cachedCount ?? BASELINE_USERS);
+  const prevDisplayRef = useRef<number>(cachedCount ?? BASELINE_USERS);
 
   useEffect(() => {
     listeners.add(setTarget);
-    void fetchLiveDownloads();
+    void fetchLiveUsers();
     return () => {
       listeners.delete(setTarget);
     };
@@ -99,19 +105,29 @@ export const LiveDownloadCounter: React.FC<LiveDownloadCounterProps> = ({
 
   if (variant === 'inline') {
     return (
-      <span className="live-counter-inline" title="Live verified Windows downloads">
+      <span className="live-counter-inline" title="Active VELIQ Windows users">
         <i className="live-counter-dot" aria-hidden="true" />
         <b className="live-counter-num">{formatted}</b>
-        {suffix ?? ' downloads'}
+        {suffix ?? ' users'}
+      </span>
+    );
+  }
+
+  if (variant === 'hero') {
+    return (
+      <span className="live-counter-hero" title="Active VELIQ Windows users">
+        <i className="live-counter-dot" aria-hidden="true" />
+        <b className="live-counter-num">{formatted}</b>
+        <span>{suffix ?? 'users on Windows'}</span>
       </span>
     );
   }
 
   return (
-    <span className="live-counter-pill" title="Live verified Windows downloads">
+    <span className="live-counter-pill" title="Active VELIQ Windows users">
       <i className="live-counter-dot" aria-hidden="true" />
       <b className="live-counter-num">{formatted}</b>
-      <span>{suffix ?? 'downloads'}</span>
+      <span>{suffix ?? 'users'}</span>
     </span>
   );
 };

@@ -3930,3 +3930,125 @@ button {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* Product-First Above-the-Fold Landing Hero */
+.hero-top-shell {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(246, 241, 231, 0.88);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 14px;
+}
+
+.sky-masthead.is-product-hero {
+  padding-top: clamp(32px, 4.5vw, 54px);
+  padding-bottom: clamp(24px, 3vw, 40px);
+}
+
+.sky-masthead.is-product-hero h1 span {
+  color: var(--accent);
+  font-style: italic;
+}
+
+.hero-trust-strip {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.hero-trust-strip > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.live-counter-hero {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(63, 125, 88, 0.12);
+  border: 1px solid rgba(63, 125, 88, 0.3);
+  color: #26593a;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.hero-product-stage {
+  width: min(1040px, 100%);
+  margin: 28px auto 0;
+  border-radius: 12px;
+  border: 1px solid var(--rule-strong);
+  background: linear-gradient(180deg, #1b192b 0%, #12101d 100%);
+  box-shadow:
+    0 24px 56px rgba(41, 38, 56, 0.16),
+    0 4px 14px rgba(41, 38, 56, 0.08);
+  overflow: hidden;
+  text-align: left;
+}
+
+.hero-product-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: rgba(246, 241, 231, 0.78);
+}
+
+.hero-product-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hero-product-dots i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  display: block;
+}
+
+.hero-stage-try {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(196, 181, 253, 0.35);
+  color: #f5f3ff;
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background-color 140ms ease;
+}
+
+.hero-stage-try:hover {
+  background: rgba(139, 92, 246, 0.36);
+}
+
+.hero-product-media {
+  position: relative;
+  background: radial-gradient(circle at 50% 0%, rgba(124, 107, 156, 0.24) 0%, transparent 65%);
+}
+
+.hero-product-media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 460px;
+  object-fit: cover;
+  object-position: center bottom;
+}

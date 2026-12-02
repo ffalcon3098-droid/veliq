@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
+  CheckCircle2,
   Command,
   Focus,
   Layers3,
@@ -25,48 +26,15 @@ import { WorkLayoutsCard } from '../components/WorkLayoutsCard';
 
 export function Home() {
   const [tabIdx, setTabIdx] = useState(0);
-  const heroImgRef = useRef<HTMLImageElement | null>(null);
   const activeTab = SHOWCASE_TABS[tabIdx];
-
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let rafId = 0;
-    const updateParallax = () => {
-      rafId = 0;
-      const img = heroImgRef.current;
-      if (!img) return;
-      const offset = Math.min(28, Math.max(0, window.scrollY * 0.08));
-      img.style.transform = `translate3d(0, ${offset}px, 0) scale(1.03)`;
-    };
-    const onScroll = () => {
-      if (!rafId) rafId = window.requestAnimationFrame(updateParallax);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', onScroll);
-    };
-  }, []);
 
   return (
     <Shell isHome>
-      <section className="sky-hero-section">
-        <div className="sky-hero-frame">
-          <img
-            ref={heroImgRef}
-            src="/hero-sky-collage.webp"
-            alt="Surrealist sky cloud collage with Renaissance detail peering through torn cloud paper"
-            className="sky-hero-img"
-            width="1320"
-            height="465"
-            decoding="async"
-            {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>)}
-          />
-          <SkyTopbar />
-        </div>
-      </section>
+      <header className="hero-top-shell">
+        <SkyTopbar />
+      </header>
 
-      <section className="sky-masthead">
+      <section className="sky-masthead is-product-hero">
         <div className="sky-proof-row">
           <span className="sky-proof-rule" aria-hidden="true" />
           <div className="sky-proof-pill">
@@ -79,28 +47,65 @@ export function Home() {
             <span className="sky-proof-sep" aria-hidden="true" />
             <span>v0.3.7 · Free &amp; Local-First for Windows 10 &amp; 11</span>
             <span className="sky-proof-sep" aria-hidden="true" />
-            <LiveDownloadCounter variant="inline" suffix=" builders" />
+            <LiveDownloadCounter variant="inline" suffix=" users" />
           </div>
           <span className="sky-proof-rule" aria-hidden="true" />
         </div>
 
         <h1>
-          All-in-One Workspace
+          Your Windows Dock &amp;
           <br />
-          for Windows Builders
+          Local AI <span>Command Center</span>
         </h1>
 
         <p className="sky-masthead-sub">
-          4 native dock architectures, orbital Macro Ring (0–8), persistent Pico AI chat &amp; Flows, inline AI Approval Ribbon for 7 providers, 15 developer widgets, and LAN Companion—running locally with zero cloud subscription.
+          Replace the default taskbar with a fast native dock. Chat with local LLMs in Pico AI, approve tool calls from 7 coding agents inline, and run 15 developer widgets—100% free with zero cloud account.
         </p>
 
         <div className="sky-masthead-actions">
           <SiteLink href="/download" className="sky-cta-btn is-lg">
-            Get VELIQ v0.3.7 Free <ArrowRight size={15} aria-hidden="true" />
+            Download Free for Windows <ArrowRight size={15} aria-hidden="true" />
           </SiteLink>
           <a href="#workspace-showcase" className="sky-ghost-link">
-            Try interactive studio <ArrowUpRight size={14} aria-hidden="true" />
+            Try interactive dock <ArrowUpRight size={14} aria-hidden="true" />
           </a>
+        </div>
+
+        <div className="hero-trust-strip">
+          <LiveDownloadCounter variant="hero" suffix="users on Windows" />
+          <span>
+            <CheckCircle2 size={13} aria-hidden="true" /> 10.4 MB installer
+          </span>
+          <span>
+            <CheckCircle2 size={13} aria-hidden="true" /> No login or subscription
+          </span>
+          <span>
+            <CheckCircle2 size={13} aria-hidden="true" /> Crash-safe taskbar recovery
+          </span>
+        </div>
+
+        <div className="hero-product-stage">
+          <div className="hero-product-bar">
+            <div className="hero-product-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+            <span>VELIQ v0.3.7 · Native Windows AppBar Dock + Agent Center</span>
+            <a href="#workspace-showcase" className="hero-stage-try">
+              Interactive demo <ArrowUpRight size={12} aria-hidden="true" />
+            </a>
+          </div>
+          <div className="hero-product-media">
+            <img
+              src="/veliq-dock-capture.png"
+              alt="VELIQ native Windows dock with live developer widgets, AI approval ribbon, and Agent Center"
+              width="1200"
+              height="630"
+              decoding="async"
+              {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>)}
+            />
+          </div>
         </div>
       </section>
 
