@@ -3886,3 +3886,47 @@ button {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Live Download Counter */
+.live-counter-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: inherit;
+}
+
+.live-counter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(63, 125, 88, 0.11);
+  border: 1px solid rgba(63, 125, 88, 0.28);
+  color: #2c6242;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.live-counter-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.live-counter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #3f7d58;
+  box-shadow: 0 0 0 3px rgba(63, 125, 88, 0.18);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.release-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

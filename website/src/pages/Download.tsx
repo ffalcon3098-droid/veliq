@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Check, CheckCircle2, Copy, Monitor, RefreshCw, Shield, Terminal } from 'lucide-react';
 import { DOWNLOAD_ARTIFACTS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
+import { bumpOptimisticDownload, LiveDownloadCounter } from '../components/LiveDownloadCounter';
 import { Eyebrow, SiteLink } from '../components/SiteLink';
 
 export function Download() {
@@ -43,7 +44,10 @@ export function Download() {
             <span className="beta-pill is-live">
               <i /> v{DOWNLOAD_ARTIFACTS.version} · READY FOR WINDOWS
             </span>
-            <span>Windows 10 / 11 · x64</span>
+            <div className="release-top-right">
+              <LiveDownloadCounter variant="pill" />
+              <span>Windows 10 / 11 · x64</span>
+            </div>
           </div>
 
           <div className="release-line">
@@ -62,6 +66,7 @@ export function Download() {
               className="button"
               href={DOWNLOAD_ARTIFACTS.exe.url}
               download={DOWNLOAD_ARTIFACTS.exe.filename}
+              onClick={() => bumpOptimisticDownload()}
             >
               Download .exe ({DOWNLOAD_ARTIFACTS.exe.size}) <ArrowDownToLine size={15} aria-hidden="true" />
             </a>
@@ -83,6 +88,7 @@ export function Download() {
               className="sky-ghost-link"
               href={DOWNLOAD_ARTIFACTS.msi.url}
               download={DOWNLOAD_ARTIFACTS.msi.filename}
+              onClick={() => bumpOptimisticDownload()}
             >
               Download .msi ({DOWNLOAD_ARTIFACTS.msi.size}) <ArrowDownToLine size={14} aria-hidden="true" />
             </a>

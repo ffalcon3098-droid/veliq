@@ -17,6 +17,7 @@ import { ApprovalRibbonDemo } from '../components/ApprovalRibbonDemo';
 import { ArchitectureShowcase } from '../components/ArchitectureShowcase';
 import { BentoWidgets } from '../components/BentoWidgets';
 import { Shell, SkyTopbar } from '../components/LayoutShell';
+import { LiveDownloadCounter } from '../components/LiveDownloadCounter';
 import { ScrollReveal } from '../components/ScrollReveal';
 import { Button, Eyebrow, SectionTitle, SiteLink } from '../components/SiteLink';
 import { TrustArchitectureBand } from '../components/TrustArchitectureBand';
@@ -76,7 +77,9 @@ export function Home() {
               <i style={{ background: '#b38961' }} />
             </span>
             <span className="sky-proof-sep" aria-hidden="true" />
-            <span>v0.3.7 · Free &amp; Local-First AI Workspace for Windows 10 &amp; 11</span>
+            <span>v0.3.7 · Free &amp; Local-First for Windows 10 &amp; 11</span>
+            <span className="sky-proof-sep" aria-hidden="true" />
+            <LiveDownloadCounter variant="inline" suffix=" builders" />
           </div>
           <span className="sky-proof-rule" aria-hidden="true" />
         </div>
