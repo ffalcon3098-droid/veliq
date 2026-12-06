@@ -1,5 +1,5 @@
 import React from 'react';
-import { LockKeyhole } from 'lucide-react';
+import { LockKeyhole, Shield } from 'lucide-react';
 import { Shell } from '../components/LayoutShell';
 import { PageHero } from '../components/SiteLink';
 
@@ -7,40 +7,52 @@ export function Privacy() {
   return (
     <Shell>
       <PageHero
-        eyebrow="PRIVACY"
+        eyebrow="PRIVACY & SECURITY"
         title={
           <>
-            Your workspace.
+            Your desktop.
             <br />
             Your <span>data.</span>
           </>
         }
-        copy="An overview of how VELIQ’s local-first design handles workspace information."
+        copy="VELIQ is built local-first from the ground up—zero accounts, zero cloud analytics, and reversible Windows customizations."
       />
-      <section className="section privacy-content">
-        <div className="privacy-note">
-          <LockKeyhole aria-hidden="true" />
-          <span>
-            <b>Designed for local use</b>
-            <small>The VELIQ desktop app stores settings, SQLite agent state, and layouts on your Windows device.</small>
-          </span>
+
+      <div className="v-container" style={{ paddingBottom: 64, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <LockKeyhole size={18} />
+            </span>
+            <h3 style={{ margin: 0 }}>Desktop Application Storage</h3>
+          </div>
+          <p>
+            Settings, custom themes, generated 2.5K wallpapers, workspace snapshots, notes, and AI agent session logs are stored exclusively inside your local Windows <code>%APPDATA%\veliq</code> directory (SQLite + JSON). Agent hooks communicate locally over Windows named pipe <code>\\.\pipe\veliq-agent-events</code>. Optional API tokens (such as GitHub PAT) are stored in Windows Credential Manager (<code>CredWriteW</code>), never plaintext.
+          </p>
         </div>
-        <article>
-          <h2>Website</h2>
+
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <Shield size={18} />
+            </span>
+            <h3 style={{ margin: 0 }}>Security Hardening &amp; Reversible Tweaks</h3>
+          </div>
           <p>
-            This static website does not require an account to browse and contains no sign-up forms, ad trackers, or remote telemetry beacons. Cloudflare Pages may process standard web request headers to serve static assets.
+            All community theme manifests are strictly validated (blocking control characters, invalid hex colors, and UNC network paths). Every Windows accent palette, wallpaper, folder icon, and HKCU debloat tweak creates a local backup before applying so <strong>Restore Windows</strong> reverts cleanly in one click. Updates from <code>veliq-releases</code> are verified cryptographically via Minisign.
           </p>
-          <h2>Desktop application</h2>
+        </div>
+
+        <div className="v-card">
+          <h3>Website</h3>
           <p>
-            VELIQ keeps dock settings, layout snapshots, project notes, QA annotations, and agent session events locally inside your Windows AppData directory (SQLite + JSON). Agent hook events travel over a local Windows named pipe (<code>\\.\pipe\veliq-agent-events</code>). Optional tokens (such as GitHub PATs) are stored via Windows Credential Manager (<code>CredWriteW</code>).
+            <code>veliq.online</code> has no accounts, no cookies, and no third-party ad trackers. Only aggregate, deduplicated installer download counts are stored in Cloudflare Workers KV to display the public user counter.
           </p>
-          <h2>Optional connected features &amp; updates</h2>
-          <p>
-            Optional telemetry widgets (such as Weather via Open-Meteo or GitHub Activity) only fetch external APIs when explicitly configured and enabled by you. Local Companion pairing stays on your LAN over self-signed HTTPS/WSS with explicit desktop confirmation and single-use WebSocket tickets. App updates are fetched from <code>veliq-releases</code> and verified with VELIQ’s Minisign public key.
-          </p>
-          <small className="privacy-updated">Last updated: November 21, 2026</small>
-        </article>
-      </section>
+          <small style={{ color: 'var(--v-text-dim)', fontFamily: 'var(--v-font-mono)' }}>
+            Last updated: December 6, 2026
+          </small>
+        </div>
+      </div>
     </Shell>
   );
 }

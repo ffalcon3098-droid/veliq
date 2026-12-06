@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowRight, Check, CheckCircle2, Copy, Monitor, RefreshCw, Shield, Terminal } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Monitor,
+  RefreshCw,
+  Shield,
+  Terminal,
+} from 'lucide-react';
 import { DOWNLOAD_ARTIFACTS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
 import { bumpOptimisticDownload, LiveDownloadCounter } from '../components/LiveDownloadCounter';
-import { Eyebrow, SiteLink } from '../components/SiteLink';
+import { PageHero, SiteLink } from '../components/SiteLink';
 
 export function Download() {
   const [copiedKey, setCopiedKey] = useState<'exe' | 'msi' | 'cmd' | null>(null);
@@ -15,180 +25,169 @@ export function Download() {
     }
   }, []);
 
-  const cmdInstallCommand = `powershell -NoProfile -ExecutionPolicy Bypass -Command "[Environment]::SetEnvironmentVariable('VELIQ_BASE','${siteOrigin}'); irm '${siteOrigin}/install.ps1' | iex"`;
+  const psCommand = `irm '${siteOrigin}/install.ps1' | iex`;
 
   const copyValue = (key: 'exe' | 'msi' | 'cmd', value: string) => {
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1600);
+    window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1800);
   };
 
   return (
     <Shell>
-      <section className="download-page">
-        <div className="download-icon">
-          <Monitor aria-hidden="true" />
-        </div>
-        <Eyebrow>VELIQ FOR WINDOWS</Eyebrow>
-        <h1>
-          Download VELIQ
-          <br />
-          for <span>Windows.</span>
-        </h1>
-        <p>
-          VELIQ · {DOWNLOAD_ARTIFACTS.edition} (v{DOWNLOAD_ARTIFACTS.version}) is ready for Windows 10 &amp; 11 (x64). Includes the Centered Floating Top Bar, Pure Bottom App Dock, Live Workspaces &amp; Virtual Desktops, Dynamic CPU/RAM/GPU Activity Monitor, Spotlight (Alt+Space), Full Calendar &amp; Notes, Downloads Stack, and inline AI Agent approvals.
-        </p>
+      <PageHero
+        eyebrow={`VELIQ v${DOWNLOAD_ARTIFACTS.version} · WINDOWS 10 & 11 (x64)`}
+        title={
+          <>
+            Download VELIQ
+            <br />
+            for <span>Windows.</span>
+          </>
+        }
+        copy="Includes the Full-Width Top Bar, Pure Bottom App Dock, 10 Curated Themes with automatic 2.5K wallpapers, Visual Community Theme Studio, Multi-Tab Files + Live Inspector, Activity Monitor Task Manager, and AI Agent Center."
+      />
 
-        <div className="release-card">
-          <div className="release-top">
-            <span className="beta-pill is-live">
-              <i /> {DOWNLOAD_ARTIFACTS.edition.toUpperCase()} · v{DOWNLOAD_ARTIFACTS.version}
+      <div className="v-container" style={{ paddingBottom: 64 }}>
+        <div className="v-release-box">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <span className="v-eyebrow">
+              <span className="v-eyebrow-dot" /> v{DOWNLOAD_ARTIFACTS.version} · {DOWNLOAD_ARTIFACTS.edition.toUpperCase()}
             </span>
-            <div className="release-top-right">
-              <LiveDownloadCounter variant="pill" />
-              <span>Windows 10 / 11 · x64</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
+              <LiveDownloadCounter variant="pill" suffix=" users" />
+              <span style={{ fontFamily: 'var(--v-font-mono)', fontSize: 12, color: 'var(--v-text-dim)' }}>
+                Windows 10 / 11 · x64
+              </span>
             </div>
           </div>
 
-          <div className="release-line">
-            <div className="release-platform">
-              <span className="win-icon">
-                <Monitor aria-hidden="true" />
+          <div className="v-release-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <span className="v-card-icon">
+                <Monitor size={18} />
               </span>
-              <span>
-                <b>{DOWNLOAD_ARTIFACTS.exe.label}</b>
-                <small>
-                  v{DOWNLOAD_ARTIFACTS.version} · {DOWNLOAD_ARTIFACTS.exe.filename} · {DOWNLOAD_ARTIFACTS.exe.size}
-                </small>
-              </span>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{DOWNLOAD_ARTIFACTS.exe.label}</div>
+                <div style={{ fontFamily: 'var(--v-font-mono)', fontSize: 12, color: 'var(--v-text-muted)' }}>
+                  {DOWNLOAD_ARTIFACTS.exe.filename} · {DOWNLOAD_ARTIFACTS.exe.size}
+                </div>
+              </div>
             </div>
             <a
-              className="button"
+              className="v-btn v-btn-primary v-btn-lg"
               href={DOWNLOAD_ARTIFACTS.exe.url}
               download={DOWNLOAD_ARTIFACTS.exe.filename}
               onClick={() => bumpOptimisticDownload()}
             >
-              Download .exe ({DOWNLOAD_ARTIFACTS.exe.size}) <ArrowDownToLine size={15} aria-hidden="true" />
+              <ArrowDownToLine size={16} />
+              <span>Download .exe ({DOWNLOAD_ARTIFACTS.exe.size})</span>
             </a>
           </div>
 
-          <div className="release-line is-secondary">
-            <div className="release-platform">
-              <span className="win-icon">
-                <Shield aria-hidden="true" />
+          <div className="v-release-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <span className="v-card-icon">
+                <Shield size={18} />
               </span>
-              <span>
-                <b>{DOWNLOAD_ARTIFACTS.msi.label}</b>
-                <small>
-                  v{DOWNLOAD_ARTIFACTS.version} · {DOWNLOAD_ARTIFACTS.msi.filename} · {DOWNLOAD_ARTIFACTS.msi.size}
-                </small>
-              </span>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 14.5 }}>{DOWNLOAD_ARTIFACTS.msi.label}</div>
+                <div style={{ fontFamily: 'var(--v-font-mono)', fontSize: 12, color: 'var(--v-text-muted)' }}>
+                  {DOWNLOAD_ARTIFACTS.msi.filename} · {DOWNLOAD_ARTIFACTS.msi.size}
+                </div>
+              </div>
             </div>
             <a
-              className="sky-ghost-link"
+              className="v-btn v-btn-ghost"
               href={DOWNLOAD_ARTIFACTS.msi.url}
               download={DOWNLOAD_ARTIFACTS.msi.filename}
               onClick={() => bumpOptimisticDownload()}
             >
-              Download .msi ({DOWNLOAD_ARTIFACTS.msi.size}) <ArrowDownToLine size={14} aria-hidden="true" />
+              <ArrowDownToLine size={15} />
+              <span>Download .msi ({DOWNLOAD_ARTIFACTS.msi.size})</span>
             </a>
           </div>
 
-          <div className="release-checksums">
-            <div className="release-checksum-row">
+          <div className="v-sha-box">
+            <div className="v-sha-row">
               <span>
-                <Shield size={13} aria-hidden="true" />
-                <b>SHA-256 (.exe):</b>
-                <code>{DOWNLOAD_ARTIFACTS.exe.sha256}</code>
+                <strong>SHA-256 (.exe):</strong> <code>{DOWNLOAD_ARTIFACTS.exe.sha256}</code>
               </span>
               <button
                 type="button"
-                className="docs-cli-chip"
+                className="v-copy-mini"
                 onClick={() => copyValue('exe', DOWNLOAD_ARTIFACTS.exe.sha256)}
               >
-                {copiedKey === 'exe' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                {copiedKey === 'exe' ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedKey === 'exe' ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-
-            <div className="release-checksum-row">
+            <div className="v-sha-row">
               <span>
-                <Shield size={13} aria-hidden="true" />
-                <b>SHA-256 (.msi):</b>
-                <code>{DOWNLOAD_ARTIFACTS.msi.sha256}</code>
+                <strong>SHA-256 (.msi):</strong> <code>{DOWNLOAD_ARTIFACTS.msi.sha256}</code>
               </span>
               <button
                 type="button"
-                className="docs-cli-chip"
+                className="v-copy-mini"
                 onClick={() => copyValue('msi', DOWNLOAD_ARTIFACTS.msi.sha256)}
               >
-                {copiedKey === 'msi' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                {copiedKey === 'msi' ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedKey === 'msi' ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-            <span className="sr-only" aria-live="polite">
-              {copiedKey === 'cmd'
-                ? 'Copied CMD install command'
-                : copiedKey
-                  ? `Copied ${copiedKey} SHA-256 checksum`
-                  : ''}
-            </span>
           </div>
         </div>
 
-        <div className="cmd-install-card">
-          <div className="cmd-install-head">
-            <span className="updater-icon">
-              <Terminal size={17} aria-hidden="true" />
+        <div className="v-docs-grid">
+          <div className="v-card">
+            <span className="v-card-icon">
+              <Terminal size={18} />
             </span>
-            <div>
-              <strong>Install via Windows CMD (No Node.js Required)</strong>
-              <p>
-                Fetches the latest signed setup, verifies SHA-256, runs a silent per-user install (<code>/S</code>), and launches VELIQ.
-              </p>
+            <h3>1-Line PowerShell Install</h3>
+            <p>
+              Downloads the latest signed installer, verifies SHA-256, runs a clean per-user install, sets up optional Windhawk XAML styling, and launches VELIQ.
+            </p>
+            <div className="v-quick-cli" style={{ marginBottom: 0, width: '100%', justifyContent: 'space-between' }}>
+              <code>{psCommand}</code>
+              <button
+                type="button"
+                className="v-copy-mini"
+                onClick={() => copyValue('cmd', psCommand)}
+              >
+                {copiedKey === 'cmd' ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedKey === 'cmd' ? 'Copied' : 'Copy'}</span>
+              </button>
             </div>
           </div>
-          <div className="cmd-install-box">
-            <code>{cmdInstallCommand}</code>
-            <button
-              type="button"
-              className="docs-cli-chip"
-              onClick={() => copyValue('cmd', cmdInstallCommand)}
-            >
-              {copiedKey === 'cmd' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-              <span>{copiedKey === 'cmd' ? 'Copied' : 'Copy command'}</span>
-            </button>
-          </div>
-        </div>
 
-        <div className="updater-card">
-          <span className="updater-icon">
-            <RefreshCw size={17} aria-hidden="true" />
-          </span>
-          <div>
-            <strong>Signed Tauri v2 Auto-Updater (veliq-releases)</strong>
+          <div className="v-card">
+            <span className="v-card-icon">
+              <RefreshCw size={18} />
+            </span>
+            <h3>Signed Tauri v2 Auto-Updater</h3>
             <p>
-              Once installed, VELIQ checks signed release manifests from <code>veliq-releases</code> and verifies every update against its embedded Minisign public key before applying passively on Windows.
+              Once installed, VELIQ checks signed release manifests from <code>veliq-releases</code> and verifies every binary against its embedded Minisign public key before updating passively.
             </p>
+            <div style={{ marginTop: 'auto', paddingTop: 8 }}>
+              <SiteLink href="/docs" className="v-btn v-btn-ghost">
+                <span>Getting Started &amp; Theme Docs</span>
+                <ArrowRight size={14} />
+              </SiteLink>
+            </div>
           </div>
         </div>
 
-        <SiteLink href="/docs" className="arrow-link">
-          Read the getting started guide <ArrowRight size={15} aria-hidden="true" />
-        </SiteLink>
-
-        <div className="download-assurance">
+        <div className="v-trust-row" style={{ marginTop: 28, marginBottom: 0 }}>
           <span>
-            <CheckCircle2 aria-hidden="true" /> Free &amp; local-first
+            <CheckCircle2 size={14} /> Free &amp; local-first
           </span>
           <span>
-            <CheckCircle2 aria-hidden="true" /> No subscription or login
+            <CheckCircle2 size={14} /> No login or subscription
           </span>
           <span>
-            <CheckCircle2 aria-hidden="true" /> Uses Windows WebView2 · dockctl included
+            <CheckCircle2 size={14} /> Native Windows WebView2 + dockctl CLI included
           </span>
         </div>
-      </section>
+      </div>
     </Shell>
   );
 }

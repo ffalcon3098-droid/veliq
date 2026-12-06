@@ -1,373 +1,216 @@
 import React, { useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowRight,
-  ArrowUpRight,
+  Check,
   CheckCircle2,
-  Command,
-  Focus,
-  Layers3,
-  LayoutGrid,
-  Monitor,
-  Network,
-  Smartphone,
+  Copy,
   Sparkles,
   Terminal,
 } from 'lucide-react';
-import { INTEGRATION_LOGOS, SHOWCASE_TABS } from '../data/productData';
-import { ApprovalRibbonDemo } from '../components/ApprovalRibbonDemo';
-import { ArchitectureShowcase } from '../components/ArchitectureShowcase';
-import { BentoWidgets } from '../components/BentoWidgets';
-import { DualSurfaceHeroPreview } from '../components/DualSurfaceHeroPreview';
-import { Shell, SkyTopbar } from '../components/LayoutShell';
+import {
+  CORE_CAPABILITIES,
+  DOWNLOAD_ARTIFACTS,
+  EXTRA_MODULES,
+  TRUST_PILLARS,
+} from '../data/productData';
+import { Shell } from '../components/LayoutShell';
+import { LiveDesktopStage } from '../components/LiveDesktopStage';
 import { LiveDownloadCounter } from '../components/LiveDownloadCounter';
-import { ScrollReveal } from '../components/ScrollReveal';
-import { Button, Eyebrow, SectionTitle, SiteLink } from '../components/SiteLink';
-import { TrustArchitectureBand } from '../components/TrustArchitectureBand';
-import { WorkLayoutsCard } from '../components/WorkLayoutsCard';
+import { SiteLink } from '../components/SiteLink';
+import { ThemePlayground } from '../components/ThemePlayground';
+
+const ONE_LINE_INSTALL = `irm 'https://veliq.online/install.ps1' | iex`;
 
 export function Home() {
-  const [tabIdx, setTabIdx] = useState(0);
-  const activeTab = SHOWCASE_TABS[tabIdx];
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const handleCopyInstall = () => {
+    navigator.clipboard?.writeText(ONE_LINE_INSTALL).catch(() => {});
+    setCopiedCmd(true);
+    window.setTimeout(() => setCopiedCmd(false), 1800);
+  };
 
   return (
     <Shell isHome>
-      <header className="hero-top-shell">
-        <SkyTopbar />
-      </header>
-
-      <section className="sky-masthead is-product-hero">
-        <div className="sky-proof-row">
-          <span className="sky-proof-rule" aria-hidden="true" />
-          <div className="sky-proof-pill">
-            <span className="sky-proof-dots" aria-hidden="true">
-              <i style={{ background: '#65799b' }} />
-              <i style={{ background: '#7c6b9c' }} />
-              <i style={{ background: '#5f8d79' }} />
-              <i style={{ background: '#b38961' }} />
+      {/* Hero */}
+      <section className="v-hero">
+        <div className="v-container">
+          <div className="v-hero-pill">
+            <Sparkles size={13} style={{ color: 'var(--v-accent)' }} aria-hidden="true" />
+            <span>
+              <strong>VELIQ v{DOWNLOAD_ARTIFACTS.version}</strong> · Free &amp; Local-First for Windows 10/11
             </span>
-            <span className="sky-proof-sep" aria-hidden="true" />
-            <span>Quarz v4.5 (0.4.5) · Free &amp; Local-First for Windows 10 &amp; 11</span>
-            <span className="sky-proof-sep" aria-hidden="true" />
+            <span className="v-hero-sep" aria-hidden="true" />
             <LiveDownloadCounter variant="inline" suffix=" users" />
           </div>
-          <span className="sky-proof-rule" aria-hidden="true" />
-        </div>
 
-        <h1>
-          Calm Dual-Surface
-          <br />
-          Desktop <span>for Windows</span>
-        </h1>
+          <h1>
+            Reimagine Windows.
+            <br />
+            <span>Calm. Fast. Yours.</span>
+          </h1>
 
-        <p className="sky-masthead-sub">
-          A floating centered Top Bar for Workspaces, live CPU/RAM/GPU telemetry, Calendar, Notes, Spotlight &amp; AI Agents—paired with a pure macOS-grade App Dock below. Free, native, and 100% local-first.
-        </p>
+          <p className="v-hero-sub">
+            A native Rust desktop shell for Windows 10 &amp; 11 with a full-width Top Bar, pure App Dock, 10 curated themes with automatic 2.5K wallpapers, Visual Theme Studio, Live Files Inspector, and Activity Monitor.
+          </p>
 
-        <div className="sky-masthead-actions">
-          <SiteLink href="/download" className="sky-cta-btn is-lg">
-            Download Free for Windows <ArrowRight size={15} aria-hidden="true" />
-          </SiteLink>
-          <a href="#workspace-showcase" className="sky-ghost-link">
-            Explore Dual-Surface UX <ArrowUpRight size={14} aria-hidden="true" />
-          </a>
-        </div>
-
-        <div className="hero-trust-strip">
-          <LiveDownloadCounter variant="hero" suffix="users on Windows" />
-          <span>
-            <CheckCircle2 size={13} aria-hidden="true" /> 10.4 MB native Rust/Tauri
-          </span>
-          <span>
-            <CheckCircle2 size={13} aria-hidden="true" /> Zero-latency fullscreen hide
-          </span>
-          <span>
-            <CheckCircle2 size={13} aria-hidden="true" /> No login or subscription
-          </span>
-        </div>
-
-        <div className="hero-product-stage">
-          <div className="hero-product-bar">
-            <div className="hero-product-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </div>
-            <span>VELIQ · Centered Floating Top Bar + Pure App Dock</span>
-            <a href="#workspace-showcase" className="hero-stage-try">
-              Click top bar pills to preview <ArrowUpRight size={12} aria-hidden="true" />
+          <div className="v-hero-actions">
+            <SiteLink href="/download" className="v-btn v-btn-primary v-btn-lg">
+              <ArrowDownToLine size={16} aria-hidden="true" />
+              <span>Download Free for Windows</span>
+            </SiteLink>
+            <a href="#themes" className="v-btn v-btn-ghost v-btn-lg">
+              <span>Try 10 Themes + Studio</span>
+              <ArrowRight size={15} aria-hidden="true" />
             </a>
           </div>
-          <div className="hero-product-media">
-            <DualSurfaceHeroPreview />
+
+          <div>
+            <div className="v-quick-cli" role="region" aria-label="PowerShell quick install">
+              <Terminal size={13} style={{ color: 'var(--v-accent)', flexShrink: 0 }} aria-hidden="true" />
+              <code>{ONE_LINE_INSTALL}</code>
+              <button type="button" className="v-copy-mini" onClick={handleCopyInstall}>
+                {copiedCmd ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
           </div>
+
+          <div className="v-trust-row">
+            <span>
+              <CheckCircle2 size={13} aria-hidden="true" /> Native Rust + Tauri v2 (~11 MB)
+            </span>
+            <span>
+              <CheckCircle2 size={13} aria-hidden="true" /> 1-click reversible Windows restore
+            </span>
+            <span>
+              <CheckCircle2 size={13} aria-hidden="true" /> Zero login, zero telemetry
+            </span>
+          </div>
+
+          {/* Interactive Windows Desktop Stage */}
+          <LiveDesktopStage />
         </div>
       </section>
 
-      <section className="swiss-logo-bar" aria-label="Supported tools and workflows">
-        <div className="swiss-logo-track">
-          {INTEGRATION_LOGOS.map(({ name, Icon }) => (
-            <div key={name} className="swiss-logo-cell">
-              <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-              <span>{name}</span>
+      {/* Core Capabilities Bento Grid */}
+      <section className="v-section">
+        <div className="v-container">
+          <div className="v-section-head">
+            <div className="v-eyebrow">
+              <span className="v-eyebrow-dot" /> BUILT FOR DAILY FLOW
             </div>
-          ))}
-        </div>
-      </section>
-
-      <ScrollReveal>
-        <ArchitectureShowcase />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <ApprovalRibbonDemo />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section id="workspace-showcase" className="sky-showcase">
-          <div className="sky-showcase-left">
-            <div className="sky-tab-bar" role="tablist" aria-label="VELIQ capabilities">
-              <span
-                className="sky-tab-slider"
-                aria-hidden="true"
-                style={{ transform: `translateX(${tabIdx * 100}%)` }}
-              />
-              {SHOWCASE_TABS.map((tab, idx) => (
-                <button
-                  key={tab.id}
-                  id={`tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={tabIdx === idx}
-                  aria-controls={`panel-${tab.id}`}
-                  className={`sky-tab-btn ${tabIdx === idx ? 'is-active' : ''}`}
-                  onClick={() => setTabIdx(idx)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="sky-tab-copy-morph" key={activeTab.id}>
-              <h2 className="sky-showcase-title">{activeTab.title}</h2>
-              <p className="sky-showcase-copy">{activeTab.copy}</p>
-
-              <div className="sky-micro-grid">
-                {activeTab.points.map(({ Icon, name, desc }) => (
-                  <div key={name} className="sky-micro-item">
-                    <div className="sky-micro-head">
-                      <Icon size={15} className="sky-micro-icon" aria-hidden="true" />
-                      <strong>{name}</strong>
-                    </div>
-                    <p>{desc}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="sky-art-stage">
-            <img
-              src="/feature-marble-clouds.webp"
-              alt="Classical stone statues resting among sunlit clouds and pale moon collage"
-              className="sky-art-bg"
-              loading="lazy"
-              decoding="async"
-            />
-            <div
-              className="sky-floating-card"
-              role="tabpanel"
-              id={`panel-${activeTab.id}`}
-              aria-labelledby={`tab-${activeTab.id}`}
-            >
-              <div className="sky-panel-morph" key={activeTab.id}>
-                {tabIdx === 0 && (
-                  <div className="sky-float-inner is-iframe">
-                    <div className="sky-float-bar">
-                      <b>Live VELIQ Dock · 4 Architectures</b>
-                      <span>Switch themes, zones &amp; Split Apps</span>
-                    </div>
-                    <div className="sky-float-frame-wrap">
-                      <iframe
-                        src="/dock-preview.html?scene=editorial&theme=split-islands"
-                        title="Interactive VELIQ Dock preview"
-                      />
-                    </div>
-                  </div>
-                )}
-                {tabIdx === 1 && <WorkLayoutsCard />}
-                {tabIdx === 2 && (
-                  <div className="sky-float-inner is-iframe">
-                    <div className="sky-float-bar">
-                      <b>Agent Center · Pico AI / Agents / Work / Flows / Link</b>
-                      <span>Local LLM chat, 7 AI providers &amp; dockctl bridge</span>
-                    </div>
-                    <div className="sky-float-frame-wrap">
-                      <iframe
-                        src="/dock-preview.html?view=agent-center"
-                        title="Interactive VELIQ Agent Center preview"
-                      />
-                    </div>
-                  </div>
-                )}
-                {tabIdx === 3 && (
-                  <div className="sky-float-inner is-iframe">
-                    <div className="sky-float-bar">
-                      <b>Companion · HTTPS/WSS + QA Canvas</b>
-                      <span>Mobile &amp; tablet control</span>
-                    </div>
-                    <div className="sky-float-frame-wrap">
-                      <iframe
-                        src="/companion-preview.html?demo=1"
-                        title="Interactive VELIQ Companion preview"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <BentoWidgets />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="night-collage-section">
-          <div className="night-collage-band">
-            <div className="night-collage-scrim" aria-hidden="true" />
-            <div className="night-collage-inner">
-              <div className="night-collage-copy">
-                <span className="night-kicker">ATELIER CRAFT &amp; BUILTIN TELEMETRY</span>
-                <h2>
-                  Turn Desktop Clutter
-                  <br />
-                  Into Pure Flow.
-                </h2>
-                <p>
-                  Keep CPU, Git branches, listening ports, Docker containers, timers, and ambient audio anchored inside a Windows AppBar dock—without crowding your monitor.
-                </p>
-                <SiteLink href="/features" className="night-cta-btn">
-                  Explore all modules <ArrowRight size={15} aria-hidden="true" />
-                </SiteLink>
-              </div>
-
-              <div className="night-widget-grid">
-                {[
-                  [Layers3, 'Macro Ring (0–8)', 'Orbital S switcher with Last-State slot 0'],
-                  [LayoutGrid, '3-Zone Edit Dock', 'Place apps center, agents left & split pins'],
-                  [Sparkles, 'Atelier & Wallpaper', 'Parchment, Nocturne, Timeline + accent sampling'],
-                  [Network, 'Dev Port Radar', 'Open localhost ports, copy LAN URL or stop'],
-                  [Focus, 'Deep Vibe Mode', '25/50/90m sprint & Lo-Fi / Rain / Cafe audio'],
-                  [Terminal, 'dockctl fetch & MCP', 'Local named-pipe CLI status card & agent bridge'],
-                ].map(([Icon, name, desc]: any, idx: number) => (
-                  <ScrollReveal key={name} staggerIndex={idx}>
-                    <div className="night-widget-card">
-                      <Icon size={16} aria-hidden="true" />
-                      <div>
-                        <strong>{name}</strong>
-                        <small>{desc}</small>
-                      </div>
-                    </div>
-                  </ScrollReveal>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="swiss-steps-wrap">
-          <div className="swiss-section-head">
-            <Eyebrow>UP AND RUNNING IN MINUTES</Eyebrow>
             <h2>
-              Set up <span>VELIQ</span> your way.
+              Every surface unified into <span>one calm system.</span>
             </h2>
+            <p>
+              No patchwork of disconnected skinning tools. VELIQ pairs native Win32 engineering with crisp, distraction-free daily utilities.
+            </p>
           </div>
-          <div className="swiss-steps-grid">
+
+          <div className="v-bento-grid">
+            {CORE_CAPABILITIES.map(({ Icon, title, desc, tags, span2 }) => (
+              <article key={title} className={`v-card ${span2 ? 'is-span-2' : ''}`}>
+                <span className="v-card-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+                <div className="v-tag-row">
+                  {tags.map((t) => (
+                    <span key={t} className="v-tag">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive 10-Theme Gallery + Community Theme Studio */}
+      <ThemePlayground />
+
+      {/* Extra Ecosystem Modules */}
+      <section className="v-section">
+        <div className="v-container">
+          <div className="v-section-head">
+            <div className="v-eyebrow">
+              <span className="v-eyebrow-dot" /> DEVELOPER ECOSYSTEM
+            </div>
+            <h2>
+              Ready for <span>AI agents, terminals &amp; mobile control.</span>
+            </h2>
+            <p>
+              Everything stays lightweight and optional—turn on only the modules your workflow needs.
+            </p>
+          </div>
+
+          <div className="v-bento-grid">
+            {EXTRA_MODULES.map(({ Icon, name, desc }) => (
+              <article key={name} className="v-card">
+                <span className="v-card-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <h3>{name}</h3>
+                <p>{desc}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Local-First Security & Architecture Trust Strip */}
+      <section className="v-section">
+        <div className="v-container">
+          <div className="v-section-head is-center">
+            <div className="v-eyebrow">
+              <span className="v-eyebrow-dot" /> SECURITY &amp; TRUST
+            </div>
+            <h2>
+              Local-first, audited &amp; <span>100% reversible.</span>
+            </h2>
+            <p>
+              No system file patching, no background cloud sync, and automatic backups before every single Windows accent or wallpaper change.
+            </p>
+          </div>
+
+          <div className="v-bento-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+            {TRUST_PILLARS.map(({ Icon, title, detail, meta }) => (
+              <article key={title} className="v-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="v-card-icon">
+                    <Icon size={18} aria-hidden="true" />
+                  </span>
+                  <span className="v-tag">{meta}</span>
+                </div>
+                <h3>{title}</h3>
+                <p>{detail}</p>
+              </article>
+            ))}
+          </div>
+
+          {/* Final CTA Band */}
+          <div className="v-cta-band" style={{ marginTop: 56 }}>
             <div>
-              <span className="swiss-step-num">01</span>
-              <Monitor size={20} className="swiss-step-icon" aria-hidden="true" />
-              <h3>Install on Windows</h3>
+              <h2>Upgrade your Windows desktop in 10 seconds.</h2>
               <p>
-                Run the signed NSIS (.exe) or MSI installer on Windows 10 or 11 alongside—or in place of—the default taskbar.
+                Signed NSIS &amp; MSI installers for Windows 10 &amp; 11 (x64) with automatic Minisign updates and zero subscription.
               </p>
             </div>
-            <div>
-              <span className="swiss-step-num">02</span>
-              <Command size={20} className="swiss-step-icon" aria-hidden="true" />
-              <h3>Configure Desks &amp; AI Connect</h3>
-              <p>
-                Record Spatial Desk slots 0–8, enable 1-click hooks for Claude Code, Codex CLI, Cursor, Antigravity &amp; Gemini CLI, and auto-connect PicoCode &amp; PicoStudio over the local pipe.
-              </p>
-            </div>
-            <div>
-              <span className="swiss-step-num">03</span>
-              <Smartphone size={20} className="swiss-step-icon" aria-hidden="true" />
-              <h3>Pair a Companion</h3>
-              <p>
-                Scan the QR code from your phone or tablet browser over local HTTPS/WSS—no app store download or cloud account required.
-              </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <SiteLink href="/download" className="v-btn v-btn-primary v-btn-lg">
+                <ArrowDownToLine size={16} />
+                <span>Download v{DOWNLOAD_ARTIFACTS.version}</span>
+              </SiteLink>
+              <SiteLink href="/docs" className="v-btn v-btn-ghost v-btn-lg">
+                <span>Read Docs</span>
+                <ArrowRight size={15} />
+              </SiteLink>
             </div>
           </div>
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <TrustArchitectureBand />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="swiss-faq-section">
-          <SectionTitle
-            eyebrow="FREQUENT QUESTIONS"
-            title={
-              <>
-                Questions about <span>VELIQ.</span>
-              </>
-            }
-          />
-          <div className="faq-grid">
-            <details>
-              <summary>Is VELIQ free?</summary>
-              <p>
-                Yes. The Windows desktop dock, all 4 architectures, Spatial Desk Studio, 15 developer widgets, Agent Center, and browser-based Companion are completely free with no paid tiers.
-              </p>
-            </details>
-            <details>
-              <summary>Which AI coding tools can I connect?</summary>
-              <p>
-                VELIQ connects 7 providers: 1-click local hooks for Claude Code, Codex CLI, Cursor, Antigravity, and Gemini CLI, plus automatic named-pipe bridging for PicoCode and PicoStudio (alongside <code>dockctl emit</code> and <code>dockctl mcp</code>).
-              </p>
-            </details>
-            <details>
-              <summary>Is Taskbar Replacement safe if the app closes unexpectedly?</summary>
-              <p>
-                Yes. VELIQ persists a local <code>taskbar_recovery.json</code> marker whenever it hides or auto-hides the native Windows taskbar, automatically restoring it on next launch or clean exit.
-              </p>
-            </details>
-            <details>
-              <summary>How do updates and Companion security work?</summary>
-              <p>
-                Updates ship through Tauri v2’s signed Minisign updater from <code>veliq-releases</code>. Companion pairs strictly over local Wi-Fi HTTPS/WSS with explicit desktop confirmation and single-use WebSocket tickets.
-              </p>
-            </details>
-          </div>
-        </section>
-      </ScrollReveal>
-
-      <section className="swiss-closing">
-        <h2>
-          Make space for your best work on <span>Windows.</span>
-        </h2>
-        <p>Free · Local-first · Signed Windows 10 &amp; 11 Installer</p>
-        <div className="sky-masthead-actions">
-          <Button href="/download">Download VELIQ v0.3.7</Button>
-          <SiteLink className="sky-ghost-link" href="/docs">
-            Read the documentation <ArrowUpRight size={14} aria-hidden="true" />
-          </SiteLink>
         </div>
       </section>
     </Shell>

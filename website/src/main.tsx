@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Route, Routes, StaticRouter, useLocation } from 'react-router';
 import { createRoot, hydrateRoot } from 'react-dom/client';
+import { SiteThemeProvider } from './components/SiteThemeContext';
 import { getRouteMeta } from './data/routesMeta';
 import { AgentCenter } from './pages/AgentCenter';
 import { Changelog } from './pages/Changelog';
@@ -11,7 +12,7 @@ import { Features } from './pages/Features';
 import { Home } from './pages/Home';
 import { NotFound } from './pages/NotFound';
 import { Privacy } from './pages/Privacy';
-import './editorial.css';
+import './styles/veliq-v5.css';
 
 function RouteScreen() {
   const location = useLocation();
@@ -44,7 +45,7 @@ function RouteScreen() {
   }, [path, location.hash]);
 
   return (
-    <div className="route-transition" key={path}>
+    <SiteThemeProvider>
       <Routes location={location}>
         <Route path="/" element={<Home />} />
         <Route path="/features" element={<Features />} />
@@ -56,7 +57,7 @@ function RouteScreen() {
         <Route path="/privacy" element={<Privacy />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
-    </div>
+    </SiteThemeProvider>
   );
 }
 

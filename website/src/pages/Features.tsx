@@ -1,164 +1,104 @@
 import React from 'react';
-import { Check, Layers3, Monitor, Shield } from 'lucide-react';
-import { DOCK_ARCHITECTURES } from '../data/productData';
-import { ArchitectureShowcase } from '../components/ArchitectureShowcase';
-import { AtelierCraftShowcase } from '../components/AtelierCraftShowcase';
-import { BentoWidgets } from '../components/BentoWidgets';
+import { ArrowDownToLine, ArrowRight } from 'lucide-react';
+import { CORE_CAPABILITIES, EXTRA_MODULES, SHORTCUT_GROUPS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
-import { AgentPreview, CompanionPreview, DockPreview } from '../components/Previews';
-import { ScrollReveal } from '../components/ScrollReveal';
-import { Button, Eyebrow, PageHero, SectionTitle } from '../components/SiteLink';
+import { PageHero, SiteLink } from '../components/SiteLink';
+import { ThemePlayground } from '../components/ThemePlayground';
 
 export function Features() {
   return (
     <Shell>
       <PageHero
-        eyebrow="THE VELIQ WORKSPACE"
+        eyebrow="CAPABILITIES"
         title={
           <>
-            A more considered
-            <br />
-            way to <span>work.</span>
+            Everything your Windows desktop <span>was missing.</span>
           </>
         }
-        copy="4 dock architectures, 3-Zone Edit Dock, orbital Macro Ring (0–8), 15 developer widgets, Atelier Studio customization, and local LAN Companion."
+        copy="A cohesive, native Rust shell that unifies theming, automatic 2.5K art wallpapers, file browsing, process management, window tiling, and AI workflows."
       />
 
-      <ScrollReveal>
-        <ArchitectureShowcase />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="section arch-matrix-section" aria-label="Architecture comparison matrix">
-          <SectionTitle
-            eyebrow="ARCHITECTURE MATRIX"
-            title={
-              <>
-                Compare all four <span>dock personalities.</span>
-              </>
-            }
-          />
-          <div className="arch-matrix-wrap">
-            <table className="arch-matrix-table">
-              <thead>
-                <tr>
-                  <th>Architecture</th>
-                  <th>Surface &amp; Chrome</th>
-                  <th>Zone Layout</th>
-                  <th>Ideal Workflow</th>
-                </tr>
-              </thead>
-              <tbody>
-                {DOCK_ARCHITECTURES.map((arch) => (
-                  <tr key={arch.id}>
-                    <td>
-                      <strong>{arch.name}</strong>
-                      <small>{arch.tagline}</small>
-                    </td>
-                    <td>{arch.chrome}</td>
-                    <td>{arch.zones}</td>
-                    <td>{arch.bestFor}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <section className="v-section" style={{ paddingTop: 12 }}>
+        <div className="v-container">
+          <div className="v-bento-grid">
+            {CORE_CAPABILITIES.map(({ Icon, title, desc, tags, span2 }) => (
+              <article key={title} className={`v-card ${span2 ? 'is-span-2' : ''}`}>
+                <span className="v-card-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+                <div className="v-tag-row">
+                  {tags.map((t) => (
+                    <span key={t} className="v-tag">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </article>
+            ))}
           </div>
-        </section>
-      </ScrollReveal>
+        </div>
+      </section>
 
-      <ScrollReveal>
-        <section className="section feature-detail">
-          <div className="detail-copy">
-            <Eyebrow>NATIVE WINDOWS INTEGRATION</Eyebrow>
+      <ThemePlayground />
+
+      <section className="v-section">
+        <div className="v-container">
+          <div className="v-section-head">
+            <div className="v-eyebrow">
+              <span className="v-eyebrow-dot" /> KEYBOARD &amp; MODULES
+            </div>
             <h2>
-              Taskbar replacement,
-              <br />
-              crash-safe by design.
+              Built for <span>keyboard speed.</span>
             </h2>
-            <p>
-              Run VELIQ as a floating overlay or enable full Taskbar Replacement using Windows SHAppBar reservation—with automatic recovery if a process is ever terminated.
-            </p>
-            <ul>
-              <li>
-                <Check size={14} aria-hidden="true" /> 3-Zone Edit Dock (Left / Center / Right) &amp; Split Apps mode
-              </li>
-              <li>
-                <Check size={14} aria-hidden="true" /> Multi-monitor per-DPI geometry &amp; scaling (100%–150%+)
-              </li>
-              <li>
-                <Check size={14} aria-hidden="true" /> Crash-safe <code>taskbar_recovery.json</code> taskbar restoration
-              </li>
-              <li>
-                <Check size={14} aria-hidden="true" /> Drag-to-group Dock app folders &amp; orbital Macro Ring (0–8)
-              </li>
-            </ul>
-            <div className="feature-tech-strip">
-              <span>
-                <Monitor size={14} aria-hidden="true" /> SHAppBar + Per-Monitor DPI
-              </span>
-              <span>
-                <Shield size={14} aria-hidden="true" /> Crash-Safe Recovery
-              </span>
-              <span>
-                <Layers3 size={14} aria-hidden="true" /> EN · TR · ES · DE
-              </span>
+          </div>
+
+          <div className="v-docs-grid" style={{ marginBottom: 28 }}>
+            {SHORTCUT_GROUPS.map((grp) => (
+              <div key={grp.title} className="v-card">
+                <h3>{grp.title}</h3>
+                <table className="v-kbd-table">
+                  <tbody>
+                    {grp.items.map(([key, label]) => (
+                      <tr key={key}>
+                        <td>{key}</td>
+                        <td>{label}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+
+          <div className="v-bento-grid">
+            {EXTRA_MODULES.map(({ Icon, name, desc }) => (
+              <article key={name} className="v-card">
+                <span className="v-card-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <h3>{name}</h3>
+                <p>{desc}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="v-cta-band" style={{ marginTop: 48 }}>
+            <div>
+              <h2>Ready to try VELIQ v0.5?</h2>
+              <p>Free, signed, and 1-click reversible on Windows 10 &amp; 11.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <SiteLink href="/download" className="v-btn v-btn-primary v-btn-lg">
+                <ArrowDownToLine size={16} /> Download Free
+              </SiteLink>
+              <SiteLink href="/docs" className="v-btn v-btn-ghost v-btn-lg">
+                Docs <ArrowRight size={15} />
+              </SiteLink>
             </div>
           </div>
-          <div className="feature-art">
-            <DockPreview />
-          </div>
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <AtelierCraftShowcase />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <BentoWidgets />
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="section feature-detail reverse">
-          <div className="detail-copy">
-            <Eyebrow>THE AGENT CENTER</Eyebrow>
-            <h2>
-              Pico AI, Agents, Work,
-              <br />
-              Flows, and Link in one panel.
-            </h2>
-            <p>
-              Chat with local models in Pico AI, track Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, PicoCode, and PicoStudio in one calm surface, approve permissions inline on the dock, and inspect live Dev Port Radar.
-            </p>
-            <Button href="/agent-center">Explore Agent Center</Button>
-          </div>
-          <AgentPreview />
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="section feature-detail">
-          <div className="detail-copy">
-            <Eyebrow>THE COMPANION</Eyebrow>
-            <h2>
-              Mobile triage, macros,
-              <br />
-              and QA Canvas.
-            </h2>
-            <p>
-              Pair a phone or tablet browser over local HTTPS/WSS. Approve agent prompts remotely, trigger safe workspace macros, draw screenshot annotations with QA Canvas, and auto-offload dock widgets.
-            </p>
-            <Button href="/companion">Explore Companion</Button>
-          </div>
-          <CompanionPreview />
-        </section>
-      </ScrollReveal>
-
-      <section className="swiss-closing">
-        <h2>
-          A cleaner room to <span>build.</span>
-        </h2>
-        <Button href="/download">Download VELIQ free</Button>
+        </div>
       </section>
     </Shell>
   );

@@ -9,56 +9,58 @@ export interface RouteMeta {
 export const ROUTES_META: Record<string, RouteMeta> = {
   '/': {
     path: '/',
-    title: 'VELIQ — Windows Dock, Macro Ring & Vibe Agent Center',
+    title: 'VELIQ — Calm, Customizable Desktop Shell for Windows 11',
     description:
-      'A free, local-first Windows dock with 4 architectures, 3-zone Edit Dock, orbital Macro Ring (0–8), live AI Approval Ribbon, 15 developer widgets, and LAN Companion.',
+      'Transform Windows 10 & 11 with a full-width Top Bar, pure App Dock, 10 curated themes with automatic 2.5K wallpapers, Visual Theme Studio, Live Files Inspector, and Activity Monitor.',
     breadcrumb: 'Home',
   },
   '/features': {
     path: '/features',
-    title: 'Features — 4 Dock Architectures, 15 Widgets & Atelier Studio | VELIQ',
+    title: 'Features — Themes, Live Files, Task Manager & Desktop Shell | VELIQ',
     description:
-      'Compare Split Islands, Monolith HUD, Kinetic Shelf, and Editorial Mono, explore 15 developer widgets, Taskbar Replacement with crash recovery, and Atelier Studio.',
+      'Explore VELIQ v0.5: 10 curated themes with 2.5K auto-wallpapers, Visual Community Theme Studio, Multi-Tab Files with Live Inspector, Activity Monitor, and AI Agent Center.',
     breadcrumb: 'Features',
   },
   '/agent-center': {
     path: '/agent-center',
-    title: 'Agent Center — Pico AI, 7 Coding Providers & Dev Ports | VELIQ',
+    title: 'Agent Center — Local AI & 7 Coding CLI Providers | VELIQ',
     description:
-      'Six focused tabs (Pico AI, Notes, Agents, Work, Flows, Link) with inline Allow/Deny Approval Ribbon, Deep Vibe Focus, Dev Port Radar, and dockctl CLI/MCP.',
+      'Connect Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, PicoCode, and PicoStudio with inline Allow/Deny Top Bar approvals and local named-pipe privacy.',
     breadcrumb: 'Agent Center',
   },
   '/companion': {
     path: '/companion',
-    title: 'VELIQ Companion — Mobile Triage, Macros & QA Canvas | VELIQ',
+    title: 'LAN Companion — Local HTTPS/WSS Phone Control | VELIQ',
     description:
-      'Pair any phone or tablet over HTTPS/WSS on local Wi-Fi. Approve agent tools, run safe macros, annotate screenshots with QA Canvas, and offload dock widgets.',
+      'Pair any phone or tablet on local Wi-Fi over self-signed HTTPS/WSS for AI agent approvals, macros, and QA Canvas annotations.',
     breadcrumb: 'Companion',
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.3.7 for Windows',
+    title: 'Download VELIQ v0.5.0 for Windows',
     description:
-      'Download the official VELIQ v0.3.7 Windows 10 & 11 installer (.exe and .msi) with SHA-256 verification and signed Tauri v2 auto-updates.',
+      'Download VELIQ v0.5.0 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {
     path: '/docs',
-    title: 'Documentation — Shortcuts, Edit Dock, dockctl & Hooks | VELIQ',
+    title: 'Documentation — Community Themes, Shortcuts & dockctl | VELIQ',
     description:
-      'Windows installation, 3-zone Edit Dock, Macro Ring shortcuts, Atelier Timeline, AI CLI hooks, dockctl commands, and LAN Companion pairing.',
+      'Create 6-line community themes, customize 2.5K wallpapers, master window tiling & Files QuickLook shortcuts, and integrate dockctl CLI hooks.',
     breadcrumb: 'Documentation',
   },
   '/changelog': {
     path: '/changelog',
-    title: 'Changelog — VELIQ',
-    description: 'Official VELIQ product release notes and Atelier milestones.',
+    title: 'Changelog — VELIQ v0.5.0 Release Notes',
+    description:
+      'Official VELIQ release notes including v0.5.0 Visual Theme Studio, 10 curated themes with 2.5K auto-wallpapers, Live Files Inspector, and Activity Monitor.',
     breadcrumb: 'Changelog',
   },
   '/privacy': {
     path: '/privacy',
-    title: 'Privacy — VELIQ',
-    description: 'Learn how VELIQ’s local-first desktop app and companion handle workspace data.',
+    title: 'Privacy & Security — 100% Local-First Windows Shell | VELIQ',
+    description:
+      'Learn how VELIQ keeps settings, SQLite state, credentials, and reversible Windows customizations 100% local on your machine.',
     breadcrumb: 'Privacy',
   },
 };

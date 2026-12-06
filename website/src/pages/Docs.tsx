@@ -1,285 +1,120 @@
-import React, { useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { AI_PROVIDERS } from '../data/productData';
+import React from 'react';
+import { FolderOpen, Keyboard, Palette, Shield, Terminal } from 'lucide-react';
+import { DOCKCTL_EXAMPLES, SHORTCUT_GROUPS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
-import { Eyebrow, PageHero, SiteLink } from '../components/SiteLink';
+import { PageHero } from '../components/SiteLink';
 
-const DOC_SECTIONS = [
-  [
-    'install',
-    'Install VELIQ & Auto-Updater',
-    'VELIQ is a native Windows desktop application built with Tauri v2 and WebView2. Download either the NSIS .exe setup or .msi installer from the Download page. Future releases update passively via signed Minisign manifests from veliq-releases.',
-  ],
-  [
-    'first-launch',
-    '5-Tab Centered Settings & Atelier Surfaces',
-    'Click the gear icon on the dock or right-click the bar → Edit Dock to open the centered 5-tab Settings studio (General & Dock, Appearance, Widgets & Kits, AI & Connect, System). Switch between English, Turkish, Spanish, and German, pick Parchment, Nocturne, Aurora Glass, or automatic Timeline surfaces, and expand Advanced accordions only when you need fine-grained tuning.',
-  ],
-  [
-    'dock',
-    '4 Architectures, Edit Dock & Macro Ring',
-    'Switch between Split Islands, Monolith HUD, Kinetic Shelf, and Editorial Mono, reorder modules freely across Left, Center, and Right zones, and split pinned apps from open windows. Click the circular S button or press Ctrl+Alt+L to open the Macro Ring (slots 1–8 plus slot 0 Last-State Resume) and scroll with your mouse wheel to swap desk layouts.',
-  ],
-  [
-    'taskbar',
-    'Taskbar Replacement & Crash Recovery',
-    'Enable Taskbar Replacement in Behavior & Mode to reserve screen space via Windows SHAppBar and hide the native Windows taskbar cleanly. Every hide/auto-hide change records a local taskbar_recovery.json marker so a crashed or force-closed session automatically restores your Windows taskbar on next launch.',
-  ],
-  [
-    'agents',
-    'Agent Center, Pico AI & dockctl CLI',
-    'Open Agent Center for six focused views: Pico AI (persistent local LLM chat & document Vault), Notes, Agents (live sessions, Deep Vibe sprint, pending Allow/Deny approvals & Prompt Vault), Work (Dev Port Radar & Git WIP checkpoints), Flows, and Link (1-click hooks for 5 CLIs, auto-connected PicoCode & PicoStudio, plus Mobile Companion). Run dockctl fetch, dockctl status, or dockctl mcp anytime.',
-  ],
-  [
-    'companion',
-    'Pair a LAN Companion & QA Canvas',
-    'Enable HTTPS/WSS Companion Host in Settings → Companion & Mobile or Agent Center → Connect, scan the QR code from Safari or Chrome on the same Wi-Fi, and approve the device on desktop. Use Now / Do / Note modes or upload and annotate screenshots on QA Canvas directly to project tasks.',
-  ],
-  [
-    'troubleshooting',
-    'Troubleshooting',
-    'If agent activity is missing, open Connect in Agent Center to verify the provider CLI hook is enabled and run dockctl status. If wallpaper accent extraction reports no image, select an image file as your Windows desktop background or pick a curated swatch in Appearance.',
-  ],
-  [
-    'remove',
-    'Uninstall and remove local data',
-    'Uninstall VELIQ from Windows Settings → Apps → Installed apps. Provider hook setup backs up existing configs as .veliq.bak; dock settings, SQLite agent state, and saved layouts live locally inside your Windows AppData directory.',
-  ],
-  [
-    'developers',
-    'Developer Kit & Open Interfaces',
-    'VELIQ exposes its integration surface openly so developers can inspect installer verification, automate workspace tasks, and connect custom AI CLIs or MCP clients without touching the desktop core.',
-  ],
-  [
-    'pipe-protocol',
-    'dockctl CLI, Named Pipe & Hook Schema',
-    'External scripts and AI providers talk to the running desktop host over the local Windows Named Pipe \\\\.\\pipe\\veliq-agent-events or via the bundled dockctl binary.',
-  ],
-  [
-    'mcp-tools',
-    'Built-in stdio MCP Server (dockctl mcp)',
-    'Run dockctl mcp as a standard stdio Model Context Protocol (2024-11-05) server so editors and autonomous agents can query tasks, create todos, mark work done, or emit live status updates.',
-  ],
-] as const;
-
-const HOOK_PAYLOAD_SAMPLE = `{
-  "hook_event_name": "PermissionRequest",
-  "session_id": "sess-01",
-  "cwd": "C:\\\\Projects\\\\my-app",
-  "tool_name": "Bash",
-  "taskTitle": "Run test suite"
+const SAMPLE_THEME_JSON = `{
+  "id": "cyber-mint",
+  "name": "Cyber Mint",
+  "author": "@yourhandle",
+  "badge": "CYBER",
+  "tagline": "Deep slate & electric mint aurora",
+  "bgHex": "#0E1418",
+  "accentHex": "#34D399",
+  "secondaryHex": "#38BDF8",
+  "wallpaperStyle": "aurora"
 }`;
-
-const MCP_CONFIG_SAMPLE = `{
-  "mcpServers": {
-    "veliq": {
-      "command": "dockctl",
-      "args": ["mcp"]
-    }
-  }
-}`;
-
-const VERIFY_INSTALLER_SAMPLE = `irm 'https://veliq.online/install.ps1' -OutFile install.ps1
-(Get-FileHash .\\veliq_0.3.7_x64-setup.exe -Algorithm SHA256).Hash`;
 
 export function Docs() {
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
-  const copyCmd = (cmd: string) => {
-    navigator.clipboard?.writeText(cmd).catch(() => {});
-    setCopiedCmd(cmd);
-    window.setTimeout(() => setCopiedCmd((c) => (c === cmd ? null : c)), 1400);
-  };
-
   return (
     <Shell>
       <PageHero
         eyebrow="DOCUMENTATION"
         title={
           <>
-            A good place
-            <br />
-            to <span>start.</span>
+            Customize everything in <span>minutes.</span>
           </>
         }
-        copy="Get oriented with the 4 dock architectures, 3-zone Edit Dock, Macro Ring, Taskbar Replacement recovery, Vibe Agent Center, dockctl CLI, and LAN Companion."
+        copy="Learn how to author 6-line community themes, switch 2.5K wallpapers, master keyboard tiling & Files QuickLook, and connect AI CLI hooks via dockctl."
       />
-      <div className="docs-layout">
-        <aside className="docs-toc">
-          <b>ON THIS PAGE</b>
-          {DOC_SECTIONS.map(([id, title]) => (
-            <SiteLink href={`#${id}`} key={id}>
-              {title}
-            </SiteLink>
+
+      <div className="v-container" style={{ paddingBottom: 64, display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {/* Community Themes Guide */}
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <Palette size={18} />
+            </span>
+            <div>
+              <h3 style={{ margin: 0 }}>Creating &amp; Sharing Community Themes</h3>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                Use the visual Theme Studio inside VELIQ or drop any <code>.json</code> file into <code>%APPDATA%\veliq\themes\</code>.
+              </p>
+            </div>
+          </div>
+
+          <div className="v-docs-grid" style={{ marginTop: 10 }}>
+            <pre className="v-code-block">{SAMPLE_THEME_JSON}</pre>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13.5, color: 'var(--v-text-muted)' }}>
+              <p style={{ margin: 0 }}>
+                <strong style={{ color: 'var(--v-text)' }}>Automatic Token Derivation:</strong> You only need <code>id</code>, <code>name</code>, <code>bgHex</code>, and <code>accentHex</code>. VELIQ automatically computes accessible text contrast, glass gradients, borders, Windows DWM accents, and Windows Terminal schemes.
+              </p>
+              <p style={{ margin: 0 }}>
+                <strong style={{ color: 'var(--v-text)' }}>7 Procedural 2.5K Wallpaper Styles:</strong> Set <code>wallpaperStyle</code> to <code>aurora</code>, <code>ridges</code>, <code>waves</code>, <code>orbital</code>, <code>dunes</code>, <code>sakura</code>, or <code>minimal</code>—or set <code>wallpaperImage</code> to a local <code>.png</code>/<code>.jpg</code> file path.
+              </p>
+              <p style={{ margin: 0 }}>
+                <strong style={{ color: 'var(--v-text)' }}>1-Click Remix:</strong> Hover any theme card in VELIQ and click the sliders icon to fork it into your own theme and copy shareable JSON.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Keyboard Shortcuts */}
+        <div className="v-docs-grid">
+          {SHORTCUT_GROUPS.map((grp) => (
+            <div key={grp.title} className="v-card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="v-card-icon">
+                  {grp.title.includes('Files') ? <FolderOpen size={17} /> : <Keyboard size={17} />}
+                </span>
+                <h3 style={{ margin: 0 }}>{grp.title}</h3>
+              </div>
+              <table className="v-kbd-table">
+                <tbody>
+                  {grp.items.map(([k, v]) => (
+                    <tr key={k}>
+                      <td>{k}</td>
+                      <td>{v}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ))}
-        </aside>
-        <div className="docs-content">
-          {DOC_SECTIONS.map(([id, title, body], i) => (
-            <article id={id} key={id}>
-              <Eyebrow>GUIDE {String(i + 1).padStart(2, '0')}</Eyebrow>
-              <h2>{title}</h2>
-              <p>{body}</p>
-              {id === 'install' && (
-                <SiteLink href="/download" className="arrow-link">
-                  Download v0.3.7 installers <ArrowRight size={15} aria-hidden="true" />
-                </SiteLink>
-              )}
-              {id === 'dock' && (
-                <div className="docs-shortcut-strip">
-                  <span>
-                    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> Macro Ring
-                  </span>
-                  <span>
-                    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd> Deep Vibe
-                  </span>
-                  <span>
-                    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> Agent Center
-                  </span>
+        </div>
+
+        {/* dockctl CLI */}
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <Terminal size={18} />
+            </span>
+            <h3 style={{ margin: 0 }}>dockctl CLI &amp; Local Named Pipe Bridge</h3>
+          </div>
+          <div className="v-bento-grid" style={{ marginTop: 8 }}>
+            {DOCKCTL_EXAMPLES.map((ex) => (
+              <div key={ex.cmd} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 600 }}>
+                  <code>{ex.cmd}</code> · <span style={{ color: 'var(--v-text-dim)' }}>{ex.label}</span>
                 </div>
-              )}
-              {id === 'agents' && (
-                <>
-                  <div className="provider-inline">
-                    {AI_PROVIDERS.map((a) => (
-                      <span key={a.name}>
-                        <i className={`tool-glyph ${a.tone}`}>{a.code[0]}</i>
-                        {a.name}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="docs-cli-row" role="group" aria-label="Copy dockctl CLI commands">
-                    {['dockctl fetch', 'dockctl status', 'dockctl mcp', 'dockctl emit'].map((cmd) => (
-                      <button
-                        key={cmd}
-                        type="button"
-                        className="docs-cli-chip"
-                        aria-label={`Copy ${cmd} command`}
-                        onClick={() => copyCmd(cmd)}
-                      >
-                        <code>{cmd}</code>
-                        <span>{copiedCmd === cmd ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    ))}
-                    <span className="sr-only" aria-live="polite">
-                      {copiedCmd ? `${copiedCmd} copied to clipboard` : ''}
-                    </span>
-                  </div>
-                </>
-              )}
-              {id === 'developers' && (
-                <>
-                  <div className="docs-spec-grid">
-                    <div className="docs-spec-card">
-                      <b>Open Contracts</b>
-                      <p>
-                        Named Pipe events, <code>dockctl</code> CLI &amp; stdio MCP tools, AI hook adapters (<code>claude-code</code>, <code>codex</code>, <code>cursor</code>, <code>antigravity</code>), and installer verification scripts.
-                      </p>
-                    </div>
-                    <div className="docs-spec-card">
-                      <b>Local State Paths</b>
-                      <p>
-                        <code>%APPDATA%\com.veliq.dock\dock_settings.json</code>, <code>dock_layouts.json</code>, and <code>%LOCALAPPDATA%\veliq\taskbar_recovery.json</code>.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="docs-code-card">
-                    <div className="docs-code-head">
-                      <span>Inspectable Installer &amp; SHA-256 Check</span>
-                      <div className="docs-code-actions">
-                        <a
-                          href="/install.ps1"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="docs-inline-link"
-                        >
-                          View install.ps1
-                        </a>
-                        <button
-                          type="button"
-                          className="docs-code-copy"
-                          onClick={() => copyCmd(VERIFY_INSTALLER_SAMPLE)}
-                        >
-                          {copiedCmd === VERIFY_INSTALLER_SAMPLE ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    </div>
-                    <pre className="docs-code-pre">
-                      <code>{VERIFY_INSTALLER_SAMPLE}</code>
-                    </pre>
-                  </div>
-                </>
-              )}
-              {id === 'pipe-protocol' && (
-                <>
-                  <div className="docs-cli-row" role="group" aria-label="Copy dockctl task commands">
-                    {[
-                      'dockctl emit --provider custom --event session_started --workspace "C:\\repo" --task "Indexing"',
-                      'dockctl task list',
-                      'dockctl task add "C:\\repo" "Ship release" custom',
-                    ].map((cmd) => (
-                      <button
-                        key={cmd}
-                        type="button"
-                        className="docs-cli-chip"
-                        aria-label={`Copy ${cmd}`}
-                        onClick={() => copyCmd(cmd)}
-                      >
-                        <code>{cmd}</code>
-                        <span>{copiedCmd === cmd ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="docs-code-card">
-                    <div className="docs-code-head">
-                      <span>Stdin Hook JSON Payload (\\.\pipe\veliq-agent-events)</span>
-                      <button
-                        type="button"
-                        className="docs-code-copy"
-                        onClick={() => copyCmd(HOOK_PAYLOAD_SAMPLE)}
-                      >
-                        {copiedCmd === HOOK_PAYLOAD_SAMPLE ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    <pre className="docs-code-pre">
-                      <code>{HOOK_PAYLOAD_SAMPLE}</code>
-                    </pre>
-                  </div>
-                </>
-              )}
-              {id === 'mcp-tools' && (
-                <>
-                  <div className="docs-spec-grid">
-                    <div className="docs-spec-card">
-                      <b>veliq_list_tasks / veliq_add_task / veliq_complete_task</b>
-                      <p>
-                        Read workspace-scoped project tasks, create follow-up items with optional <code>provider</code> metadata, or toggle completion by <code>taskId</code>.
-                      </p>
-                    </div>
-                    <div className="docs-spec-card">
-                      <b>veliq_emit_status</b>
-                      <p>
-                        Push live <code>provider</code>, <code>event</code>, <code>sessionId</code>, <code>workspacePath</code>, and <code>taskTitle</code> updates directly to the dock ribbon.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="docs-code-card">
-                    <div className="docs-code-head">
-                      <span>MCP Client Config (stdio)</span>
-                      <button
-                        type="button"
-                        className="docs-code-copy"
-                        onClick={() => copyCmd(MCP_CONFIG_SAMPLE)}
-                      >
-                        {copiedCmd === MCP_CONFIG_SAMPLE ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    <pre className="docs-code-pre">
-                      <code>{MCP_CONFIG_SAMPLE}</code>
-                    </pre>
-                  </div>
-                </>
-              )}
-            </article>
-          ))}
+                <pre className="v-code-block" style={{ fontSize: 11 }}>{ex.output}</pre>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Restore Guarantee */}
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <Shield size={18} />
+            </span>
+            <h3 style={{ margin: 0 }}>Reverting Back to Stock Windows 11</h3>
+          </div>
+          <p>
+            Open the Top Bar Theme menu or Settings → Desktop and click <strong>Restore Windows</strong>. VELIQ restores your backed-up wallpaper, original Windows DWM accent palette, folder <code>desktop.ini</code> icons, taskbar state, and HKCU tweaks cleanly.
+          </p>
         </div>
       </div>
     </Shell>

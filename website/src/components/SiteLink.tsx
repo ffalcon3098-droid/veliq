@@ -38,51 +38,30 @@ export function SiteLink({
 
 export function Brand() {
   return (
-    <SiteLink href="/" className="sky-brand-link" aria-label="VELIQ home">
-      <img
-        className="sky-brand-img"
-        src="/veliq-wordmark.png"
-        alt="VELIQ"
-        width="108"
-        height="24"
-        decoding="async"
-      />
+    <SiteLink href="/" className="v-brand" aria-label="VELIQ home">
+      <span className="v-brand-mark" aria-hidden="true">
+        ◆
+      </span>
+      <span>veliq</span>
+      <span className="v-brand-ver">v0.5</span>
     </SiteLink>
   );
 }
 
 export function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <div className="eyebrow">
-      <span className="eyebrow-dot" aria-hidden="true" />
+    <div className="v-eyebrow">
+      <span className="v-eyebrow-dot" aria-hidden="true" />
       {children}
-    </div>
-  );
-}
-
-export function SectionTitle({
-  eyebrow,
-  title,
-  copy,
-}: {
-  eyebrow: string;
-  title: React.ReactNode;
-  copy?: string;
-}) {
-  return (
-    <div className="section-title">
-      <Eyebrow>{eyebrow}</Eyebrow>
-      <h2>{title}</h2>
-      {copy && <p>{copy}</p>}
     </div>
   );
 }
 
 export function Button({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <SiteLink className="button" href={href}>
+    <SiteLink className="v-btn v-btn-primary" href={href}>
       {children}
-      <ArrowRight size={15} aria-hidden="true" />
+      <ArrowRight size={14} aria-hidden="true" />
     </SiteLink>
   );
 }
@@ -97,10 +76,12 @@ export function PageHero({
   copy: string;
 }) {
   return (
-    <section className="page-hero">
-      <Eyebrow>{eyebrow}</Eyebrow>
-      <h1>{title}</h1>
-      <p>{copy}</p>
-    </section>
+    <div className="v-container">
+      <section className="v-page-hero">
+        <Eyebrow>{eyebrow}</Eyebrow>
+        <h1>{title}</h1>
+        <p>{copy}</p>
+      </section>
+    </div>
   );
 }

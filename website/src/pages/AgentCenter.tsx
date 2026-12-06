@@ -1,172 +1,99 @@
-import React, { useState } from 'react';
-import { Check, CheckCircle2, Copy, Plug, Sparkles, Terminal } from 'lucide-react';
-import { AI_PROVIDERS, DOCKCTL_EXAMPLES } from '../data/productData';
-import { ApprovalRibbonDemo } from '../components/ApprovalRibbonDemo';
+import React from 'react';
+import { ArrowRight, Bot, CheckCircle2, LockKeyhole, Shield, Terminal } from 'lucide-react';
+import { AI_PROVIDERS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
-import { AgentPreview } from '../components/Previews';
-import { ScrollReveal } from '../components/ScrollReveal';
-import { Button, Eyebrow, PageHero, SectionTitle } from '../components/SiteLink';
+import { PageHero, SiteLink } from '../components/SiteLink';
 
 export function AgentCenter() {
-  const [cliIdx, setCliIdx] = useState(0);
-  const [copied, setCopied] = useState(false);
-  const activeCli = DOCKCTL_EXAMPLES[cliIdx];
-
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(activeCli.cmd).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
-  };
-
   return (
     <Shell>
       <PageHero
-        eyebrow="LOCAL MULTI-PROVIDER MONITORING"
+        eyebrow="AGENT CENTER"
         title={
           <>
-            Every agent.
-            <br />
-            One calm <span>command center.</span>
+            Local AI &amp; <span>7 coding CLI agents</span> in one calm bar.
           </>
         }
-        copy="Six focused tabs—Pico AI, Notes, Agents, Work, Flows, and Link—with live dock Approval Ribbons, persistent local LLM chat, Dev Port Radar, and local dockctl CLI + MCP integration."
+        copy="Approve or deny Claude Code, Codex CLI, Cursor, Antigravity, Gemini CLI, PicoCode, and PicoStudio tool calls right in the Top Bar—backed by a local Windows named pipe."
       />
 
-      <ScrollReveal>
-        <ApprovalRibbonDemo />
-      </ScrollReveal>
+      <div className="v-container" style={{ paddingBottom: 64, display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="v-bento-grid">
+          <article className="v-card">
+            <span className="v-card-icon">
+              <Bot size={18} />
+            </span>
+            <h3>Pico AI Local Chat</h3>
+            <p>
+              Chat with local LLMs (Ollama / OpenAI-compatible endpoints) with disk-backed SQLite history, inline slash commands, desktop context mentions, and 1-click Deep Vibe focus sprints.
+            </p>
+          </article>
+          <article className="v-card">
+            <span className="v-card-icon">
+              <Shield size={18} />
+            </span>
+            <h3>Inline Top Bar Approvals</h3>
+            <p>
+              When a coding agent requests permission to edit files or run shell commands, review and Allow or Deny directly from the Top Bar without switching windows.
+            </p>
+          </article>
+          <article className="v-card">
+            <span className="v-card-icon">
+              <LockKeyhole size={18} />
+            </span>
+            <h3>Zero Cloud Relay</h3>
+            <p>
+              Events travel over <code>\\.\pipe\veliq-agent-events</code> into a local SQLite database. Nothing leaves your machine unless you explicitly talk to a remote model.
+            </p>
+          </article>
+        </div>
 
-      <ScrollReveal>
-        <section className="section agent-page-show">
-          <div className="show-copy">
-            <Eyebrow>PICO AI · AGENTS · WORK · FLOWS · LINK</Eyebrow>
-            <h2>
-              Keep the signal.
-              <br />
-              Lose the tab juggling.
-            </h2>
-            <div className="agent-flow-cards">
-              <div>
-                <b>1. Pico AI &amp; Notes</b>
-                <p>Local LLM chat with persistent disk history, document Vault search, and workspace-scoped Notes that survive panel closes mid-stream.</p>
-              </div>
-              <div>
-                <b>2. Agents, Work &amp; Flows</b>
-                <p>Live Allow/Deny approval cards, Deep Vibe sprint timer, Dev Port Radar, Git WIP checkpoints, and local automation Flows.</p>
-              </div>
-              <div>
-                <b>3. Link (AI Connect)</b>
-                <p>1-click hooks for 5 AI CLIs, automatic named-pipe bridging for PicoCode &amp; PicoStudio, plus QR Mobile Companion pairing.</p>
-              </div>
-            </div>
-            <Button href="/docs#agents">Read the setup guide</Button>
+        <div className="v-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="v-card-icon">
+              <Terminal size={18} />
+            </span>
+            <h3 style={{ margin: 0 }}>Supported Coding Agent Providers</h3>
           </div>
-          <AgentPreview />
-        </section>
-      </ScrollReveal>
-
-      <ScrollReveal>
-        <section className="section status-section">
-          <SectionTitle
-            eyebrow="A SHARED LANGUAGE"
-            title={
-              <>
-                Know what each
-                <br />
-                status <span>means.</span>
-              </>
-            }
-          />
-          <div className="status-grid">
-            {[
-              ['working', 'Working', 'A provider reported active work via local hook or pipe event.'],
-              ['approval', 'Needs approval', 'Session paused for an inline Allow / Deny tool decision on the dock or Companion.'],
-              ['done', 'Completed', 'The latest lifecycle event marks the task complete.'],
-              ['error', 'Error', 'A provider reported an error state that needs attention.'],
-              ['idle', 'Idle', 'A session has no active work running right now.'],
-              ['disconnected', 'Disconnected', 'The local session is no longer connected.'],
-            ].map(([s, label, desc]) => (
-              <div className="status-explain" key={s}>
-                <span className={`status status-${s}`}>
-                  <i />
-                  {label}
+          <div className="v-bento-grid" style={{ marginTop: 10 }}>
+            {AI_PROVIDERS.map((p) => (
+              <div
+                key={p.name}
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'rgba(255,255,255,0.03)',
+                  border: '1px solid var(--v-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>{p.name}</strong>
+                  <span className="v-tag">{p.code}</span>
+                </div>
+                <code style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>{p.config}</code>
+                <span style={{ fontSize: 11.5, color: 'var(--v-accent)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <CheckCircle2 size={12} />
+                  {p.approval ? 'Live Allow/Deny approvals' : 'Live activity telemetry'}
                 </span>
-                <p>{desc}</p>
               </div>
             ))}
           </div>
-        </section>
-      </ScrollReveal>
+        </div>
 
-      <ScrollReveal>
-        <section className="section provider-section">
-          <SectionTitle
-            eyebrow="1-CLICK LOCAL HOOK INTEGRATIONS"
-            title={
-              <>
-                Built around your
-                <br />
-                <span>7 coding tools.</span>
-              </>
-            }
-            copy="VELIQ’s Hook Manager writes safe, reversible local hooks (with .veliq.bak backups), while PicoCode and PicoStudio auto-connect over the VELIQ named pipe."
-          />
-          <div className="provider-cards">
-            {AI_PROVIDERS.map((a) => (
-              <div key={a.name}>
-                <i className={`tool-glyph ${a.tone}`}>{a.code[0]}</i>
-                <b>{a.name}</b>
-                <span>
-                  {a.config} · {a.approval ? 'Inline Allow/Deny' : 'Live lifecycle'}
-                </span>
-                <CheckCircle2 aria-hidden="true" />
-              </div>
-            ))}
+        <div className="v-cta-band" style={{ margin: 0 }}>
+          <div>
+            <h2>Connect your agents in one click.</h2>
+            <p>Open Agent Center → Agents inside VELIQ to install hooks automatically.</p>
           </div>
-
-          <div className="dockctl-showcase">
-            <div className="dockctl-tabs-head">
-              <div className="dockctl-tab-row" role="tablist" aria-label="dockctl CLI subcommands">
-                {DOCKCTL_EXAMPLES.map((item, idx) => (
-                  <button
-                    key={item.cmd}
-                    type="button"
-                    role="tab"
-                    aria-selected={cliIdx === idx}
-                    className={cliIdx === idx ? 'is-active' : ''}
-                    onClick={() => setCliIdx(idx)}
-                  >
-                    <Terminal size={12} aria-hidden="true" />
-                    <code>{item.cmd}</code>
-                  </button>
-                ))}
-              </div>
-              <button type="button" className="dockctl-copy-btn" onClick={handleCopy}>
-                {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                {copied ? 'Copied' : `Copy ${activeCli.cmd}`}
-              </button>
-            </div>
-            <div className="dockctl-terminal-wrap" role="tabpanel">
-              <div className="dockctl-terminal-meta">
-                <span>
-                  <Plug size={12} aria-hidden="true" /> {activeCli.label}
-                </span>
-                <span>\\.\pipe\veliq-agent-events</span>
-              </div>
-              <pre className="dockctl-terminal-card" aria-label={`${activeCli.cmd} output`}>
-                {activeCli.output}
-              </pre>
-            </div>
-          </div>
-        </section>
-      </ScrollReveal>
-
-      <section className="swiss-closing">
-        <h2>
-          Make agent activity feel <span>manageable.</span>
-        </h2>
-        <Button href="/download">Get VELIQ</Button>
-      </section>
+          <SiteLink href="/download" className="v-btn v-btn-primary v-btn-lg">
+            <span>Download VELIQ v0.5.0</span>
+            <ArrowRight size={15} />
+          </SiteLink>
+        </div>
+      </div>
     </Shell>
   );
 }
