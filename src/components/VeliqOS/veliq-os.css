@@ -415,6 +415,169 @@
   background: rgba(239, 68, 68, 0.12);
 }
 
+/* Redesigned VELIQ OS Start Menu (Omarchy / Raycast / Walker-grade) */
+.vos-start-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--q-sep, rgba(255, 255, 255, 0.08));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(0, 0, 0, 0.14));
+  flex-shrink: 0;
+}
+
+.vos-start-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(0, 0, 0, 0.34);
+  color: var(--q-accent);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.vos-start-search:focus-within {
+  border-color: color-mix(in srgb, var(--q-accent) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--q-accent) 14%, transparent);
+}
+
+.vos-start-search input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--q-text);
+  font-family: var(--q-font-ui);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.vos-start-search input::placeholder {
+  color: var(--q-text-dim);
+}
+
+.vos-kbd-hint {
+  font-family: var(--q-font-mono);
+  font-size: 9.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--q-text-dim);
+}
+
+.vos-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--q-text-dim);
+}
+
+.vos-pinned-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vos-pinned-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 12px 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--q-text);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.vos-pinned-tile:hover {
+  background: color-mix(in srgb, var(--q-accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--q-accent) 46%, transparent);
+  transform: translateY(-2px);
+}
+
+.vos-pinned-tile img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
+}
+
+.vos-pinned-tile span {
+  font-size: 11px;
+  font-weight: 550;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vos-app-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.vos-app-icon-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+
+.vos-start-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--q-sep, rgba(255, 255, 255, 0.08));
+  background: rgba(0, 0, 0, 0.24);
+  flex-shrink: 0;
+}
+
+.vos-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--q-font-mono);
+  font-size: 11px;
+  color: var(--q-text-muted);
+}
+
+.vos-user-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--q-accent) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--q-accent) 50%, transparent);
+  color: var(--q-accent);
+  font-weight: 700;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vos-footer-power {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 /* ============================================================================
    VELIQ FILES — Omarchy-Style File Manager
    ============================================================================ */

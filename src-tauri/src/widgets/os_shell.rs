@@ -1,6 +1,8 @@
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -9,7 +11,10 @@ pub struct InstalledAppEntry {
     pub name: String,
     pub path: String,
     pub category: String, // "dev" | "browser" | "media" | "system" | "app"
+    pub icon_data_url: Option<String>,
 }
+
+static APPS_CACHE: OnceLock<Mutex<Option<(Instant, Vec<InstalledAppEntry>)>>> = OnceLock::new();
 
 fn categorize_app(name: &str) -> &'static str {
     let n = name.to_ascii_lowercase();
@@ -31,6 +36,7 @@ fn categorize_app(name: &str) -> &'static str {
         || n.contains("node")
         || n.contains("python")
         || n.contains("claude")
+        || n.contains("antigravity")
     {
         "dev"
     } else if n.contains("chrome")
@@ -50,6 +56,8 @@ fn categorize_app(name: &str) -> &'static str {
         || n.contains("figma")
         || n.contains("blender")
         || n.contains("photoshop")
+        || n.contains("league")
+        || n.contains("riot")
     {
         "media"
     } else if n.contains("task manager")
@@ -80,7 +88,12 @@ fn is_noise_shortcut(name: &str) -> bool {
         || n.contains("kaldir")
 }
 
-fn scan_start_menu_dir(dir: &Path, depth: usize, seen: &mut HashSet<String>, out: &mut Vec<InstalledAppEntry>) {
+fn scan_start_menu_dir(
+    dir: &Path,
+    depth: usize,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<InstalledAppEntry>,
+) {
     if depth > 3 {
         return;
     }
@@ -98,10 +111,7 @@ fn scan_start_menu_dir(dir: &Path, depth: usize, seen: &mut HashSet<String>, out
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if ext != "lnk" && ext != "exe" && ext != "url" {
-            continue;
-        }
-        if ext == "url" {
+        if ext != "lnk" && ext != "exe" {
             continue;
         }
         let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
@@ -120,34 +130,48 @@ fn scan_start_menu_dir(dir: &Path, depth: usize, seen: &mut HashSet<String>, out
             category: categorize_app(&name).to_string(),
             name,
             path: p.to_string_lossy().to_string(),
+            icon_data_url: None,
         });
     }
 }
 
-pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
+fn resolve_builtin_icon_path(path: &str) -> Option<String> {
+    let sys32 = PathBuf::from("C:\\Windows\\System32");
+    match path {
+        "powershell.exe" => Some(
+            sys32
+                .join("WindowsPowerShell\\v1.0\\powershell.exe")
+                .to_string_lossy()
+                .to_string(),
+        ),
+        "taskmgr.exe" => Some(sys32.join("Taskmgr.exe").to_string_lossy().to_string()),
+        "calc.exe" => Some(sys32.join("calc.exe").to_string_lossy().to_string()),
+        "notepad.exe" => Some(sys32.join("notepad.exe").to_string_lossy().to_string()),
+        "wt.exe" => {
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                let p = PathBuf::from(local).join("Microsoft\\WindowsApps\\wt.exe");
+                if p.is_file() {
+                    return Some(p.to_string_lossy().to_string());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
 
-    // Essential Windows dev/system built-ins
-    let builtins = [
-        ("Windows Terminal", "wt.exe", "dev"),
-        ("PowerShell", "powershell.exe", "dev"),
-        ("Task Manager", "taskmgr.exe", "system"),
-        ("Windows Settings", "ms-settings:", "system"),
-        ("Calculator", "calc.exe", "system"),
-        ("Notepad", "notepad.exe", "app"),
-    ];
-    for (name, path, cat) in builtins {
-        let key = name.to_ascii_lowercase();
-        if seen.insert(key.clone()) {
-            out.push(InstalledAppEntry {
-                id: key,
-                name: name.to_string(),
-                path: path.to_string(),
-                category: cat.to_string(),
-            });
+pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
+    let cache = APPS_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ref cached)) = *guard {
+            if ts.elapsed() < Duration::from_secs(300) {
+                return cached.clone();
+            }
         }
     }
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
 
     if let Ok(prog_data) = std::env::var("ProgramData") {
         let common_start = PathBuf::from(prog_data)
@@ -166,6 +190,27 @@ pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
         scan_start_menu_dir(&user_start, 0, &mut seen, &mut out);
     }
 
+    let builtins = [
+        ("Windows Terminal", "wt.exe", "dev"),
+        ("PowerShell", "powershell.exe", "dev"),
+        ("Task Manager", "taskmgr.exe", "system"),
+        ("Windows Settings", "ms-settings:", "system"),
+        ("Calculator", "calc.exe", "system"),
+        ("Notepad", "notepad.exe", "app"),
+    ];
+    for (name, path, cat) in builtins {
+        let key = name.to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            out.push(InstalledAppEntry {
+                id: key,
+                name: name.to_string(),
+                path: path.to_string(),
+                category: cat.to_string(),
+                icon_data_url: None,
+            });
+        }
+    }
+
     out.sort_by(|a, b| {
         let rank = |c: &str| match c {
             "dev" => 0,
@@ -179,6 +224,23 @@ pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
 
+    // Extract real native Windows icons for the top 84 apps (cached in memory for 5 min)
+    #[cfg(windows)]
+    for entry in out.iter_mut().take(84) {
+        let icon_src = if Path::new(&entry.path).is_file() {
+            Some(entry.path.clone())
+        } else {
+            resolve_builtin_icon_path(&entry.path)
+        };
+        if let Some(src) = icon_src {
+            entry.icon_data_url =
+                crate::windows::icon_service::NativeIconService::extract_app_icon(None, &src);
+        }
+    }
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), out.clone()));
+    }
     out
 }
 

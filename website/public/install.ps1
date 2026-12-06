@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$FallbackVersion = '0.4.4'
-$FallbackFilename = 'veliq_0.4.4_x64-setup.exe'
-$FallbackSha256 = 'A4B660AEA8F8F450CB057423FD555C96317C7C6A41986C21764307651669DA7F'
+$FallbackVersion = '0.4.5'
+$FallbackFilename = 'veliq_0.4.5_x64-setup.exe'
+$FallbackSha256 = ''
 $ManifestUrl = 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json'
 
 function Test-AllowedUrl([string]$Url) {
@@ -70,6 +70,21 @@ try {
   $proc = Start-Process -FilePath $TempInstaller -ArgumentList '/S' -Wait -PassThru
   if ($proc.ExitCode -ne 0) {
     throw "Installer exited with code $($proc.ExitCode)."
+  }
+
+  # Mandatory Windhawk XAML Engine setup for native Windows 11 Explorer & Start Menu theming
+  $WindhawkExe = "C:\Program Files\Windhawk\windhawk.exe"
+  if (-not (Test-Path $WindhawkExe)) {
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+      Write-Host "[veliq] Installing Windhawk XAML Engine (required for native Explorer & Start theming)..." -ForegroundColor Cyan
+      try {
+        winget install --id RamenSoftware.Windhawk --accept-package-agreements --accept-source-agreements
+      } catch {
+        Write-Host "[veliq] Windhawk setup skipped or cancelled; you can install it anytime from VELIQ OS settings." -ForegroundColor Yellow
+      }
+    }
+  } else {
+    Write-Host "[veliq] Windhawk XAML Engine already installed." -ForegroundColor Green
   }
 
   $InstalledExe = Join-Path $env:LOCALAPPDATA "veliq\veliq.exe"

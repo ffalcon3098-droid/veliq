@@ -266,6 +266,24 @@ pub fn write_windhawk_theme_bundle(
             vec![format!("BorderBrush={}", pal.accent)],
         ),
         (
+            "Grid#DetailsPane",
+            vec![
+                format!("Background={}", pal.bg_elevated),
+                format!("BorderBrush={}", pal.border),
+            ],
+        ),
+        (
+            "Grid#StatusBarGrid",
+            vec![
+                format!("Background={}", pal.bg),
+                format!("BorderBrush={}", pal.border),
+            ],
+        ),
+        (
+            "ScrollBar",
+            vec![format!("Background={}", pal.bg)],
+        ),
+        (
             "TextBlock",
             vec![format!("Foreground={}", pal.fg)],
         ),
@@ -466,4 +484,205 @@ pub fn open_windhawk_mod_pages() -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn open_windhawk_mod_pages() -> Result<(), String> {
     Ok(())
+}
+
+/// Generates a crisp 64x64 matte Omarchy folder `.ico` (PNG-in-ICO format supported by Windows Vista+)
+/// using the active theme's dark body color + accent tab/stripe.
+fn generate_themed_folder_ico(
+    bg_rgb: (u8, u8, u8),
+    accent_rgb: (u8, u8, u8),
+    out_path: &Path,
+) -> Result<(), String> {
+    use image::{ImageEncoder, Rgba, RgbaImage};
+    let size = 64u32;
+    let mut img = RgbaImage::from_pixel(size, size, Rgba([0, 0, 0, 0]));
+
+    let body = Rgba([
+        bg_rgb.0.saturating_add(16),
+        bg_rgb.1.saturating_add(16),
+        bg_rgb.2.saturating_add(18),
+        255,
+    ]);
+    let tab = Rgba([accent_rgb.0, accent_rgb.1, accent_rgb.2, 255]);
+    let rim = Rgba([
+        ((bg_rgb.0 as u16 + accent_rgb.0 as u16) / 2) as u8,
+        ((bg_rgb.1 as u16 + accent_rgb.1 as u16) / 2) as u8,
+        ((bg_rgb.2 as u16 + accent_rgb.2 as u16) / 2) as u8,
+        255,
+    ]);
+
+    for y in 0..size {
+        for x in 0..size {
+            // Folder back tab (top-left)
+            let in_tab = x >= 5 && x <= 28 && y >= 11 && y <= 20;
+            // Main folder body
+            let in_body = x >= 5 && x <= 58 && y >= 18 && y <= 54;
+            // Corner rounding cutoffs
+            let corner_cut = (x == 5 && (y == 11 || y == 54))
+                || (x == 58 && (y == 18 || y == 54))
+                || (x == 28 && y == 11);
+
+            if corner_cut {
+                continue;
+            }
+            if in_body {
+                if y == 18 || y == 19 {
+                    img.put_pixel(x, y, tab);
+                } else if y == 54 || x == 5 || x == 58 {
+                    img.put_pixel(x, y, rim);
+                } else if y >= 24 && y <= 26 && x >= 11 && x <= 25 {
+                    img.put_pixel(x, y, tab);
+                } else {
+                    img.put_pixel(x, y, body);
+                }
+            } else if in_tab {
+                img.put_pixel(x, y, tab);
+            }
+        }
+    }
+
+    let mut png_bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png_bytes)
+        .write_image(&img, size, size, image::ExtendedColorType::Rgba8)
+        .map_err(|e| format!("Encode folder PNG failed: {e}"))?;
+
+    // Minimal valid ICO container wrapping a 64x64 PNG entry
+    let mut ico = Vec::with_capacity(22 + png_bytes.len());
+    ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]); // Reserved=0, Type=1 (ICO), Count=1
+    ico.push(64); // Width
+    ico.push(64); // Height
+    ico.push(0); // ColorCount
+    ico.push(0); // Reserved
+    ico.extend_from_slice(&1u16.to_le_bytes()); // Planes
+    ico.extend_from_slice(&32u16.to_le_bytes()); // BitCount
+    ico.extend_from_slice(&(png_bytes.len() as u32).to_le_bytes()); // BytesInRes
+    ico.extend_from_slice(&22u32.to_le_bytes()); // ImageOffset
+    ico.extend_from_slice(&png_bytes);
+
+    if let Some(parent) = out_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(out_path, ico).map_err(|e| format!("Write folder .ico failed: {e}"))
+}
+
+fn parse_hex_rgb_simple(hex: &str) -> (u8, u8, u8) {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() >= 6 {
+        let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(24);
+        let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(24);
+        let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(28);
+        return (r, g, b);
+    }
+    (24, 24, 28)
+}
+
+fn target_user_folders() -> Vec<PathBuf> {
+    let Ok(home) = std::env::var("USERPROFILE") else {
+        return Vec::new();
+    };
+    let h = PathBuf::from(home);
+    [
+        h.join("Downloads"),
+        h.join("Documents"),
+        h.join("Pictures"),
+        h.join("Desktop").join("Projects"),
+    ]
+    .into_iter()
+    .filter(|p| p.is_dir())
+    .collect()
+}
+
+#[cfg(windows)]
+fn set_win_file_attrs(path: &Path, attrs: u32) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES};
+    let w: Vec<u16> = path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let _ = SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs));
+    }
+}
+
+#[cfg(windows)]
+fn notify_shell_icons_changed() {
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+/// Applies bespoke Omarchy theme-colored folder icons (`desktop.ini`) to key user folders (100% reversible).
+pub fn apply_themed_folder_icons(
+    app_data_dir: &Path,
+    preset_id: &str,
+    bg_hex: &str,
+    accent_rgb: (u8, u8, u8),
+) -> Result<usize, String> {
+    let ico_path = app_data_dir
+        .join("icons")
+        .join(format!("veliq-folder-{preset_id}.ico"));
+    generate_themed_folder_ico(parse_hex_rgb_simple(bg_hex), accent_rgb, &ico_path)?;
+    let ico_str = ico_path.to_string_lossy().to_string();
+
+    let mut applied = 0usize;
+    for dir in target_user_folders() {
+        let ini = dir.join("desktop.ini");
+        let bak = dir.join("desktop.ini.veliq.bak");
+        if ini.is_file() && !bak.is_file() {
+            let _ = std::fs::copy(&ini, &bak);
+        }
+        #[cfg(windows)]
+        set_win_file_attrs(&ini, 0x80); // FILE_ATTRIBUTE_NORMAL so we can overwrite hidden/system ini
+        let content = format!(
+            "[.ShellClassInfo]\r\nIconResource={ico_str},0\r\n[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Generic\r\n"
+        );
+        if std::fs::write(&ini, content).is_ok() {
+            #[cfg(windows)]
+            {
+                set_win_file_attrs(&ini, 0x02 | 0x04); // HIDDEN | SYSTEM
+                set_win_file_attrs(&dir, 0x01); // READONLY marks folder as custom-icon enabled
+            }
+            applied += 1;
+        }
+    }
+    #[cfg(windows)]
+    if applied > 0 {
+        notify_shell_icons_changed();
+    }
+    Ok(applied)
+}
+
+pub fn restore_themed_folder_icons() -> usize {
+    let mut restored = 0usize;
+    for dir in target_user_folders() {
+        let ini = dir.join("desktop.ini");
+        let bak = dir.join("desktop.ini.veliq.bak");
+        if bak.is_file() {
+            #[cfg(windows)]
+            set_win_file_attrs(&ini, 0x80);
+            if std::fs::copy(&bak, &ini).is_ok() {
+                #[cfg(windows)]
+                set_win_file_attrs(&ini, 0x02 | 0x04);
+                let _ = std::fs::remove_file(&bak);
+                restored += 1;
+            }
+        } else if ini.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&ini) {
+                if raw.contains("veliq-folder-") {
+                    #[cfg(windows)]
+                    set_win_file_attrs(&ini, 0x80);
+                    let _ = std::fs::remove_file(&ini);
+                    restored += 1;
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    if restored > 0 {
+        notify_shell_icons_changed();
+    }
+    restored
 }

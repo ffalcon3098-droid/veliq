@@ -28,6 +28,7 @@ pnpm-debug.log*
 *.veliq.bak
 companion_tls/
 qa_attachments/
+marketing/
 
 # OS & editor junk
 .DS_Store

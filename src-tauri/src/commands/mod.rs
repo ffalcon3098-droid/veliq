@@ -5057,8 +5057,10 @@ pub fn open_path_in_tool(path: String, tool: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn list_installed_apps() -> Vec<crate::widgets::os_shell::InstalledAppEntry> {
-    crate::widgets::os_shell::list_installed_apps()
+pub async fn list_installed_apps() -> Vec<crate::widgets::os_shell::InstalledAppEntry> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::os_shell::list_installed_apps)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

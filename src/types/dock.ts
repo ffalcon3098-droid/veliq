@@ -1104,6 +1104,7 @@ export interface InstalledAppEntry {
   name: string;
   path: string;
   category: "dev" | "browser" | "media" | "system" | "app" | string;
+  iconDataUrl?: string | null;
 }
 
 export interface WindhawkEngineStatus {

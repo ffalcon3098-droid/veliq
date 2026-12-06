@@ -947,7 +947,7 @@ impl MainThreadDockRuntime {
         );
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (max_panel.min(860.0), max_panel_h.min(620.0)),
-            "os-launcher" => (max_panel.min(780.0), max_panel_h.min(560.0)),
+            "os-launcher" => (max_panel.min(820.0), max_panel_h.min(584.0)),
             "veliq-files" => (max_panel.min(980.0), max_panel_h.min(660.0)),
             "command-palette" => (max_panel.min(580.0), max_panel_h.min(460.0)),
             "cheat-sheet" => (max_panel.min(720.0), max_panel_h.min(470.0)),

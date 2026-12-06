@@ -41,7 +41,7 @@ interface VeliqOsLauncherProps {
   onClose: () => void;
 }
 
-type LauncherTab = "apps" | "themes" | "os" | "power";
+type LauncherTab = "apps" | "themes" | "os";
 
 export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   settings,
@@ -79,6 +79,12 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
     });
   }, [apps, query, category]);
 
+  const featuredApps = useMemo(() => {
+    return apps
+      .filter((a) => a.iconDataUrl && (a.category === "dev" || a.category === "browser" || a.category === "media"))
+      .slice(0, 5);
+  }, [apps]);
+
   useEffect(() => {
     setFocusedIdx(0);
   }, [query, category, tab]);
@@ -107,8 +113,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       setBusy(true);
       setBusyMsg(
         isTr
-          ? `${ct.name} tüm masaüstüne uygulanıyor...`
-          : `Applying ${ct.name} across desktop & apps...`
+          ? `${ct.name} tüm masaüstüne & klasör ikonlarına uygulanıyor...`
+          : `Applying ${ct.name} across desktop, apps & folder icons...`
       );
       try {
         await dockBridge.syncGlobalThemes(ct.id, {
@@ -152,12 +158,12 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
     setBusy(true);
     setBusyMsg(
       isTr
-        ? "VELIQ OS Omarchy modu uygulanıyor (Duvar Kağıdı + DWM + Debloat + Masaüstü HUD)..."
-        : "Activating VELIQ OS Omarchy Mode (Wallpaper + DWM + Debloat + Desktop HUD)..."
+        ? "VELIQ OS Omarchy modu uygulanıyor (Waybar + Duvar Kağıdı + Klasör İkonları + Debloat + Win/Win+E)..."
+        : "Activating VELIQ OS Omarchy Mode (Waybar + Wallpaper + Folder Icons + Debloat + Win/Win+E)..."
     );
     try {
       const targetTheme =
-        themeId || settings.activeCommunityTheme || detectActiveThemePreset(settings) || "tokyo-night";
+        themeId || settings.activeCommunityTheme || detectActiveThemePreset(settings) || "gruvbox-matte";
       const updated = await dockBridge.activateVeliqOsMode({
         themeId: targetTheme,
         hideDesktopIcons: true,
@@ -166,8 +172,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       onUpdateSettings(updated);
       setBusyMsg(
         isTr
-          ? "VELIQ OS aktif! Tüm masaüstü tek temada birleşti."
-          : "VELIQ OS is live! Entire desktop unified."
+          ? "VELIQ OS aktif! Tüm masaüstü ve klasör ikonları tek temada birleşti."
+          : "VELIQ OS is live! Entire desktop & folder icons unified."
       );
     } catch (err) {
       setBusyMsg(err instanceof Error ? err.message : String(err));
@@ -211,19 +217,23 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   };
 
   return (
-    <div className="vos-shell" role="dialog" aria-label="VELIQ OS Launcher" onKeyDown={handleKeyDown}>
-      <header className="vos-header">
+    <div
+      className="vos-shell"
+      role="dialog"
+      aria-label="VELIQ OS Start Menu"
+      onKeyDown={handleKeyDown}
+    >
+      {/* Spotlight Omarchy Command Header */}
+      <header className="vos-start-header">
         <div className="vos-brand">
           <span className="vos-diamond">◆</span>
           <span className="vos-brand-title">VELIQ OS</span>
-          <span className="vos-brand-pill">{activeThemeLabel}</span>
         </div>
 
-        <div className="vos-search-wrap">
-          <Search size={13} />
+        <div className="vos-start-search">
+          <Search size={15} />
           <input
             ref={searchRef}
-            className="vos-search-input"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -231,10 +241,11 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             }}
             placeholder={
               isTr
-                ? "Uygulama ara, Enter ile başlat..."
-                : "Search installed apps, press Enter to launch..."
+                ? "Uygulama ara veya Enter ile anında başlat..."
+                : "Search applications, press Enter to launch..."
             }
           />
+          <span className="vos-kbd-hint">ESC</span>
         </div>
 
         <button type="button" className="vos-icon-btn" onClick={onClose} title="Esc">
@@ -250,7 +261,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             onClick={() => setTab("apps")}
           >
             <AppWindow size={14} />
-            <span>{isTr ? "Uygulamalar" : "Apps"}</span>
+            <span>{isTr ? "Başlat" : "Applications"}</span>
           </button>
           <button
             type="button"
@@ -268,14 +279,6 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             <Cpu size={14} />
             <span>VELIQ OS</span>
           </button>
-          <button
-            type="button"
-            className={`vos-rail-btn ${tab === "power" ? "is-active" : ""}`}
-            onClick={() => setTab("power")}
-          >
-            <Power size={14} />
-            <span>{isTr ? "Güç" : "Power"}</span>
-          </button>
 
           <div className="vos-rail-sep" />
 
@@ -287,12 +290,33 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             type="button"
             className="vos-rail-btn"
             onClick={() => {
+              void dockBridge.launchInstalledApp("wt.exe").catch(() => {});
+              onClose();
+            }}
+          >
+            <Terminal size={14} />
+            <span>Terminal</span>
+          </button>
+          <button
+            type="button"
+            className="vos-rail-btn"
+            onClick={() => {
               void dockBridge.toggleAgentCenter(true).catch(() => {});
               onClose();
             }}
           >
             <Sparkles size={14} />
             <span>Agent Center</span>
+          </button>
+          <button
+            type="button"
+            className="vos-rail-btn"
+            onClick={() => {
+              void dockBridge.openPanel("popover", "system").catch(() => {});
+            }}
+          >
+            <Activity size={14} />
+            <span>{isTr ? "Görevler" : "Monitor"}</span>
           </button>
 
           <div className="vos-rail-footer">
@@ -312,98 +336,113 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
 
           {tab === "apps" && (
             <>
-              {!settings.veliqOsMode && (
-                <div className="vos-takeover-card">
-                  <div className="vos-takeover-head">
-                    <div>
-                      <h3>
-                        {isTr
-                          ? "Tek Tıkla VELIQ OS (Omarchy Modu)"
-                          : "1-Click VELIQ OS (Omarchy Mode)"}
-                      </h3>
-                      <p>
-                        {isTr
-                          ? "Duvar kağıdı, Windows 11 renkleri, masaüstü ikon temizliği, Desktop HUD, Terminal & Editörleri tek hamlede dönüştürür."
-                          : "Unifies wallpaper, Windows 11 DWM accents, clean desktop, Desktop HUD, terminals & code editors in one click."}
-                      </p>
-                    </div>
+              {!query.trim() && (
+                <>
+                  <div className="vos-section-label">
+                    <span>{isTr ? "Hızlı Başlat" : "Pinned & Quick Launch"}</span>
+                    <span>{activeThemeLabel.toUpperCase()}</span>
+                  </div>
+                  <div className="vos-pinned-grid">
+                    <button type="button" className="vos-pinned-tile" onClick={onOpenFiles}>
+                      <FolderOpen size={26} style={{ color: "var(--q-accent)" }} />
+                      <span>VELIQ Files</span>
+                    </button>
                     <button
                       type="button"
-                      className="vos-icon-btn is-primary"
-                      disabled={busy}
-                      onClick={() => void handleActivateVeliqOs("tokyo-night")}
+                      className="vos-pinned-tile"
+                      onClick={() => {
+                        void dockBridge.launchInstalledApp("wt.exe").catch(() => {});
+                        onClose();
+                      }}
                     >
-                      <ShieldCheck size={13} />
-                      <span>{isTr ? "VELIQ OS Başlat" : "Activate OS"}</span>
+                      <Terminal size={26} style={{ color: "var(--q-accent)" }} />
+                      <span>Terminal</span>
                     </button>
+                    <button
+                      type="button"
+                      className="vos-pinned-tile"
+                      onClick={() => setTab("themes")}
+                    >
+                      <Palette size={26} style={{ color: "var(--q-accent)" }} />
+                      <span>{isTr ? "Temalar" : "Themes"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="vos-pinned-tile"
+                      onClick={() => setTab("os")}
+                    >
+                      <Cpu size={26} style={{ color: "var(--q-accent)" }} />
+                      <span>VELIQ OS</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="vos-pinned-tile"
+                      onClick={() => onOpenSettings("general")}
+                    >
+                      <Settings size={26} style={{ color: "var(--q-accent)" }} />
+                      <span>{isTr ? "Ayarlar" : "Settings"}</span>
+                    </button>
+
+                    {featuredApps.map((entry) => (
+                      <button
+                        key={`feat-${entry.id}`}
+                        type="button"
+                        className="vos-pinned-tile"
+                        onClick={() => handleLaunchApp(entry)}
+                      >
+                        {entry.iconDataUrl ? (
+                          <img src={entry.iconDataUrl} alt="" draggable={false} />
+                        ) : (
+                          <span className="vos-app-badge">
+                            {entry.name.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                        <span>{entry.name}</span>
+                      </button>
+                    ))}
                   </div>
-                </div>
+                </>
               )}
 
-              <div className="vos-quick-strip">
-                <button type="button" className="vos-quick-tile" onClick={onOpenFiles}>
-                  <FolderOpen size={15} />
-                  <span>VELIQ Files</span>
-                </button>
-                <button
-                  type="button"
-                  className="vos-quick-tile"
-                  onClick={() => {
-                    void dockBridge.launchInstalledApp("wt.exe").catch(() => {});
-                    onClose();
-                  }}
-                >
-                  <Terminal size={15} />
-                  <span>Terminal</span>
-                </button>
-                <button
-                  type="button"
-                  className="vos-quick-tile"
-                  onClick={() => setTab("themes")}
-                >
-                  <Palette size={15} />
-                  <span>{isTr ? "Temalar" : "Themes"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="vos-quick-tile"
-                  onClick={() => {
-                    void dockBridge.openPanel("popover", "system").catch(() => {});
-                  }}
-                >
-                  <Activity size={15} />
-                  <span>{isTr ? "Sistem" : "Monitor"}</span>
-                </button>
+              <div className="vos-filter-row" style={{ justifyContent: "space-between" }}>
+                <div className="vos-filter-row">
+                  {(["all", "dev", "browser", "media", "system", "app"] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`vos-chip ${category === cat ? "is-active" : ""}`}
+                      onClick={() => setCategory(cat)}
+                    >
+                      {cat === "all"
+                        ? isTr
+                          ? `Tümü (${apps.length})`
+                          : `All (${apps.length})`
+                        : cat.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="vos-filter-row">
-                {(["all", "dev", "browser", "media", "system", "app"] as const).map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    className={`vos-chip ${category === cat ? "is-active" : ""}`}
-                    onClick={() => setCategory(cat)}
-                  >
-                    {cat === "all"
-                      ? isTr
-                        ? `Tümü (${apps.length})`
-                        : `All (${apps.length})`
-                      : cat.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-
-              <div className="vos-app-grid">
-                {filteredApps.slice(0, 60).map((entry, idx) => (
+              <div className="vos-app-grid-3">
+                {filteredApps.slice(0, 72).map((entry, idx) => (
                   <button
                     key={entry.id}
                     type="button"
                     className={`vos-app-row ${idx === focusedIdx ? "is-focused" : ""}`}
                     onClick={() => handleLaunchApp(entry)}
                   >
-                    <span className="vos-app-badge">
-                      {entry.name.slice(0, 2).toUpperCase()}
-                    </span>
+                    {entry.iconDataUrl ? (
+                      <img
+                        src={entry.iconDataUrl}
+                        alt=""
+                        className="vos-app-icon-img"
+                        draggable={false}
+                      />
+                    ) : (
+                      <span className="vos-app-badge">
+                        {entry.name.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
                     <span className="vos-app-copy">
                       <strong>{entry.name}</strong>
                       <small>{entry.category}</small>
@@ -419,8 +458,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
               <div className="vos-filter-row" style={{ justifyContent: "space-between" }}>
                 <span className="vfiles-side-label" style={{ padding: 0 }}>
                   {isTr
-                    ? "Omarchy & Topluluk Temaları (Tıkla → Tüm Sistem Değişsin)"
-                    : "Omarchy & Community Packs (Click → Sync Entire OS)"}
+                    ? "Omarchy & Topluluk Temaları (Tıkla → Tüm Sistem + Klasör İkonları)"
+                    : "Omarchy & Community Packs (Click → Sync Entire OS + Folder Icons)"}
                 </span>
                 <button
                   type="button"
@@ -458,7 +497,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                           }}
                         >
                           <span>◆ VELIQ OS</span>
-                          <span style={{ color: ct.tokens.textMuted }}>18:42</span>
+                          <span style={{ color: ct.tokens.textMuted }}>22:44</span>
                         </span>
                         <span
                           className="q-mini-dock"
@@ -543,18 +582,18 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                     </h3>
                     <p>
                       {isTr
-                        ? "Linux Omarchy hissini Windows 11 üzerinde %100 geri alınabilir şekilde açar."
-                        : "Transforms Windows 11 into a calm Omarchy-class developer OS — 100% reversible."}
+                        ? "Full-Width Omarchy Waybar, özel tema klasör ikonları, duvar kağıdı, DWM renkleri, Debloat ve Win/Win+E yakalama — tek tıkta geri alınabilir."
+                        : "Full-width Omarchy Waybar, custom themed folder icons, wallpaper, DWM accents, Debloat & Win/Win+E shell hooks — 1-click reversible."}
                     </p>
                   </div>
                 </div>
 
                 <div className="vos-takeover-checklist">
+                  <span className="vos-takeover-tag">✓ Omarchy Full-Width Waybar</span>
                   <span className="vos-takeover-tag">✓ Win Key → VELIQ Start</span>
                   <span className="vos-takeover-tag">✓ Win+E → VELIQ Files</span>
-                  <span className="vos-takeover-tag">✓ 2560×1440 Wallpaper</span>
-                  <span className="vos-takeover-tag">✓ Win11 DWM + Colors</span>
-                  <span className="vos-takeover-tag">✓ Hide Desktop Clutter</span>
+                  <span className="vos-takeover-tag">✓ Custom Theme Folder Icons</span>
+                  <span className="vos-takeover-tag">✓ 2560×1440 Wallpaper + DWM</span>
                   <span className="vos-takeover-tag">✓ Desktop HUD + Debloat</span>
                 </div>
 
@@ -635,7 +674,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                           : "Windhawk detected! Apply active theme live into Windows 11 File Explorer, Start Menu & Notifications."
                         : isTr
                           ? "Gerçek Windows 11 klasör içlerini (explorer.exe) ve Başlat menüsünü boyamak için resmi Windhawk motorunu tek tıkla kur."
-                          : "Install the official open-source Windhawk engine via winget to style native explorer.exe & Start Menu XAML interiors."}
+                          : "Install the official Windhawk engine via winget to style native explorer.exe & Start Menu XAML interiors."}
                     </p>
                   </div>
                 </div>
@@ -673,7 +712,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                         const preset =
                           settings.activeCommunityTheme ||
                           detectActiveThemePreset(settings) ||
-                          "tokyo-night";
+                          "gruvbox-matte";
                         const msg = await dockBridge.applyWindhawkLiveTheme(preset);
                         setBusyMsg(msg);
                         dockBridge.getWindhawkStatus().then(setWindhawk).catch(() => {});
@@ -684,92 +723,86 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                       }
                     }}
                   >
-                    <span>{isTr ? "Explorer & Başlat'a Canlı Uygula (UAC)" : "Apply Live to Explorer & Start (UAC)"}</span>
+                    <span>
+                      {isTr
+                        ? "Explorer & Başlat'a Canlı Uygula (UAC)"
+                        : "Apply Live to Explorer & Start (UAC)"}
+                    </span>
                   </button>
                 </div>
               </div>
             </>
           )}
-
-          {tab === "power" && (
-            <div className="vos-power-grid">
-              <button
-                type="button"
-                className="vos-power-card"
-                onClick={() => {
-                  void dockBridge.runPowerAction("lock").catch(() => {});
-                  onClose();
-                }}
-              >
-                <Lock size={18} />
-                <div>
-                  <strong>{isTr ? "Ekranı Kilitle" : "Lock Screen"}</strong>
-                  <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>Win + L</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="vos-power-card"
-                onClick={() => {
-                  void dockBridge.runPowerAction("sleep").catch(() => {});
-                  onClose();
-                }}
-              >
-                <Moon size={18} />
-                <div>
-                  <strong>{isTr ? "Uyku Modu" : "Suspend / Sleep"}</strong>
-                  <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>S3 / Modern Standby</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="vos-power-card"
-                onClick={() => {
-                  void dockBridge.runPowerAction("restart").catch(() => {});
-                  onClose();
-                }}
-              >
-                <RotateCcw size={18} />
-                <div>
-                  <strong>{isTr ? "Yeniden Başlat" : "Restart"}</strong>
-                  <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>shutdown /r</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="vos-power-card is-danger"
-                onClick={() => {
-                  void dockBridge.runPowerAction("shutdown").catch(() => {});
-                  onClose();
-                }}
-              >
-                <Power size={18} />
-                <div>
-                  <strong>{isTr ? "Bilgisayarı Kapat" : "Shut Down"}</strong>
-                  <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>shutdown /s</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="vos-power-card"
-                style={{ gridColumn: "1 / -1" }}
-                onClick={() => {
-                  onOpenLegacyWindowsStart();
-                  onClose();
-                }}
-              >
-                <AppWindow size={16} />
-                <div>
-                  <strong>{isTr ? "Klasik Windows Başlat Menüsünü Aç" : "Open Legacy Windows Start Menu"}</strong>
-                  <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>
-                    {isTr ? "İhtiyaç halinde standart Windows Başlat'a erişim" : "Fallback access to stock Windows Start"}
-                  </div>
-                </div>
-              </button>
-            </div>
-          )}
         </main>
       </div>
+
+      {/* Persistent Omarchy Status & Power Footer */}
+      <footer className="vos-start-footer">
+        <div className="vos-user-chip">
+          <span className="vos-user-avatar">◆</span>
+          <span>VELIQ OS</span>
+          <span className="vos-brand-pill">{activeThemeLabel}</span>
+        </div>
+
+        <div className="vos-footer-power">
+          <button
+            type="button"
+            className="vos-icon-btn"
+            title={isTr ? "Klasik Windows Başlat" : "Legacy Windows Start"}
+            onClick={() => {
+              onOpenLegacyWindowsStart();
+              onClose();
+            }}
+          >
+            <AppWindow size={12} />
+            <span>Win</span>
+          </button>
+          <button
+            type="button"
+            className="vos-icon-btn"
+            title={isTr ? "Ekranı Kilitle" : "Lock"}
+            onClick={() => {
+              void dockBridge.runPowerAction("lock").catch(() => {});
+              onClose();
+            }}
+          >
+            <Lock size={12} />
+          </button>
+          <button
+            type="button"
+            className="vos-icon-btn"
+            title={isTr ? "Uyku Modu" : "Sleep"}
+            onClick={() => {
+              void dockBridge.runPowerAction("sleep").catch(() => {});
+              onClose();
+            }}
+          >
+            <Moon size={12} />
+          </button>
+          <button
+            type="button"
+            className="vos-icon-btn"
+            title={isTr ? "Yeniden Başlat" : "Restart"}
+            onClick={() => {
+              void dockBridge.runPowerAction("restart").catch(() => {});
+              onClose();
+            }}
+          >
+            <RotateCcw size={12} />
+          </button>
+          <button
+            type="button"
+            className="vos-icon-btn"
+            title={isTr ? "Bilgisayarı Kapat" : "Shut Down"}
+            onClick={() => {
+              void dockBridge.runPowerAction("shutdown").catch(() => {});
+              onClose();
+            }}
+          >
+            <Power size={12} />
+          </button>
+        </div>
+      </footer>
     </div>
   );
 };

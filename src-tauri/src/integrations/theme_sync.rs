@@ -1539,7 +1539,13 @@ pub fn sync_global_themes(
         match apply_windows_dwm_accent(pal.dwm_rgb, app_data_dir) {
             Ok(()) => {
                 crate::integrations::windhawk_engine::sync_classic_win32_colors(pal.dwm_rgb);
-                synced.push("Windows 11 DWM + AccentPalette".to_string());
+                let _ = crate::integrations::windhawk_engine::apply_themed_folder_icons(
+                    app_data_dir,
+                    &pal.preset_id,
+                    &pal.bg,
+                    pal.dwm_rgb,
+                );
+                synced.push("Windows 11 DWM + AccentPalette + Folder Icons".to_string());
             }
             Err(e) => errors.push(format!("Windows DWM: {e}")),
         }
@@ -1653,6 +1659,9 @@ pub fn restore_global_themes(app_data_dir: &Path) -> Result<ThemeSyncReport, Str
     #[cfg(windows)]
     if let Ok(true) = restore_windows_dwm_accent(app_data_dir) {
         restored.push("Windows 11 DWM".to_string());
+    }
+    if crate::integrations::windhawk_engine::restore_themed_folder_icons() > 0 {
+        restored.push("Folder Icons".to_string());
     }
 
     #[cfg(windows)]
