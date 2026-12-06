@@ -75,6 +75,32 @@
   padding: 0 12px;
   border-radius: 10px !important;
   justify-content: space-between;
+  transition:
+    background 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 320ms ease,
+    box-shadow 320ms ease,
+    color 240ms ease;
+}
+
+.topbar-viewport.is-omarchy-waybar .topbar-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0 18% auto 18%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--q-accent) 36%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.topbar-viewport .topbar-item:active,
+.topbar-viewport .topbar-clock:active,
+.topbar-viewport .topbar-control-trigger:active,
+.topbar-viewport .topbar-icon-btn:active {
+  transform: scale(0.95);
 }
 
 .topbar-viewport.is-omarchy-waybar .topbar-sep {

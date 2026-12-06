@@ -43,7 +43,10 @@ export const DesktopHudWindow: React.FC = () => {
     >
       <div className="vhud-card">
         <div className="vhud-top-row">
-          <span>◆ VELIQ OS</span>
+          <span style={{ display: "inline-flex", alignItems: "center" }}>
+            <i className="vhud-live-dot" aria-hidden="true" />
+            VELIQ OS
+          </span>
           <span>{themeBadge}</span>
         </div>
 
