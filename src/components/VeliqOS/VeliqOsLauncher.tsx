@@ -9,11 +9,14 @@ import {
   Lock,
   Moon,
   Palette,
+  Plus,
   Power,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   X,
@@ -31,6 +34,7 @@ import type {
   InstalledAppEntry,
   WindhawkEngineStatus,
 } from "../../types/dock";
+import { ThemeStudioPanel, getThemeWallpaperPreviewCss } from "./ThemeStudioPanel";
 import "./veliq-os.css";
 
 function evalQuickMath(expr: string): string | null {
@@ -124,6 +128,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   const [focusedIdx, setFocusedIdx] = useState(0);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioSeed, setStudioSeed] = useState<CommunityThemeManifest | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -179,22 +185,26 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       matchWallpaperAccent: false,
     };
     onUpdateSettings(next);
-    if (next.veliqOsMode || next.autoSyncGlobalTheme) {
+    const wantWallpaper = next.syncWallpaperTheme !== false;
+    const fullSync = Boolean(next.veliqOsMode || next.autoSyncGlobalTheme);
+    if (wantWallpaper || fullSync) {
       setBusy(true);
       setBusyMsg(
         isTr
-          ? `${ct.name} tüm masaüstüne & klasör ikonlarına uygulanıyor...`
-          : `Applying ${ct.name} across desktop, apps & folder icons...`
+          ? `${ct.name} + 2.5K duvar kağıdı uygulanıyor...`
+          : `Applying ${ct.name} + 2.5K wallpaper...`
       );
       try {
         await dockBridge.syncGlobalThemes(ct.id, {
-          windowsAccent: next.syncWindowsAccent !== false,
-          wallpaper: next.syncWallpaperTheme !== false,
-          terminal: next.syncTerminalTheme !== false,
-          editors: next.syncEditorTheme !== false,
-          windhawkBridge: Boolean(next.syncWindhawkBridge),
+          windowsAccent: fullSync && next.syncWindowsAccent !== false,
+          wallpaper: wantWallpaper,
+          terminal: fullSync && next.syncTerminalTheme !== false,
+          editors: fullSync && next.syncEditorTheme !== false,
+          windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
         });
-        setBusyMsg(isTr ? `${ct.name} tüm sisteme uygulandı.` : `${ct.name} synced globally.`);
+        setBusyMsg(
+          isTr ? `${ct.name} ve duvar kağıdı güncellendi.` : `${ct.name} & wallpaper applied.`
+        );
       } catch {
         setBusyMsg(null);
       } finally {
@@ -206,15 +216,17 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   const applyHardwareThemeNow = async (presetId: (typeof THEME_PRESETS)[number]["id"]) => {
     const next = applyThemePresetToSettings(settings, presetId);
     onUpdateSettings(next);
-    if (next.veliqOsMode || next.autoSyncGlobalTheme) {
+    const wantWallpaper = next.syncWallpaperTheme !== false;
+    const fullSync = Boolean(next.veliqOsMode || next.autoSyncGlobalTheme);
+    if (wantWallpaper || fullSync) {
       setBusy(true);
       try {
         await dockBridge.syncGlobalThemes(presetId, {
-          windowsAccent: next.syncWindowsAccent !== false,
-          wallpaper: next.syncWallpaperTheme !== false,
-          terminal: next.syncTerminalTheme !== false,
-          editors: next.syncEditorTheme !== false,
-          windhawkBridge: Boolean(next.syncWindhawkBridge),
+          windowsAccent: fullSync && next.syncWindowsAccent !== false,
+          wallpaper: wantWallpaper,
+          terminal: fullSync && next.syncTerminalTheme !== false,
+          editors: fullSync && next.syncEditorTheme !== false,
+          windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
         });
       } catch {
         // ignore
@@ -228,8 +240,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
     setBusy(true);
     setBusyMsg(
       isTr
-        ? "VELIQ OS Omarchy modu uygulanıyor (Waybar + Duvar Kağıdı + Klasör İkonları + Debloat + Win/Win+E)..."
-        : "Activating VELIQ OS Omarchy Mode (Waybar + Wallpaper + Folder Icons + Debloat + Win/Win+E)..."
+        ? "Tam masaüstü modu uygulanıyor (Üst Bar + Duvar Kağıdı + Klasör İkonları + Debloat)..."
+        : "Activating Full Desktop Mode (Top Bar + Wallpaper + Folder Icons + Debloat)..."
     );
     try {
       const targetTheme =
@@ -242,8 +254,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       onUpdateSettings(updated);
       setBusyMsg(
         isTr
-          ? "VELIQ OS aktif! Tüm masaüstü ve klasör ikonları tek temada birleşti."
-          : "VELIQ OS is live! Entire desktop & folder icons unified."
+          ? "Masaüstü modu aktif! Tema, duvar kağıdı ve klasör ikonları güncellendi."
+          : "Desktop mode is live! Theme, wallpaper & folder icons unified."
       );
     } catch (err) {
       setBusyMsg(err instanceof Error ? err.message : String(err));
@@ -575,24 +587,60 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             <>
               <div className="vos-filter-row" style={{ justifyContent: "space-between" }}>
                 <span className="vfiles-side-label" style={{ padding: 0 }}>
-                  {isTr ? "Topluluk Temaları" : "Community Themes"}
+                  {isTr
+                    ? `Temalar & Otomatik 2.5K Arka Plan (${communityThemes.length})`
+                    : `Themes & Auto 2.5K Wallpapers (${communityThemes.length})`}
                 </span>
-                <button
-                  type="button"
-                  className="vos-icon-btn"
-                  onClick={() => onOpenSettings("appearance")}
-                >
-                  <span>{isTr ? "JSON İçe Aktar" : "Import JSON"}</span>
-                </button>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="vos-icon-btn"
+                    onClick={() =>
+                      dockBridge.listCommunityThemes().then(setCommunityThemes).catch(() => {})
+                    }
+                    title={isTr ? "Temalar klasörünü yenile" : "Reload themes folder"}
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`vos-icon-btn ${studioOpen ? "is-active" : "is-primary"}`}
+                    onClick={() => {
+                      setStudioSeed(null);
+                      setStudioOpen((v) => !v);
+                    }}
+                  >
+                    <Plus size={12} />
+                    <span>{isTr ? "Tema Oluştur" : "Theme Studio"}</span>
+                  </button>
+                </div>
               </div>
+
+              {studioOpen && (
+                <ThemeStudioPanel
+                  isTr={isTr}
+                  seedTheme={studioSeed}
+                  onClose={() => {
+                    setStudioOpen(false);
+                    setStudioSeed(null);
+                  }}
+                  onSaved={(saved) => {
+                    setStudioOpen(false);
+                    setStudioSeed(null);
+                    dockBridge.listCommunityThemes().then(setCommunityThemes).catch(() => {});
+                    void applyCommunityThemeNow(saved);
+                  }}
+                />
+              )}
 
               <div className="q-theme-gallery">
                 {communityThemes.map((ct) => {
                   const isSelected = settings.activeCommunityTheme === ct.id;
                   return (
-                    <button
+                    <div
                       key={ct.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       className={`q-theme-card ${isSelected ? "is-selected" : ""}`}
                       style={
                         {
@@ -602,8 +650,36 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                         } as React.CSSProperties
                       }
                       onClick={() => void applyCommunityThemeNow(ct)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          void applyCommunityThemeNow(ct);
+                        }
+                      }}
                     >
-                      <div className="q-theme-stage" style={{ background: ct.bgHex }}>
+                      <button
+                        type="button"
+                        className="q-theme-remix-btn"
+                        title={isTr ? "Özelleştir / Remixle" : "Customize / Remix"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setStudioSeed(ct);
+                          setStudioOpen(true);
+                        }}
+                      >
+                        <SlidersHorizontal size={10} />
+                      </button>
+                      <div
+                        className="q-theme-stage"
+                        style={{
+                          background: getThemeWallpaperPreviewCss(
+                            ct.bgHex,
+                            ct.accentHex,
+                            ct.swatches[2] || ct.accentHex,
+                            ct.wallpaperStyle
+                          ),
+                        }}
+                      >
                         <span
                           className="q-mini-top"
                           style={{
@@ -637,7 +713,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                           <Check size={10} />
                         </span>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -663,6 +739,17 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                       }
                       onClick={() => void applyHardwareThemeNow(preset.id)}
                     >
+                      <div
+                        className="q-theme-stage"
+                        style={{
+                          background: getThemeWallpaperPreviewCss(
+                            preset.swatches[0],
+                            preset.swatches[1],
+                            preset.swatches[2],
+                            "minimal"
+                          ),
+                        }}
+                      />
                       <div className="q-theme-meta">
                         <div className="q-theme-head">
                           <strong>{isTr ? preset.trName : preset.name}</strong>

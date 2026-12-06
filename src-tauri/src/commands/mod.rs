@@ -4970,27 +4970,34 @@ pub fn list_community_themes(
 
 #[tauri::command]
 pub fn import_community_theme(
+    app: AppHandle,
     raw_json: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<crate::integrations::community_themes::CommunityThemeManifest, String> {
-    crate::integrations::community_themes::import_community_theme_json(
+    use tauri::Emitter;
+    let manifest = crate::integrations::community_themes::import_community_theme_json(
         &state.app_data_dir,
         &raw_json,
-    )
+    )?;
+    let _ = app.emit("veliq://themes-changed", &manifest.id);
+    Ok(manifest)
 }
 
 #[tauri::command]
 pub fn delete_community_theme(
+    app: AppHandle,
     id: String,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
-    crate::integrations::community_themes::delete_community_theme(&state.app_data_dir, &id)
+    use tauri::Emitter;
+    crate::integrations::community_themes::delete_community_theme(&state.app_data_dir, &id)?;
+    let _ = app.emit("veliq://themes-changed", &id);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn open_themes_folder(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    let dir = crate::integrations::community_themes::themes_dir(&state.app_data_dir);
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = crate::integrations::community_themes::ensure_themes_readme(&state.app_data_dir);
     std::process::Command::new("explorer.exe")
         .arg(dir)
         .spawn()

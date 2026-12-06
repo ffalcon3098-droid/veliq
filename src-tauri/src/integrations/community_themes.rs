@@ -54,10 +54,46 @@ pub struct CommunityThemeManifest {
     pub accent_hex: String,
     #[serde(default = "default_accent_fg")]
     pub accent_fg_hex: String,
+    /// Procedural wallpaper art preset:
+    /// "auto" | "ridges" | "aurora" | "waves" | "orbital" | "dunes" | "sakura" | "minimal"
+    #[serde(default)]
+    pub wallpaper_style: Option<String>,
+    /// Optional local path to a custom PNG/JPG/WEBP wallpaper image bundled or chosen by user.
+    #[serde(default)]
+    pub wallpaper_image: Option<String>,
+}
+
+/// Minimal / ergonomic JSON schema so community creators can share themes in 5-8 lines
+/// OR export a full `CommunityThemeManifest`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FlexibleThemeInput {
+    pub id: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub version: Option<String>,
+    pub badge: Option<String>,
+    pub tagline: Option<String>,
+    pub bg_hex: Option<String>,
+    pub bg_elevated_hex: Option<String>,
+    pub border_hex: Option<String>,
+    pub fg_hex: Option<String>,
+    pub accent_hex: Option<String>,
+    pub secondary_hex: Option<String>,
+    pub accent_fg_hex: Option<String>,
+    pub swatches: Option<[String; 3]>,
+    pub dwm_rgb: Option<[u8; 3]>,
+    pub bar_radius: Option<u32>,
+    pub surface_radius: Option<u32>,
+    pub topbar_radius: Option<u32>,
+    pub opacity: Option<u8>,
+    pub wallpaper_style: Option<String>,
+    pub wallpaper_image: Option<String>,
+    pub tokens: Option<CommunityThemeTokens>,
 }
 
 fn default_author() -> String {
-    "VELIQ Community".to_string()
+    "Community".to_string()
 }
 
 fn default_version() -> String {
@@ -65,11 +101,188 @@ fn default_version() -> String {
 }
 
 fn default_badge() -> String {
-    "COMMUNITY".to_string()
+    "CUSTOM".to_string()
 }
 
 fn default_accent_fg() -> String {
     "#0B0C0E".to_string()
+}
+
+fn parse_hex_tuple(hex: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
+            return (r, g, b);
+        }
+    }
+    fallback
+}
+
+fn fmt_hex(rgb: (u8, u8, u8)) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb.0, rgb.1, rgb.2)
+}
+
+fn shift_rgb(rgb: (u8, u8, u8), delta: i16) -> (u8, u8, u8) {
+    let apply = |v: u8| -> u8 { (v as i16 + delta).clamp(0, 255) as u8 };
+    (apply(rgb.0), apply(rgb.1), apply(rgb.2))
+}
+
+fn blend_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+    let lerp = |x: u8, y: u8| -> u8 {
+        ((x as f32) * (1.0 - t) + (y as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    (lerp(a.0, b.0), lerp(a.1, b.1), lerp(a.2, b.2))
+}
+
+fn luminance(rgb: (u8, u8, u8)) -> f32 {
+    0.299 * (rgb.0 as f32) + 0.587 * (rgb.1 as f32) + 0.114 * (rgb.2 as f32)
+}
+
+fn build_manifest_from_flexible(input: FlexibleThemeInput) -> Result<CommunityThemeManifest, String> {
+    let id = sanitize_theme_id(&input.id);
+    if id.is_empty() || input.name.trim().is_empty() {
+        return Err("Theme manifest requires non-empty `id` and `name`.".to_string());
+    }
+
+    let bg_hex = input
+        .bg_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "#161822".to_string());
+    let accent_hex = input
+        .accent_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "#7AA2F7".to_string());
+
+    let bg_rgb = parse_hex_tuple(&bg_hex, (22, 24, 34));
+    let acc_rgb = parse_hex_tuple(&accent_hex, (122, 162, 247));
+    let bg_elev_rgb = input
+        .bg_elevated_hex
+        .as_deref()
+        .map(|h| parse_hex_tuple(h, shift_rgb(bg_rgb, 11)))
+        .unwrap_or_else(|| shift_rgb(bg_rgb, 11));
+    let border_rgb = input
+        .border_hex
+        .as_deref()
+        .map(|h| parse_hex_tuple(h, blend_rgb(bg_elev_rgb, acc_rgb, 0.28)))
+        .unwrap_or_else(|| blend_rgb(bg_elev_rgb, acc_rgb, 0.28));
+
+    let bg_elevated_hex = input
+        .bg_elevated_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| fmt_hex(bg_elev_rgb));
+    let border_hex = input
+        .border_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| fmt_hex(border_rgb));
+    let fg_hex = input
+        .fg_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if luminance(bg_rgb) > 145.0 {
+                "#181A20".to_string()
+            } else {
+                "#ECEFF6".to_string()
+            }
+        });
+    let fg_rgb = parse_hex_tuple(&fg_hex, (236, 239, 246));
+    let accent_fg_hex = input
+        .accent_fg_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if luminance(acc_rgb) > 132.0 {
+                "#101218".to_string()
+            } else {
+                "#F8FAFC".to_string()
+            }
+        });
+
+    let secondary_hex = input
+        .secondary_hex
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| input.swatches.as_ref().map(|s| s[2].clone()))
+        .unwrap_or_else(|| fmt_hex(blend_rgb(acc_rgb, (255, 255, 255), 0.28)));
+
+    let swatches = input.swatches.unwrap_or_else(|| {
+        [
+            bg_elevated_hex.clone(),
+            accent_hex.clone(),
+            secondary_hex.clone(),
+        ]
+    });
+    let dwm_rgb = input.dwm_rgb.unwrap_or([acc_rgb.0, acc_rgb.1, acc_rgb.2]);
+
+    let alpha_top = (input.opacity.unwrap_or(96).clamp(72, 100) as f32) / 100.0;
+    let alpha_bot = (alpha_top + 0.02).min(0.99);
+    let bar_radius = input.bar_radius.unwrap_or(14).min(28);
+    let surface_radius = input.surface_radius.unwrap_or(14).min(28);
+    let topbar_radius = input.topbar_radius.unwrap_or(999);
+
+    let tokens = input.tokens.unwrap_or_else(|| CommunityThemeTokens {
+        bar_bg: format!(
+            "linear-gradient(180deg, rgba({}, {}, {}, {:.2}) 0%, rgba({}, {}, {}, {:.2}) 100%)",
+            bg_elev_rgb.0,
+            bg_elev_rgb.1,
+            bg_elev_rgb.2,
+            alpha_top,
+            bg_rgb.0,
+            bg_rgb.1,
+            bg_rgb.2,
+            alpha_bot
+        ),
+        surface_bg: format!(
+            "linear-gradient(180deg, rgba({}, {}, {}, {:.2}) 0%, rgba({}, {}, {}, {:.2}) 100%)",
+            bg_elev_rgb.0,
+            bg_elev_rgb.1,
+            bg_elev_rgb.2,
+            (alpha_top + 0.01).min(0.99),
+            shift_rgb(bg_rgb, -5).0,
+            shift_rgb(bg_rgb, -5).1,
+            shift_rgb(bg_rgb, -5).2,
+            0.99
+        ),
+        surface_elevated: format!("rgba({}, {}, {}, 0.08)", acc_rgb.0, acc_rgb.1, acc_rgb.2),
+        border: format!("1px solid rgba({}, {}, {}, 0.24)", acc_rgb.0, acc_rgb.1, acc_rgb.2),
+        text: fg_hex.clone(),
+        text_muted: format!("rgba({}, {}, {}, 0.65)", fg_rgb.0, fg_rgb.1, fg_rgb.2),
+        accent: accent_hex.clone(),
+        clock_color: accent_hex.clone(),
+        bar_radius,
+        surface_radius,
+        topbar_radius,
+    });
+
+    Ok(CommunityThemeManifest {
+        id,
+        name: input.name.trim().to_string(),
+        author: input.author.filter(|s| !s.trim().is_empty()).unwrap_or_else(default_author),
+        version: input.version.filter(|s| !s.trim().is_empty()).unwrap_or_else(default_version),
+        badge: input
+            .badge
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_uppercase())
+            .unwrap_or_else(default_badge),
+        tagline: input
+            .tagline
+            .unwrap_or_else(|| "Custom community theme".to_string()),
+        built_in: false,
+        swatches,
+        dwm_rgb,
+        tokens,
+        bg_hex,
+        bg_elevated_hex,
+        border_hex,
+        fg_hex,
+        accent_hex,
+        accent_fg_hex,
+        wallpaper_style: input.wallpaper_style.filter(|s| !s.trim().is_empty()),
+        wallpaper_image: input.wallpaper_image.filter(|s| !s.trim().is_empty()),
+    })
 }
 
 pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
@@ -77,10 +290,10 @@ pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
         CommunityThemeManifest {
             id: "catppuccin-mocha".into(),
             name: "Catppuccin Mocha".into(),
-            author: "VELIQ Community".into(),
+            author: "Community".into(),
             version: "1.0.0".into(),
-            badge: "COMMUNITY".into(),
-            tagline: "Warm espresso dark · mauve accent & soft slate contrast".into(),
+            badge: "PASTEL".into(),
+            tagline: "Warm espresso dark · mauve accent & soft orbital bloom".into(),
             built_in: true,
             swatches: ["#1E1E2E".into(), "#CBA6F7".into(), "#89B4FA".into()],
             dwm_rgb: [176, 134, 232],
@@ -103,14 +316,16 @@ pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
             fg_hex: "#CDD6F4".into(),
             accent_hex: "#CBA6F7".into(),
             accent_fg_hex: "#11111B".into(),
+            wallpaper_style: Some("orbital".into()),
+            wallpaper_image: None,
         },
         CommunityThemeManifest {
             id: "tokyo-night".into(),
             name: "Tokyo Night".into(),
-            author: "VELIQ Community".into(),
+            author: "Community".into(),
             version: "1.0.0".into(),
-            badge: "OMARCHY".into(),
-            tagline: "Deep midnight navy · electric cobalt & soft cyan precision".into(),
+            badge: "MIDNIGHT".into(),
+            tagline: "Deep midnight navy · cobalt silk aurora & crisp cyan".into(),
             built_in: true,
             swatches: ["#1A1B26".into(), "#7AA2F7".into(), "#7DCFFF".into()],
             dwm_rgb: [98, 138, 224],
@@ -133,16 +348,18 @@ pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
             fg_hex: "#C0CAF5".into(),
             accent_hex: "#7AA2F7".into(),
             accent_fg_hex: "#15161E".into(),
+            wallpaper_style: Some("aurora".into()),
+            wallpaper_image: None,
         },
         CommunityThemeManifest {
             id: "gruvbox-matte".into(),
             name: "Gruvbox Matte".into(),
-            author: "VELIQ Community".into(),
+            author: "Community".into(),
             version: "1.0.0".into(),
-            badge: "RETRO DEV".into(),
-            tagline: "Warm roasted charcoal · ochre gold & muted sage".into(),
+            badge: "RETRO".into(),
+            tagline: "Warm roasted charcoal · ochre sunset ridges & sage".into(),
             built_in: true,
-            swatches: ["#282828".into(), "#D79921".into(), "#98971A".into()],
+            swatches: ["#282828".into(), "#FABD2F".into(), "#98971A".into()],
             dwm_rgb: [196, 136, 36],
             tokens: CommunityThemeTokens {
                 bar_bg: "linear-gradient(180deg, rgba(40, 40, 40, 0.97) 0%, rgba(29, 32, 33, 0.99) 100%)".into(),
@@ -163,14 +380,16 @@ pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
             fg_hex: "#EBDBB2".into(),
             accent_hex: "#FABD2F".into(),
             accent_fg_hex: "#1D2021".into(),
+            wallpaper_style: Some("ridges".into()),
+            wallpaper_image: None,
         },
         CommunityThemeManifest {
             id: "nord-polar".into(),
             name: "Nord Polar".into(),
-            author: "VELIQ Community".into(),
+            author: "Community".into(),
             version: "1.0.0".into(),
             badge: "ARCTIC".into(),
-            tagline: "Calm polar slate · frost cyan & snowstorm monochrome".into(),
+            tagline: "Calm polar slate · frost aurora & Nordic fjord peaks".into(),
             built_in: true,
             swatches: ["#2E3440".into(), "#88C0D0".into(), "#81A1C1".into()],
             dwm_rgb: [110, 162, 184],
@@ -193,12 +412,240 @@ pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
             fg_hex: "#ECEFF4".into(),
             accent_hex: "#88C0D0".into(),
             accent_fg_hex: "#242933".into(),
+            wallpaper_style: Some("ridges".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "everforest-deep".into(),
+            name: "Everforest Deep".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "FOREST".into(),
+            tagline: "Misty pine slate · soft moss green & warm parchment".into(),
+            built_in: true,
+            swatches: ["#272E33".into(), "#A7C080".into(), "#83C092".into()],
+            dwm_rgb: [132, 166, 102],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(39, 46, 51, 0.96) 0%, rgba(30, 35, 38, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(35, 42, 46, 0.98) 0%, rgba(25, 30, 33, 0.99) 100%)".into(),
+                surface_elevated: "rgba(167, 192, 128, 0.07)".into(),
+                border: "1px solid rgba(167, 192, 128, 0.22)".into(),
+                text: "#D3C6AA".into(),
+                text_muted: "rgba(211, 198, 170, 0.62)".into(),
+                accent: "#A7C080".into(),
+                clock_color: "#A7C080".into(),
+                bar_radius: 12,
+                surface_radius: 12,
+                topbar_radius: 16,
+            },
+            bg_hex: "#1E2326".into(),
+            bg_elevated_hex: "#272E33".into(),
+            border_hex: "#384B55".into(),
+            fg_hex: "#D3C6AA".into(),
+            accent_hex: "#A7C080".into(),
+            accent_fg_hex: "#1E2326".into(),
+            wallpaper_style: Some("ridges".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "rose-pine".into(),
+            name: "Rosé Pine Moon".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "BLOOM".into(),
+            tagline: "Velvet plum dusk · rose-gold crescent & iris mist".into(),
+            built_in: true,
+            swatches: ["#232136".into(), "#EA9A97".into(), "#C4A7E7".into()],
+            dwm_rgb: [216, 146, 146],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(35, 33, 54, 0.96) 0%, rgba(25, 23, 36, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(31, 29, 46, 0.98) 0%, rgba(21, 19, 32, 0.99) 100%)".into(),
+                surface_elevated: "rgba(234, 154, 151, 0.07)".into(),
+                border: "1px solid rgba(234, 154, 151, 0.24)".into(),
+                text: "#E0DEF4".into(),
+                text_muted: "rgba(224, 222, 244, 0.62)".into(),
+                accent: "#EA9A97".into(),
+                clock_color: "#EBBCBA".into(),
+                bar_radius: 18,
+                surface_radius: 16,
+                topbar_radius: 999,
+            },
+            bg_hex: "#191724".into(),
+            bg_elevated_hex: "#232136".into(),
+            border_hex: "#393552".into(),
+            fg_hex: "#E0DEF4".into(),
+            accent_hex: "#EA9A97".into(),
+            accent_fg_hex: "#191724".into(),
+            wallpaper_style: Some("aurora".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "kanagawa-wave".into(),
+            name: "Kanagawa Wave".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "UKIYO-E".into(),
+            tagline: "Sumi ink night · crystal ocean waves & carp gold rim".into(),
+            built_in: true,
+            swatches: ["#1F1F28".into(), "#7E9CD8".into(), "#E6C384".into()],
+            dwm_rgb: [120, 148, 206],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(31, 31, 40, 0.96) 0%, rgba(22, 22, 29, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(28, 28, 37, 0.98) 0%, rgba(19, 19, 26, 0.99) 100%)".into(),
+                surface_elevated: "rgba(126, 156, 216, 0.07)".into(),
+                border: "1px solid rgba(230, 195, 132, 0.20)".into(),
+                text: "#DCD7BA".into(),
+                text_muted: "rgba(220, 215, 186, 0.60)".into(),
+                accent: "#7E9CD8".into(),
+                clock_color: "#E6C384".into(),
+                bar_radius: 12,
+                surface_radius: 12,
+                topbar_radius: 14,
+            },
+            bg_hex: "#16161D".into(),
+            bg_elevated_hex: "#1F1F28".into(),
+            border_hex: "#363646".into(),
+            fg_hex: "#DCD7BA".into(),
+            accent_hex: "#7E9CD8".into(),
+            accent_fg_hex: "#16161D".into(),
+            wallpaper_style: Some("waves".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "dracula-nocturne".into(),
+            name: "Dracula Nocturne".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "NEON".into(),
+            tagline: "Obsidian violet · orchid plasma ribbons & crisp white".into(),
+            built_in: true,
+            swatches: ["#282A36".into(), "#BD93F9".into(), "#FF79C6".into()],
+            dwm_rgb: [176, 126, 240],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(40, 42, 54, 0.96) 0%, rgba(28, 29, 39, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(33, 35, 46, 0.98) 0%, rgba(22, 23, 31, 0.99) 100%)".into(),
+                surface_elevated: "rgba(189, 147, 249, 0.07)".into(),
+                border: "1px solid rgba(189, 147, 249, 0.25)".into(),
+                text: "#F8F8F2".into(),
+                text_muted: "rgba(248, 248, 242, 0.62)".into(),
+                accent: "#BD93F9".into(),
+                clock_color: "#FF79C6".into(),
+                bar_radius: 14,
+                surface_radius: 14,
+                topbar_radius: 999,
+            },
+            bg_hex: "#1E1F29".into(),
+            bg_elevated_hex: "#282A36".into(),
+            border_hex: "#44475A".into(),
+            fg_hex: "#F8F8F2".into(),
+            accent_hex: "#BD93F9".into(),
+            accent_fg_hex: "#1E1F29".into(),
+            wallpaper_style: Some("aurora".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "solarized-dune".into(),
+            name: "Solarized Dune".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "DESERT".into(),
+            tagline: "Deep oasis teal · starlit desert dunes & amber gold".into(),
+            built_in: true,
+            swatches: ["#073642".into(), "#2AA198".into(), "#B58900".into()],
+            dwm_rgb: [42, 161, 152],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(7, 54, 66, 0.96) 0%, rgba(0, 43, 54, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(5, 48, 59, 0.98) 0%, rgba(0, 35, 44, 0.99) 100%)".into(),
+                surface_elevated: "rgba(42, 161, 152, 0.08)".into(),
+                border: "1px solid rgba(42, 161, 152, 0.26)".into(),
+                text: "#EEE8D5".into(),
+                text_muted: "rgba(238, 232, 213, 0.64)".into(),
+                accent: "#2AA198".into(),
+                clock_color: "#B58900".into(),
+                bar_radius: 10,
+                surface_radius: 12,
+                topbar_radius: 12,
+            },
+            bg_hex: "#002B36".into(),
+            bg_elevated_hex: "#073642".into(),
+            border_hex: "#184E5C".into(),
+            fg_hex: "#EEE8D5".into(),
+            accent_hex: "#2AA198".into(),
+            accent_fg_hex: "#002B36".into(),
+            wallpaper_style: Some("dunes".into()),
+            wallpaper_image: None,
+        },
+        CommunityThemeManifest {
+            id: "sakura-ink".into(),
+            name: "Sakura Ink".into(),
+            author: "Community".into(),
+            version: "1.0.0".into(),
+            badge: "ZEN".into(),
+            tagline: "Dark sumi plum · soft cherry blossom mist & drifting petals".into(),
+            built_in: true,
+            swatches: ["#211B27".into(), "#F29CB8".into(), "#F5C2E7".into()],
+            dwm_rgb: [228, 146, 174],
+            tokens: CommunityThemeTokens {
+                bar_bg: "linear-gradient(180deg, rgba(33, 27, 39, 0.96) 0%, rgba(22, 19, 26, 0.99) 100%)".into(),
+                surface_bg: "linear-gradient(180deg, rgba(29, 23, 35, 0.98) 0%, rgba(19, 15, 23, 0.99) 100%)".into(),
+                surface_elevated: "rgba(242, 156, 184, 0.07)".into(),
+                border: "1px solid rgba(242, 156, 184, 0.24)".into(),
+                text: "#F4EAF0".into(),
+                text_muted: "rgba(244, 234, 240, 0.64)".into(),
+                accent: "#F29CB8".into(),
+                clock_color: "#F5C2E7".into(),
+                bar_radius: 18,
+                surface_radius: 16,
+                topbar_radius: 999,
+            },
+            bg_hex: "#16131A".into(),
+            bg_elevated_hex: "#211B27".into(),
+            border_hex: "#382D42".into(),
+            fg_hex: "#F4EAF0".into(),
+            accent_hex: "#F29CB8".into(),
+            accent_fg_hex: "#16131A".into(),
+            wallpaper_style: Some("sakura".into()),
+            wallpaper_image: None,
         },
     ]
 }
 
 pub fn themes_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("themes")
+}
+
+pub fn ensure_themes_readme(app_data_dir: &Path) -> PathBuf {
+    let dir = themes_dir(app_data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let readme = dir.join("README.txt");
+    if !readme.exists() {
+        let content = r##"COMMUNITY THEMES FOLDER
+=======================
+
+Drop any `.json` theme file here and reload Themes in Settings or Start Menu!
+
+Minimal example (save as `cyber-mint.json`):
+{
+  "id": "cyber-mint",
+  "name": "Cyber Mint",
+  "author": "@yourname",
+  "badge": "CYBER",
+  "tagline": "Dark slate & electric mint aurora",
+  "bgHex": "#0E1418",
+  "accentHex": "#34D399",
+  "secondaryHex": "#38BDF8",
+  "wallpaperStyle": "aurora"
+}
+
+Available `wallpaperStyle` values (auto-generates 2560x1440 wallpaper):
+  "ridges" | "aurora" | "waves" | "orbital" | "dunes" | "sakura" | "minimal"
+
+Or specify your own wallpaper image:
+  "wallpaperImage": "C:\\Users\\You\\Pictures\\my-wallpaper.png"
+"##;
+        let _ = std::fs::write(&readme, content);
+    }
+    dir
 }
 
 fn sanitize_theme_id(raw: &str) -> String {
@@ -215,24 +662,36 @@ pub fn list_community_themes(app_data_dir: &Path) -> Vec<CommunityThemeManifest>
     let mut list = builtin_community_themes();
     let dir = themes_dir(app_data_dir);
     if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut custom: Vec<CommunityThemeManifest> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
             if let Ok(raw) = std::fs::read_to_string(&path) {
-                if let Ok(mut manifest) = serde_json::from_str::<CommunityThemeManifest>(&raw) {
+                let parsed = serde_json::from_str::<CommunityThemeManifest>(&raw)
+                    .ok()
+                    .or_else(|| {
+                        serde_json::from_str::<FlexibleThemeInput>(&raw)
+                            .ok()
+                            .and_then(|f| build_manifest_from_flexible(f).ok())
+                    });
+                if let Some(mut manifest) = parsed {
                     manifest.id = sanitize_theme_id(&manifest.id);
                     if manifest.id.is_empty() {
                         continue;
                     }
                     manifest.built_in = false;
-                    if let Some(existing) = list.iter_mut().find(|t| t.id == manifest.id) {
-                        *existing = manifest;
-                    } else {
-                        list.push(manifest);
-                    }
+                    custom.push(manifest);
                 }
+            }
+        }
+        custom.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        for manifest in custom {
+            if let Some(existing) = list.iter_mut().find(|t| t.id == manifest.id) {
+                *existing = manifest;
+            } else {
+                list.push(manifest);
             }
         }
     }
@@ -250,15 +709,22 @@ pub fn import_community_theme_json(
     app_data_dir: &Path,
     raw_json: &str,
 ) -> Result<CommunityThemeManifest, String> {
-    let mut manifest: CommunityThemeManifest = serde_json::from_str(raw_json)
-        .map_err(|e| format!("Invalid .veliq-theme JSON: {e}"))?;
-    manifest.id = sanitize_theme_id(&manifest.id);
-    if manifest.id.is_empty() || manifest.name.trim().is_empty() {
-        return Err("Theme manifest requires non-empty `id` and `name`.".to_string());
-    }
-    manifest.built_in = false;
-    let dir = themes_dir(app_data_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed creating themes dir: {e}"))?;
+    let manifest = match serde_json::from_str::<CommunityThemeManifest>(raw_json) {
+        Ok(mut full) => {
+            full.id = sanitize_theme_id(&full.id);
+            if full.id.is_empty() || full.name.trim().is_empty() {
+                return Err("Theme manifest requires non-empty `id` and `name`.".to_string());
+            }
+            full.built_in = false;
+            full
+        }
+        Err(_) => {
+            let flex: FlexibleThemeInput = serde_json::from_str(raw_json)
+                .map_err(|e| format!("Invalid theme JSON: {e}"))?;
+            build_manifest_from_flexible(flex)?
+        }
+    };
+    let dir = ensure_themes_readme(app_data_dir);
     let target = dir.join(format!("{}.json", manifest.id));
     let formatted = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("Serialize theme failed: {e}"))?;
@@ -290,7 +756,7 @@ pub fn terminal_scheme_from_community(m: &CommunityThemeManifest) -> Value {
         "yellow": "#F9E2AF",
         "blue": "#89B4FA",
         "purple": m.accent_hex,
-        "cyan": "#94E2D5",
+        "cyan": m.swatches[2],
         "white": m.fg_hex,
         "brightBlack": "#585B70",
         "brightRed": "#F38BA8",
@@ -298,7 +764,7 @@ pub fn terminal_scheme_from_community(m: &CommunityThemeManifest) -> Value {
         "brightYellow": "#F9E2AF",
         "brightBlue": "#89B4FA",
         "brightPurple": m.accent_hex,
-        "brightCyan": "#94E2D5",
+        "brightCyan": m.swatches[2],
         "brightWhite": "#FFFFFF"
     })
 }

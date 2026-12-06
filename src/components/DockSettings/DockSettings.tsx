@@ -37,6 +37,10 @@ import type {
   TaskbarStateInfo,
   WindhawkEngineStatus,
 } from "../../types/dock";
+import {
+  ThemeStudioPanel,
+  getThemeWallpaperPreviewCss,
+} from "../VeliqOS/ThemeStudioPanel";
 
 type SettingsTab = "general" | "appearance" | "os" | "ai" | "system";
 
@@ -139,6 +143,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const [themeSyncBusy, setThemeSyncBusy] = useState(false);
   const [globalThemeStatus, setGlobalThemeStatus] = useState<GlobalThemeStatus | null>(null);
   const [communityThemes, setCommunityThemes] = useState<CommunityThemeManifest[]>([]);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioSeed, setStudioSeed] = useState<CommunityThemeManifest | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importJsonDraft, setImportJsonDraft] = useState("");
   const [communityMsg, setCommunityMsg] = useState<string | null>(null);
@@ -219,6 +225,36 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     }
   };
 
+  const autoSyncThemeOnPick = (
+    presetId: string,
+    targetSettings: DockSettingsType
+  ) => {
+    const wantWallpaper = targetSettings.syncWallpaperTheme !== false;
+    const fullSync = Boolean(
+      targetSettings.autoSyncGlobalTheme || targetSettings.veliqOsMode
+    );
+    if (!wantWallpaper && !fullSync) return;
+    setThemeSyncBusy(true);
+    void dockBridge
+      .syncGlobalThemes(presetId, {
+        windowsAccent: fullSync && targetSettings.syncWindowsAccent !== false,
+        wallpaper: wantWallpaper,
+        terminal: fullSync && targetSettings.syncTerminalTheme !== false,
+        editors: fullSync && targetSettings.syncEditorTheme !== false,
+        windhawkBridge: fullSync && Boolean(targetSettings.syncWindhawkBridge),
+      })
+      .then((rep) => {
+        setThemeSyncMsg(rep.message);
+        refreshGlobalThemeStatus();
+      })
+      .catch((err) => {
+        setThemeSyncMsg(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        setThemeSyncBusy(false);
+      });
+  };
+
   const handleImportCommunityTheme = async () => {
     if (!importJsonDraft.trim()) return;
     try {
@@ -240,9 +276,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
         matchWallpaperAccent: false,
       };
       onUpdate(next);
-      if (next.autoSyncGlobalTheme) {
-        void runGlobalThemeSync(imported.id, next);
-      }
+      autoSyncThemeOnPick(imported.id, next);
     } catch (err) {
       setCommunityMsg(err instanceof Error ? err.message : String(err));
     }
@@ -639,9 +673,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         onClick={() => {
                           const next = applyThemePresetToSettings(settings, preset.id);
                           onUpdate(next);
-                          if (next.autoSyncGlobalTheme) {
-                            void runGlobalThemeSync(preset.id, next);
-                          }
+                          autoSyncThemeOnPick(preset.id, next);
                         }}
                       >
                         <div className="q-theme-stage" aria-hidden="true">
@@ -679,17 +711,40 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                 <div className="q-set-group-head">
                   <span className="q-set-group-title">
                     {isTr
-                      ? "Topluluk Temaları (.veliq-theme.json)"
-                      : "Community Themes (.veliq-theme.json)"}
+                      ? `Topluluk Temaları & Stüdyo (${communityThemes.length})`
+                      : `Community Themes & Studio (${communityThemes.length})`}
                   </span>
                   <div className="q-community-actions">
                     <button
                       type="button"
+                      className={`q-set-btn ${studioOpen ? "" : "is-primary"}`}
+                      onClick={() => {
+                        setStudioSeed(null);
+                        setImportOpen(false);
+                        setStudioOpen((v) => !v);
+                      }}
+                    >
+                      <Palette size={11} />
+                      <span>{isTr ? "Tema Stüdyosu" : "Theme Studio"}</span>
+                    </button>
+                    <button
+                      type="button"
                       className="q-set-btn"
-                      onClick={() => setImportOpen((v) => !v)}
+                      onClick={() => {
+                        setStudioOpen(false);
+                        setImportOpen((v) => !v);
+                      }}
                     >
                       <Plus size={11} />
-                      <span>{isTr ? "JSON İçe Aktar" : "Import JSON"}</span>
+                      <span>JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="q-set-btn"
+                      onClick={() => refreshCommunityThemes()}
+                      title={isTr ? "Temalar klasörünü yeniden tara" : "Reload themes folder"}
+                    >
+                      <RefreshCw size={11} />
                     </button>
                     <button
                       type="button"
@@ -702,6 +757,37 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {studioOpen && (
+                  <ThemeStudioPanel
+                    isTr={isTr}
+                    seedTheme={studioSeed}
+                    onClose={() => {
+                      setStudioOpen(false);
+                      setStudioSeed(null);
+                    }}
+                    onSaved={(saved) => {
+                      setStudioOpen(false);
+                      setStudioSeed(null);
+                      refreshCommunityThemes();
+                      const next: DockSettingsType = {
+                        ...settings,
+                        studioSurface: "nocturne",
+                        theme: "dark-glass",
+                        accentColor: saved.accentHex,
+                        activeCommunityTheme: saved.id,
+                        matchWallpaperAccent: false,
+                      };
+                      onUpdate(next);
+                      autoSyncThemeOnPick(saved.id, next);
+                      setCommunityMsg(
+                        isTr
+                          ? `"${saved.name}" kaydedildi ve duvar kağıdı uygulandı.`
+                          : `Saved & applied "${saved.name}" with 2.5K wallpaper.`
+                      );
+                    }}
+                  />
+                )}
 
                 {importOpen && (
                   <div className="q-community-import-box">
@@ -772,9 +858,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             matchWallpaperAccent: false,
                           };
                           onUpdate(next);
-                          if (next.autoSyncGlobalTheme) {
-                            void runGlobalThemeSync(ct.id, next);
-                          }
+                          autoSyncThemeOnPick(ct.id, next);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
@@ -788,12 +872,24 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               matchWallpaperAccent: false,
                             };
                             onUpdate(next);
-                            if (next.autoSyncGlobalTheme) {
-                              void runGlobalThemeSync(ct.id, next);
-                            }
+                            autoSyncThemeOnPick(ct.id, next);
                           }
                         }}
                       >
+                        <button
+                          type="button"
+                          className="q-theme-remix-btn"
+                          style={!ct.builtIn ? { right: 30 } : undefined}
+                          title={isTr ? "Özelleştir / Remixle" : "Customize / Remix"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setStudioSeed(ct);
+                            setImportOpen(false);
+                            setStudioOpen(true);
+                          }}
+                        >
+                          <SlidersHorizontal size={10} />
+                        </button>
                         {!ct.builtIn && (
                           <button
                             type="button"
@@ -810,7 +906,14 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         <div
                           className="q-theme-stage"
                           aria-hidden="true"
-                          style={{ background: ct.bgHex }}
+                          style={{
+                            background: getThemeWallpaperPreviewCss(
+                              ct.bgHex,
+                              ct.accentHex,
+                              ct.swatches[2] || ct.accentHex,
+                              ct.wallpaperStyle
+                            ),
+                          }}
                         >
                           <span
                             className="q-mini-top"

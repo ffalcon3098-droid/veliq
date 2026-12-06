@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Check, LayoutDashboard, Palette, RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  Check,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Palette,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import {
   THEME_PRESETS,
@@ -7,6 +14,7 @@ import {
   detectActiveThemePreset,
 } from "../../themes/themePresets";
 import type { CommunityThemeManifest, DockSettings } from "../../types/dock";
+import { getThemeWallpaperPreviewCss } from "./ThemeStudioPanel";
 import "./veliq-os.css";
 
 interface OsThemeSwitcherPopoverProps {
@@ -27,16 +35,20 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
     dockBridge.listCommunityThemes().then(setCommunityThemes).catch(() => {});
   }, []);
 
-  const syncIfEnabled = async (presetId: string, next: DockSettings) => {
-    if (!next.veliqOsMode && !next.autoSyncGlobalTheme) return;
+  const autoWallpaperOn = settings.syncWallpaperTheme !== false;
+
+  const syncThemeAndWallpaper = async (presetId: string, next: DockSettings) => {
+    const wantWallpaper = next.syncWallpaperTheme !== false;
+    const fullSync = Boolean(next.veliqOsMode || next.autoSyncGlobalTheme);
+    if (!wantWallpaper && !fullSync) return;
     setBusy(true);
     try {
       await dockBridge.syncGlobalThemes(presetId, {
-        windowsAccent: next.syncWindowsAccent !== false,
-        wallpaper: next.syncWallpaperTheme !== false,
-        terminal: next.syncTerminalTheme !== false,
-        editors: next.syncEditorTheme !== false,
-        windhawkBridge: Boolean(next.syncWindhawkBridge),
+        windowsAccent: fullSync && next.syncWindowsAccent !== false,
+        wallpaper: wantWallpaper,
+        terminal: fullSync && next.syncTerminalTheme !== false,
+        editors: fullSync && next.syncEditorTheme !== false,
+        windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
       });
     } catch {
       // ignore
@@ -47,14 +59,35 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
 
   return (
     <div className="vos-shell" style={{ padding: 12, gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
         <div className="vos-brand">
           <Palette size={14} style={{ color: "var(--q-accent)" }} />
           <span className="vos-brand-title">
             {isTr ? "TEMALAR" : "THEMES"}
           </span>
         </div>
-        {busy && <span className="vos-brand-pill">SYNC...</span>}
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+          {busy && <span className="vos-brand-pill">SYNC...</span>}
+          <button
+            type="button"
+            className={`vos-icon-btn ${autoWallpaperOn ? "is-active" : ""}`}
+            style={{ padding: "3px 7px", fontSize: 10 }}
+            onClick={() =>
+              onUpdateSettings({
+                ...settings,
+                syncWallpaperTheme: !autoWallpaperOn,
+              })
+            }
+            title={
+              isTr
+                ? "Tema seçildiğinde 2.5K duvar kağıdını otomatik değiştir"
+                : "Automatically switch 2.5K wallpaper when picking a theme"
+            }
+          >
+            <ImageIcon size={11} />
+            <span>{isTr ? "Oto BG" : "Auto BG"}</span>
+          </button>
+        </div>
       </div>
 
       <div style={{ display: "flex", gap: 6 }}>
@@ -119,7 +152,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
 
       <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
         <span className="vfiles-side-label" style={{ padding: "2px 2px" }}>
-          COMMUNITY
+          {isTr ? `TEMALAR (${communityThemes.length})` : `CURATED & COMMUNITY (${communityThemes.length})`}
         </span>
         {communityThemes.map((ct) => {
           const active = settings.activeCommunityTheme === ct.id;
@@ -138,22 +171,27 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
                   matchWallpaperAccent: false,
                 };
                 onUpdateSettings(next);
-                void syncIfEnabled(ct.id, next);
+                void syncThemeAndWallpaper(ct.id, next);
               }}
             >
               <span
-                className="vos-app-badge"
+                className="vos-theme-mini-bg"
                 style={{
-                  background: ct.bgHex,
-                  border: `1.5px solid ${ct.accentHex}`,
-                  color: ct.accentHex,
+                  background: getThemeWallpaperPreviewCss(
+                    ct.bgHex,
+                    ct.accentHex,
+                    ct.swatches[2] || ct.accentHex,
+                    ct.wallpaperStyle
+                  ),
+                  borderColor: ct.accentHex,
                 }}
-              >
-                ◆
-              </span>
+              />
               <span className="vos-app-copy" style={{ flex: 1 }}>
                 <strong>{ct.name}</strong>
-                <small>{ct.badge}</small>
+                <small>
+                  {ct.badge}
+                  {!ct.builtIn ? ` · ${ct.author}` : ""}
+                </small>
               </span>
               {active && <Check size={13} style={{ color: "var(--q-accent)" }} />}
             </button>
@@ -161,7 +199,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
         })}
 
         <span className="vfiles-side-label" style={{ padding: "6px 2px 2px" }}>
-          HARDWARE
+          {isTr ? "DONANIM" : "HARDWARE"}
         </span>
         {THEME_PRESETS.map((p) => {
           const active = detectActiveThemePreset(settings) === p.id;
@@ -173,19 +211,21 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
               onClick={() => {
                 const next = applyThemePresetToSettings(settings, p.id);
                 onUpdateSettings(next);
-                void syncIfEnabled(p.id, next);
+                void syncThemeAndWallpaper(p.id, next);
               }}
             >
               <span
-                className="vos-app-badge"
+                className="vos-theme-mini-bg"
                 style={{
-                  background: p.swatches[0],
-                  border: `1.5px solid ${p.swatches[1]}`,
-                  color: p.swatches[1],
+                  background: getThemeWallpaperPreviewCss(
+                    p.swatches[0],
+                    p.swatches[1],
+                    p.swatches[2],
+                    "minimal"
+                  ),
+                  borderColor: p.swatches[1],
                 }}
-              >
-                ●
-              </span>
+              />
               <span className="vos-app-copy" style={{ flex: 1 }}>
                 <strong>{isTr ? p.trName : p.name}</strong>
                 <small>{p.badge}</small>

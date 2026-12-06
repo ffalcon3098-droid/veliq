@@ -111,6 +111,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   reducedMotion: false,
   elementAppearance: DEFAULT_ELEMENT_APPEARANCE,
   activeKit: "builder",
+  syncWallpaperTheme: true,
   syncWindhawkBridge: false,
   activeCommunityTheme: null,
   globalTilingHotkeys: true,
@@ -319,22 +320,35 @@ export function useDockState(scope: DockStateScope = "all") {
       return;
     }
     let cancelled = false;
-    dockBridge
-      .listCommunityThemes()
-      .then((themes) => {
-        if (cancelled) return;
-        const match = themes.find((t) => t.id === activeId) ?? null;
-        applyCommunityThemeTokens(document.documentElement, match);
+    const syncTokens = () => {
+      dockBridge
+        .listCommunityThemes()
+        .then((themes) => {
+          if (cancelled) return;
+          const match = themes.find((t) => t.id === activeId) ?? null;
+          applyCommunityThemeTokens(document.documentElement, match);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            applyCommunityThemeTokens(document.documentElement, null);
+          }
+        });
+    };
+    syncTokens();
+    let unlisten: (() => void) | undefined;
+    listen("veliq://themes-changed", () => {
+      syncTokens();
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
       })
-      .catch(() => {
-        if (!cancelled) {
-          applyCommunityThemeTokens(document.documentElement, null);
-        }
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
+      unlisten?.();
     };
-  }, [settings.activeCommunityTheme]);
+  }, [settings.activeCommunityTheme, settings.accentColor]);
 
   const prevPendingApprovalCountRef = useRef(0);
 

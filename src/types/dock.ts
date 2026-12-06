@@ -1031,6 +1031,8 @@ export interface CommunityThemeManifest {
   fgHex: string;
   accentHex: string;
   accentFgHex: string;
+  wallpaperStyle?: string | null;
+  wallpaperImage?: string | null;
 }
 
 export interface DebloatTweakItem {

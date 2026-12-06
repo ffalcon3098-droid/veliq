@@ -85,9 +85,12 @@ struct ResolvedPalette {
     border: String,
     fg: String,
     accent: String,
+    secondary: String,
     accent_fg: String,
     terminal_scheme: Value,
     is_community: bool,
+    wallpaper_style: Option<String>,
+    wallpaper_image: Option<String>,
 }
 
 fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
@@ -116,9 +119,12 @@ fn resolve_palette(preset_id: &str, app_data_dir: &Path) -> ResolvedPalette {
             border: m.border_hex,
             fg: m.fg_hex,
             accent: m.accent_hex,
+            secondary: m.swatches[2].clone(),
             accent_fg: m.accent_fg_hex,
             terminal_scheme,
             is_community: true,
+            wallpaper_style: m.wallpaper_style,
+            wallpaper_image: m.wallpaper_image,
         };
     }
 
@@ -132,9 +138,12 @@ fn resolve_palette(preset_id: &str, app_data_dir: &Path) -> ResolvedPalette {
         border: p.border.to_string(),
         fg: p.fg.to_string(),
         accent: p.accent.to_string(),
+        secondary: p.accent.to_string(),
         accent_fg: p.accent_fg.to_string(),
         terminal_scheme: p.terminal_scheme,
         is_community: false,
+        wallpaper_style: None,
+        wallpaper_image: None,
     }
 }
 
@@ -570,18 +579,43 @@ pub fn build_win11_accent_palette(rgb: (u8, u8, u8)) -> [u8; 32] {
     out
 }
 
-/// Procedurally generate gallery-grade 2560x1440 art-directed matte wallpapers (Quarz v3)
-/// for every Omarchy Community theme and Quarz Hardware theme.
+fn wallpaper_fingerprint(pal: &ResolvedPalette) -> String {
+    let mut h: u32 = 2166136261;
+    for part in [
+        pal.bg.as_str(),
+        pal.accent.as_str(),
+        pal.secondary.as_str(),
+        pal.wallpaper_style.as_deref().unwrap_or("auto"),
+    ] {
+        for b in part.as_bytes() {
+            h ^= *b as u32;
+            h = h.wrapping_mul(16777619);
+        }
+        h ^= 0xFF;
+    }
+    format!("{:08x}", h)
+}
+
+/// Procedurally generate gallery-grade 2560x1440 art-directed matte wallpapers (Quarz v4)
+/// for every Community theme, Custom Studio theme, and Hardware theme.
 fn ensure_quarz_wallpaper_png(
     pal: &ResolvedPalette,
     app_data_dir: &Path,
 ) -> Result<PathBuf, String> {
+    if let Some(ref custom_img) = pal.wallpaper_image {
+        let p = PathBuf::from(custom_img.trim());
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+
     let dir = app_data_dir.join("wallpapers");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Create wallpapers dir failed: {e}"))?;
+    let fp = wallpaper_fingerprint(pal);
     let file_stem = if pal.is_community {
-        format!("quarz-v3-community-{}", pal.preset_id)
+        format!("quarz-v4-community-{}-{fp}", pal.preset_id)
     } else {
-        format!("quarz-v3-{}", pal.preset_id)
+        format!("quarz-v4-{}", pal.preset_id)
     };
     let path = dir.join(format!("{file_stem}.png"));
     if path.is_file() {
@@ -905,28 +939,409 @@ fn ensure_quarz_wallpaper_png(
                 }
             }
         }
-        _ if pal.is_community => {
-            // Custom user .veliq-theme.json: bespoke silk-wave + layered atmospheric horizon art
-            let (br, bg, bb) = parse_hex_rgb(&pal.bg);
-            let (ar, ag, ab) = pal.dwm_rgb;
+        "everforest-deep" => {
+            // Misty Pacific-Northwest pine slate sky + soft moss emerald twilight mist + 4 forested ridges + firefly motes
             for y in 0..H {
                 let ny = y as f32 / hf;
                 for x in 0..W {
                     let nx = x as f32 / wf;
                     let d = dither(x, y);
-                    let wave = (ny - (0.42 + 0.10 * (nx * 4.0 + 0.5).sin())).abs();
-                    let silk = (1.0 - (wave * 3.2).min(1.0)).powf(2.5);
-                    let mut r = (br as f32) * 0.78 + silk * (ar as f32) * 0.34 + d;
-                    let mut g = (bg as f32) * 0.78 + silk * (ag as f32) * 0.34 + d;
-                    let mut b = (bb as f32) * 0.78 + silk * (ab as f32) * 0.34 + d;
+                    let mist = (1.0 - ((nx - 0.50) * 1.15).hypot((ny - 0.46) * 1.45).min(1.0)).powf(2.2);
+                    let mut r = 24.0 + ny * 10.0 + mist * 36.0 + d;
+                    let mut g = 30.0 + ny * 14.0 + mist * 56.0 + d;
+                    let mut b = 33.0 + ny * 11.0 + mist * 38.0 + d;
 
-                    let h = ridge_h(nx, 0.72, 0.06, 1.4, 4.4);
-                    if ny >= h {
-                        let rim = (1.0 - ((ny - h) * 100.0).clamp(0.0, 1.0)).powf(2.0) * 0.30;
-                        r = (br as f32) * 0.58 + rim * (ar as f32) + d;
-                        g = (bg as f32) * 0.58 + rim * (ag as f32) + d;
-                        b = (bb as f32) * 0.58 + rim * (ab as f32) + d;
+                    let layers: [(f32, f32, f32, f32, (f32, f32, f32), f32); 4] = [
+                        (0.54, 0.062, 0.5, 5.4, (40.0, 50.0, 48.0), 0.30),
+                        (0.65, 0.056, 2.1, 4.6, (33.0, 42.0, 41.0), 0.24),
+                        (0.76, 0.050, 3.8, 3.9, (26.0, 33.0, 33.0), 0.18),
+                        (0.86, 0.042, 1.1, 3.1, (19.0, 24.0, 25.0), 0.12),
+                    ];
+                    for (base, amp, phase, freq, col, rim_s) in layers {
+                        let h = ridge_h(nx, base, amp, phase, freq);
+                        if ny >= h {
+                            let depth = ((ny - h) * 7.5).clamp(0.0, 1.0);
+                            let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(2.0) * rim_s;
+                            r = col.0 * (1.0 - depth * 0.22) + rim * 167.0 + d;
+                            g = col.1 * (1.0 - depth * 0.22) + rim * 192.0 + d;
+                            b = col.2 * (1.0 - depth * 0.22) + rim * 128.0 + d;
+                        }
                     }
+                    // Subtle warm firefly dust motes in mid-air
+                    if ny > 0.28 && ny < 0.72 {
+                        let fh = x.wrapping_mul(2654435761) ^ y.wrapping_mul(2246822519);
+                        if fh % 14897 == 0 {
+                            r += 78.0;
+                            g += 92.0;
+                            b += 48.0;
+                        }
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        "rose-pine" => {
+            // Velvet plum dusk + sculpted rose-gold crescent moon halo + iris/blush cloud bands + twilight stars
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let moon_d = ((nx - 0.68) * 1.777).hypot(ny - 0.30);
+                    let shadow_d = ((nx - 0.715) * 1.777).hypot(ny - 0.285);
+                    let moon_disc = smoothstep(0.105, 0.096, moon_d) * (1.0 - smoothstep(0.098, 0.088, shadow_d));
+                    let moon_halo = (1.0 - (moon_d * 1.7).min(1.0)).powf(2.6);
+
+                    let band1 = (1.0 - ((ny - (0.64 + 0.06 * (nx * 3.6 + 0.4).sin())).abs() * 3.8).min(1.0)).powf(2.3);
+                    let band2 = (1.0 - ((ny - (0.80 + 0.05 * (nx * 2.8 - 1.1).cos())).abs() * 3.4).min(1.0)).powf(2.2);
+
+                    let mut r = 21.0 + ny * 11.0 + moon_halo * 92.0 + moon_disc * 150.0 + band1 * 56.0 + band2 * 38.0 + d;
+                    let mut g = 19.0 + ny * 8.0 + moon_halo * 56.0 + moon_disc * 116.0 + band1 * 34.0 + band2 * 30.0 + d;
+                    let mut b = 33.0 + ny * 14.0 + moon_halo * 68.0 + moon_disc * 118.0 + band1 * 64.0 + band2 * 66.0 + d;
+
+                    if ny < 0.58 {
+                        let sh = x.wrapping_mul(1597334677) ^ y.wrapping_mul(3812015801);
+                        if sh % 8191 == 0 {
+                            let tw = 46.0 * (1.0 - ny * 1.3);
+                            r += tw * 1.1;
+                            g += tw * 0.95;
+                            b += tw * 1.15;
+                        }
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        "kanagawa-wave" => {
+            // Sumi-ink twilight + warm golden full moon + dark Mt. Fuji silhouette + 4 layered stylized ocean wave crests
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let moon_d = ((nx - 0.72) * 1.777).hypot(ny - 0.28);
+                    let moon_halo = (1.0 - (moon_d * 1.65).min(1.0)).powf(2.5);
+                    let moon_orb = smoothstep(0.095, 0.088, moon_d);
+
+                    let mut r = 20.0 + ny * 7.0 + moon_halo * 74.0 + moon_orb * 148.0 + d;
+                    let mut g = 21.0 + ny * 9.0 + moon_halo * 62.0 + moon_orb * 124.0 + d;
+                    let mut b = 30.0 + ny * 14.0 + moon_halo * 40.0 + moon_orb * 76.0 + d;
+
+                    // Subtle Mt. Fuji silhouette in the far background
+                    let fuji_dx = (nx - 0.34).abs();
+                    let fuji_h = 0.42 + (fuji_dx * 1.45).powf(0.86) * 0.42;
+                    if ny >= fuji_h && ny < 0.72 {
+                        let snow = smoothstep(0.49, 0.435, ny) * smoothstep(0.075, 0.025, fuji_dx);
+                        r = 25.0 + snow * 120.0 + d;
+                        g = 26.0 + snow * 118.0 + d;
+                        b = 36.0 + snow * 108.0 + d;
+                    }
+
+                    // 4 layered Sumi-ink ocean waves with crystal-blue & gold foam rim highlights
+                    let waves: [(f32, f32, f32, f32, (f32, f32, f32), bool); 4] = [
+                        (0.60, 0.048, 0.4, 7.2, (34.0, 42.0, 62.0), false),
+                        (0.70, 0.055, 2.2, 6.1, (28.0, 35.0, 52.0), true),
+                        (0.80, 0.052, 4.0, 5.2, (23.0, 28.0, 41.0), false),
+                        (0.89, 0.042, 1.4, 4.4, (17.0, 19.0, 28.0), true),
+                    ];
+                    for (base, amp, phase, freq, col, gold_rim) in waves {
+                        let h = base
+                            + amp * (nx * freq + phase).sin()
+                            + amp * 0.38 * (nx * freq * 2.0 + phase * 1.5).sin().abs();
+                        if ny >= h {
+                            let rim = (1.0 - ((ny - h) * 115.0).clamp(0.0, 1.0)).powf(1.8);
+                            if gold_rim {
+                                r = col.0 + rim * 115.0 + d;
+                                g = col.1 + rim * 98.0 + d;
+                                b = col.2 + rim * 66.0 + d;
+                            } else {
+                                r = col.0 + rim * 76.0 + d;
+                                g = col.1 + rim * 104.0 + d;
+                                b = col.2 + rim * 145.0 + d;
+                            }
+                        }
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        "dracula-nocturne" => {
+            // Obsidian violet twilight + twin crossing orchid/magenta/cyan silk plasma ribbons + starfield
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let p1 = (ny - (0.38 + 0.14 * (nx * 3.8 + 0.5).sin() + 0.04 * (nx * 8.2).cos())).abs();
+                    let p2 = (ny - (0.62 - 0.12 * (nx * 3.2 - 0.9).sin() + 0.05 * (nx * 6.4).cos())).abs();
+                    let s1 = (1.0 - (p1 * 3.3).min(1.0)).powf(2.5);
+                    let s2 = (1.0 - (p2 * 3.5).min(1.0)).powf(2.6);
+
+                    let mut r = 24.0 + ny * 6.0 + s1 * 88.0 + s2 * 116.0 + d;
+                    let mut g = 25.0 + ny * 6.0 + s1 * 62.0 + s2 * 44.0 + d;
+                    let mut b = 36.0 + ny * 10.0 + s1 * 136.0 + s2 * 104.0 + d;
+
+                    let sh = x.wrapping_mul(1664525) ^ y.wrapping_mul(1013904223);
+                    if sh % 9973 == 0 {
+                        r += 48.0;
+                        g += 46.0;
+                        b += 58.0;
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        "solarized-dune" => {
+            // Deep oasis teal sky + 5 sweeping wind-sculpted desert sand dunes with gold/teal crests + starfield
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let glow = (1.0 - ((nx - 0.52) * 1.15).hypot((ny - 0.44) * 1.5).min(1.0)).powf(2.3);
+                    let mut r = 0.0 + glow * 34.0 + d;
+                    let mut g = 34.0 + ny * 14.0 + glow * 54.0 + d;
+                    let mut b = 44.0 + ny * 16.0 + glow * 52.0 + d;
+
+                    if ny < 0.50 {
+                        let sh = x.wrapping_mul(1597334677) ^ y.wrapping_mul(3812015801);
+                        if sh % 7331 == 0 {
+                            let tw = 52.0 * (1.0 - ny * 1.7);
+                            r += tw * 1.05;
+                            g += tw;
+                            b += tw * 0.85;
+                        }
+                    }
+
+                    let dunes: [(f32, f32, f32, f32, (f32, f32, f32), bool); 5] = [
+                        (0.52, 0.044, 0.3, 3.6, (10.0, 58.0, 70.0), false),
+                        (0.62, 0.048, 2.0, 3.1, (7.0, 49.0, 60.0), true),
+                        (0.72, 0.045, 3.7, 2.7, (5.0, 40.0, 50.0), false),
+                        (0.81, 0.040, 1.1, 2.3, (3.0, 32.0, 41.0), true),
+                        (0.90, 0.034, 4.5, 2.0, (1.0, 24.0, 31.0), false),
+                    ];
+                    for (base, amp, phase, freq, col, warm_crest) in dunes {
+                        let h = base
+                            + amp * (nx * freq + phase).sin()
+                            + amp * 0.25 * (nx * freq * 1.9 - phase).cos();
+                        if ny >= h {
+                            let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(1.9);
+                            if warm_crest {
+                                r = col.0 + rim * 128.0 + d;
+                                g = col.1 + rim * 96.0 + d;
+                                b = col.2 + rim * 24.0 + d;
+                            } else {
+                                r = col.0 + rim * 34.0 + d;
+                                g = col.1 + rim * 116.0 + d;
+                                b = col.2 + rim * 112.0 + d;
+                            }
+                        }
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        "sakura-ink" => {
+            // Minimalist dark sumi plum wash + luminous pale-pink mist moon + ink horizon + drifting sakura bokeh petals
+            let petals: [(f32, f32, f32); 16] = [
+                (0.14, 0.24, 0.016), (0.22, 0.42, 0.011), (0.31, 0.19, 0.014), (0.38, 0.56, 0.018),
+                (0.45, 0.30, 0.010), (0.56, 0.22, 0.015), (0.64, 0.48, 0.013), (0.71, 0.27, 0.019),
+                (0.79, 0.40, 0.012), (0.86, 0.20, 0.016), (0.18, 0.66, 0.013), (0.49, 0.63, 0.011),
+                (0.61, 0.72, 0.015), (0.76, 0.64, 0.014), (0.88, 0.56, 0.012), (0.29, 0.76, 0.010),
+            ];
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let sun_d = ((nx - 0.50) * 1.777).hypot(ny - 0.42);
+                    let halo = (1.0 - (sun_d * 1.35).min(1.0)).powf(2.5);
+                    let orb = smoothstep(0.13, 0.118, sun_d);
+
+                    let mut r = 21.0 + ny * 8.0 + halo * 84.0 + orb * 124.0 + d;
+                    let mut g = 17.0 + ny * 6.0 + halo * 46.0 + orb * 76.0 + d;
+                    let mut b = 26.0 + ny * 10.0 + halo * 66.0 + orb * 96.0 + d;
+
+                    let h1 = ridge_h(nx, 0.70, 0.055, 0.9, 4.1);
+                    let h2 = ridge_h(nx, 0.82, 0.044, 2.7, 3.2);
+                    if ny >= h2 {
+                        let rim = (1.0 - ((ny - h2) * 110.0).clamp(0.0, 1.0)).powf(2.0);
+                        r = 18.0 + rim * 112.0 + d;
+                        g = 14.0 + rim * 64.0 + d;
+                        b = 22.0 + rim * 86.0 + d;
+                    } else if ny >= h1 {
+                        let rim = (1.0 - ((ny - h1) * 100.0).clamp(0.0, 1.0)).powf(2.0);
+                        r = 26.0 + rim * 126.0 + d;
+                        g = 21.0 + rim * 76.0 + d;
+                        b = 32.0 + rim * 98.0 + d;
+                    }
+
+                    for (px, py, rad) in petals {
+                        let pd = ((nx - px) * 1.777).hypot((ny - py) * 1.35);
+                        if pd < rad * 1.6 {
+                            let bokeh = (1.0 - (pd / (rad * 1.6)).min(1.0)).powf(1.8);
+                            r += bokeh * 96.0;
+                            g += bokeh * 58.0;
+                            b += bokeh * 76.0;
+                        }
+                    }
+                    img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
+                }
+            }
+        }
+        _ if pal.is_community => {
+            // Custom community theme: render art-directed 2.5K scene in the creator's chosen wallpaper_style
+            let (br, bg_c, bb) = parse_hex_rgb(&pal.bg);
+            let (ar, ag, ab) = parse_hex_rgb(&pal.accent);
+            let (sr, sg, sb) = parse_hex_rgb(&pal.secondary);
+            let style = pal.wallpaper_style.as_deref().unwrap_or("aurora");
+
+            for y in 0..H {
+                let ny = y as f32 / hf;
+                for x in 0..W {
+                    let nx = x as f32 / wf;
+                    let d = dither(x, y);
+                    let mut r = (br as f32) * 0.88 + d;
+                    let mut g = (bg_c as f32) * 0.88 + d;
+                    let mut b = (bb as f32) * 0.88 + d;
+
+                    match style {
+                        "ridges" => {
+                            let glow = (1.0 - ((nx - 0.5) * 1.25).hypot((ny - 0.44) * 1.5).min(1.0)).powf(2.3);
+                            r += glow * (ar as f32) * 0.34;
+                            g += glow * (ag as f32) * 0.34;
+                            b += glow * (ab as f32) * 0.34;
+                            for (i, (base, amp, phase, freq)) in [
+                                (0.56_f32, 0.055_f32, 0.8_f32, 5.0_f32),
+                                (0.68, 0.052, 2.5, 4.2),
+                                (0.79, 0.046, 4.0, 3.5),
+                                (0.88, 0.038, 1.3, 2.9),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let h = ridge_h(nx, base, amp, phase, freq);
+                                if ny >= h {
+                                    let shade = 0.88 - (i as f32) * 0.14;
+                                    let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(2.0) * 0.36;
+                                    let (rr, rg, rb) = if i % 2 == 0 { (ar, ag, ab) } else { (sr, sg, sb) };
+                                    r = (br as f32) * shade + rim * (rr as f32) + d;
+                                    g = (bg_c as f32) * shade + rim * (rg as f32) + d;
+                                    b = (bb as f32) * shade + rim * (rb as f32) + d;
+                                }
+                            }
+                        }
+                        "waves" => {
+                            let orb = smoothstep(0.11, 0.10, ((nx - 0.70) * 1.777).hypot(ny - 0.28));
+                            let halo = (1.0 - (((nx - 0.70) * 1.777).hypot(ny - 0.28) * 1.6).min(1.0)).powf(2.4);
+                            r += halo * (sr as f32) * 0.28 + orb * (sr as f32) * 0.45;
+                            g += halo * (sg as f32) * 0.28 + orb * (sg as f32) * 0.45;
+                            b += halo * (sb as f32) * 0.28 + orb * (sb as f32) * 0.45;
+                            for (i, (base, amp, phase, freq)) in [
+                                (0.58_f32, 0.048_f32, 0.4_f32, 6.8_f32),
+                                (0.69, 0.052, 2.2, 5.8),
+                                (0.80, 0.046, 4.1, 4.9),
+                                (0.89, 0.036, 1.5, 4.1),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let h = base
+                                    + amp * (nx * freq + phase).sin()
+                                    + amp * 0.34 * (nx * freq * 2.0 + phase * 1.4).sin().abs();
+                                if ny >= h {
+                                    let shade = 0.84 - (i as f32) * 0.14;
+                                    let rim = (1.0 - ((ny - h) * 115.0).clamp(0.0, 1.0)).powf(1.9) * 0.42;
+                                    let (rr, rg, rb) = if i % 2 == 0 { (ar, ag, ab) } else { (sr, sg, sb) };
+                                    r = (br as f32) * shade + rim * (rr as f32) + d;
+                                    g = (bg_c as f32) * shade + rim * (rg as f32) + d;
+                                    b = (bb as f32) * shade + rim * (rb as f32) + d;
+                                }
+                            }
+                        }
+                        "orbital" => {
+                            let m1 = (1.0 - ((nx - 0.28).hypot((ny - 0.36) * 0.9) * 1.35).min(1.0)).powf(2.5);
+                            let m2 = (1.0 - ((nx - 0.74).hypot((ny - 0.62) * 0.9) * 1.30).min(1.0)).powf(2.4);
+                            r += m1 * (ar as f32) * 0.34 + m2 * (sr as f32) * 0.28;
+                            g += m1 * (ag as f32) * 0.34 + m2 * (sg as f32) * 0.28;
+                            b += m1 * (ab as f32) * 0.34 + m2 * (sb as f32) * 0.28;
+                            let ring_dist = ((nx - 0.5) * 1.777).hypot(ny - 0.5);
+                            for radius in [0.24_f32, 0.38_f32, 0.54_f32] {
+                                let ring = 1.0 - ((ring_dist - radius).abs() * 480.0).min(1.0);
+                                if ring > 0.0 {
+                                    r += ring * (ar as f32) * 0.20;
+                                    g += ring * (ag as f32) * 0.20;
+                                    b += ring * (ab as f32) * 0.20;
+                                }
+                            }
+                        }
+                        "dunes" => {
+                            let glow = (1.0 - ((nx - 0.52) * 1.15).hypot((ny - 0.40) * 1.5).min(1.0)).powf(2.3);
+                            r += glow * (sr as f32) * 0.22;
+                            g += glow * (sg as f32) * 0.22;
+                            b += glow * (sb as f32) * 0.22;
+                            for (i, (base, amp, phase, freq)) in [
+                                (0.54_f32, 0.042_f32, 0.3_f32, 3.4_f32),
+                                (0.66, 0.045, 2.0, 2.9),
+                                (0.77, 0.042, 3.7, 2.4),
+                                (0.87, 0.034, 1.1, 2.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let h = base + amp * (nx * freq + phase).sin();
+                                if ny >= h {
+                                    let shade = 0.85 - (i as f32) * 0.14;
+                                    let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(1.9) * 0.40;
+                                    let (rr, rg, rb) = if i % 2 == 0 { (ar, ag, ab) } else { (sr, sg, sb) };
+                                    r = (br as f32) * shade + rim * (rr as f32) + d;
+                                    g = (bg_c as f32) * shade + rim * (rg as f32) + d;
+                                    b = (bb as f32) * shade + rim * (rb as f32) + d;
+                                }
+                            }
+                        }
+                        "sakura" => {
+                            let sun_d = ((nx - 0.50) * 1.777).hypot(ny - 0.42);
+                            let halo = (1.0 - (sun_d * 1.35).min(1.0)).powf(2.4);
+                            let orb = smoothstep(0.125, 0.114, sun_d);
+                            r += halo * (ar as f32) * 0.36 + orb * (ar as f32) * 0.50;
+                            g += halo * (ag as f32) * 0.36 + orb * (ag as f32) * 0.50;
+                            b += halo * (ab as f32) * 0.36 + orb * (ab as f32) * 0.50;
+                            let h = ridge_h(nx, 0.74, 0.05, 1.1, 3.8);
+                            if ny >= h {
+                                let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(2.0) * 0.42;
+                                r = (br as f32) * 0.66 + rim * (sr as f32) + d;
+                                g = (bg_c as f32) * 0.66 + rim * (sg as f32) + d;
+                                b = (bb as f32) * 0.66 + rim * (sb as f32) + d;
+                            }
+                        }
+                        "minimal" => {
+                            let key = (1.0 - ((nx - 0.5) * 1.15).hypot(ny - 0.34).min(1.0)).powf(2.2);
+                            let ribbon = (1.0 - ((ny - (0.58 + 0.06 * (nx * 3.5 - 0.5).sin())).abs() * 4.4).min(1.0)).powf(2.8);
+                            r += key * (ar as f32) * 0.16 + ribbon * (ar as f32) * 0.28;
+                            g += key * (ag as f32) * 0.16 + ribbon * (ag as f32) * 0.28;
+                            b += key * (ab as f32) * 0.16 + ribbon * (ab as f32) * 0.28;
+                        }
+                        _ => {
+                            // Default "aurora" / "auto": twin silk aurora waves + atmospheric horizon ridge
+                            let w1 = (ny - (0.36 + 0.11 * (nx * 4.0 + 0.5).sin())).abs();
+                            let w2 = (ny - (0.58 + 0.09 * (nx * 3.3 - 1.1).cos())).abs();
+                            let s1 = (1.0 - (w1 * 3.4).min(1.0)).powf(2.5);
+                            let s2 = (1.0 - (w2 * 3.4).min(1.0)).powf(2.5);
+                            r += s1 * (ar as f32) * 0.36 + s2 * (sr as f32) * 0.30;
+                            g += s1 * (ag as f32) * 0.36 + s2 * (sg as f32) * 0.30;
+                            b += s1 * (ab as f32) * 0.36 + s2 * (sb as f32) * 0.30;
+
+                            let h = ridge_h(nx, 0.76, 0.055, 1.4, 4.2);
+                            if ny >= h {
+                                let rim = (1.0 - ((ny - h) * 105.0).clamp(0.0, 1.0)).powf(2.0) * 0.34;
+                                r = (br as f32) * 0.62 + rim * (ar as f32) + d;
+                                g = (bg_c as f32) * 0.62 + rim * (ag as f32) + d;
+                                b = (bb as f32) * 0.62 + rim * (ab as f32) + d;
+                            }
+                        }
+                    }
+
                     img.put_pixel(x, y, Rgb([clamp_u8(r), clamp_u8(g), clamp_u8(b)]));
                 }
             }

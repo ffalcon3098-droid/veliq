@@ -1397,3 +1397,291 @@
   display: flex;
   justify-content: flex-end;
 }
+
+/* Visual Community Theme Studio & Mini Wallpaper Swatches */
+.vos-theme-mini-bg {
+  width: 34px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.q-theme-remix-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 14, 18, 0.72);
+  color: rgba(255, 255, 255, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 130ms ease, background 130ms ease, border-color 130ms ease;
+}
+
+.q-theme-card:hover .q-theme-remix-btn,
+.q-theme-remix-btn:focus-visible {
+  opacity: 1;
+}
+
+.q-theme-remix-btn:hover {
+  background: color-mix(in srgb, var(--q-accent) 28%, rgba(12, 14, 18, 0.88));
+  border-color: var(--q-accent);
+  color: #ffffff;
+}
+
+.vstudio-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid color-mix(in srgb, var(--q-accent) 26%, rgba(255, 255, 255, 0.1));
+  margin-bottom: 8px;
+}
+
+.vstudio-creator-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vstudio-json-drop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vstudio-preview-stage {
+  position: relative;
+  height: 128px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+}
+
+.vstudio-preview-topbar {
+  width: 100%;
+  height: 22px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  box-sizing: border-box;
+}
+
+.vstudio-preview-card {
+  width: 68%;
+  max-width: 260px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
+}
+
+.vstudio-preview-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+}
+
+.vstudio-preview-dock i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.vstudio-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.vstudio-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--q-text-muted);
+}
+
+.vstudio-field input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--q-text);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.vstudio-field input:focus {
+  border-color: var(--q-accent);
+}
+
+.vstudio-color-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.vstudio-swatch-input {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vstudio-swatch-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--q-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vstudio-swatch-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.vstudio-swatch-box input[type="color"] {
+  width: 18px;
+  height: 18px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vstudio-hex-text {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--q-text);
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  outline: none;
+}
+
+.vstudio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vstudio-wp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.vstudio-wp-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--q-text-muted);
+  font-size: 9.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.vstudio-wp-tile:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--q-text);
+}
+
+.vstudio-wp-tile.is-active {
+  border-color: var(--q-accent);
+  color: var(--q-text);
+  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
+}
+
+.vstudio-wp-thumb {
+  width: 100%;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.vstudio-sliders-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vstudio-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--q-text-muted);
+}
+
+.vstudio-slider > div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.vstudio-slider strong {
+  color: var(--q-text);
+  font-family: var(--q-font-mono);
+}
+
+.vstudio-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--q-accent);
+}
+
+.vstudio-status-note {
+  font-size: 11px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--q-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--q-accent) 30%, transparent);
+  color: var(--q-text);
+}
+
+.vstudio-creator-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}

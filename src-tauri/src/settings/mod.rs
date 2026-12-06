@@ -299,7 +299,7 @@ pub struct DockSettings {
     pub clips_folder: String,
     #[serde(default)]
     pub sync_windows_accent: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub sync_wallpaper_theme: bool,
     #[serde(default)]
     pub sync_terminal_theme: bool,
@@ -432,7 +432,7 @@ impl Default for DockSettings {
             watched_game_exes: Vec::new(),
             clips_folder: String::new(),
             sync_windows_accent: false,
-            sync_wallpaper_theme: false,
+            sync_wallpaper_theme: true,
             sync_terminal_theme: false,
             sync_editor_theme: false,
             sync_windhawk_bridge: false,
