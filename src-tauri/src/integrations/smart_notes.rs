@@ -615,6 +615,7 @@ where
             kind: "note".to_string(),
             created_at: now_u64,
             layout_id: String::new(),
+            due_date: None,
         },
     );
 

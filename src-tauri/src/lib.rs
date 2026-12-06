@@ -537,6 +537,168 @@ pub fn run() {
                     }
                 });
 
+            // Lightweight OS-level drag-hover watcher (spring-loads background/minimized apps
+            // when dragging a file, tab, image, or text from Explorer/Desktop onto a dock icon).
+            let drag_app = app.handle().clone();
+            let drag_stop = Arc::clone(&cursor_shutdown);
+            let _ = thread::Builder::new()
+                .name("dock-drag-spring-watcher".to_string())
+                .spawn(move || {
+                    use serde::Serialize;
+                    use tauri::{Emitter, EventTarget};
+                    use ::windows::Win32::Foundation::{HWND, POINT, RECT};
+                    use ::windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+                    use ::windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+
+                    #[derive(Clone, Serialize)]
+                    struct OsDragHoverPayload {
+                        active: bool,
+                        x: i32,
+                        y: i32,
+                    }
+
+                    let mut lbtn_was_down = false;
+                    let mut drag_from_outside = false;
+                    let mut last_hover_label: Option<String> = None;
+                    let mut last_sent_pos: (i32, i32) = (i32::MIN, i32::MIN);
+
+                    while !drag_stop.load(Ordering::Relaxed) {
+                        let lbtn_down =
+                            unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+
+                        if lbtn_down && !lbtn_was_down {
+                            // Left button just pressed — verify it started OUTSIDE all dock windows
+                            // so internal dock icon dragging/reordering is never treated as an OS drag.
+                            let mut pt = POINT::default();
+                            let got = unsafe { GetCursorPos(&mut pt).is_ok() };
+                            let mut started_in_dock = false;
+                            if got {
+                                for (lbl, win) in drag_app.webview_windows() {
+                                    if lbl != "dock"
+                                        && !(lbl.starts_with("dock-") && lbl != "dock-panel")
+                                    {
+                                        continue;
+                                    }
+                                    if !win.is_visible().unwrap_or(false) {
+                                        continue;
+                                    }
+                                    if let Ok(raw) = win.hwnd() {
+                                        let mut rc = RECT::default();
+                                        if unsafe {
+                                            GetWindowRect(HWND(raw.0 as *mut _), &mut rc).is_ok()
+                                        } && pt.x >= rc.left
+                                            && pt.x <= rc.right
+                                            && pt.y >= rc.top
+                                            && pt.y <= rc.bottom
+                                        {
+                                            started_in_dock = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            drag_from_outside = got && !started_in_dock;
+                        } else if !lbtn_down && lbtn_was_down {
+                            drag_from_outside = false;
+                            if let Some(prev_lbl) = last_hover_label.take() {
+                                let _ = drag_app.emit_to(
+                                    EventTarget::webview_window(&prev_lbl),
+                                    "dock://os-drag-hover",
+                                    OsDragHoverPayload {
+                                        active: false,
+                                        x: 0,
+                                        y: 0,
+                                    },
+                                );
+                                last_sent_pos = (i32::MIN, i32::MIN);
+                            }
+                        }
+                        lbtn_was_down = lbtn_down;
+
+                        if lbtn_down && drag_from_outside {
+                            let mut pt = POINT::default();
+                            let mut hit_target: Option<(String, i32, i32)> = None;
+                            if unsafe { GetCursorPos(&mut pt).is_ok() } {
+                                for (lbl, win) in drag_app.webview_windows() {
+                                    if lbl != "dock"
+                                        && !(lbl.starts_with("dock-") && lbl != "dock-panel")
+                                    {
+                                        continue;
+                                    }
+                                    if !win.is_visible().unwrap_or(false) {
+                                        continue;
+                                    }
+                                    if let Ok(raw) = win.hwnd() {
+                                        let mut rc = RECT::default();
+                                        if unsafe {
+                                            GetWindowRect(HWND(raw.0 as *mut _), &mut rc).is_ok()
+                                        } && pt.x >= rc.left
+                                            && pt.x <= rc.right
+                                            && pt.y >= rc.top - 8
+                                            && pt.y <= rc.bottom + 8
+                                        {
+                                            hit_target =
+                                                Some((lbl, pt.x - rc.left, pt.y - rc.top));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+
+                            match hit_target {
+                                Some((lbl, rx, ry)) => {
+                                    if last_hover_label.as_deref() != Some(lbl.as_str()) {
+                                        if let Some(prev_lbl) = last_hover_label.take() {
+                                            let _ = drag_app.emit_to(
+                                                EventTarget::webview_window(&prev_lbl),
+                                                "dock://os-drag-hover",
+                                                OsDragHoverPayload {
+                                                    active: false,
+                                                    x: 0,
+                                                    y: 0,
+                                                },
+                                            );
+                                        }
+                                        last_hover_label = Some(lbl.clone());
+                                        last_sent_pos = (i32::MIN, i32::MIN);
+                                    }
+                                    if (rx - last_sent_pos.0).abs() >= 3
+                                        || (ry - last_sent_pos.1).abs() >= 3
+                                    {
+                                        last_sent_pos = (rx, ry);
+                                        let _ = drag_app.emit_to(
+                                            EventTarget::webview_window(&lbl),
+                                            "dock://os-drag-hover",
+                                            OsDragHoverPayload {
+                                                active: true,
+                                                x: rx,
+                                                y: ry,
+                                            },
+                                        );
+                                    }
+                                }
+                                None => {
+                                    if let Some(prev_lbl) = last_hover_label.take() {
+                                        let _ = drag_app.emit_to(
+                                            EventTarget::webview_window(&prev_lbl),
+                                            "dock://os-drag-hover",
+                                            OsDragHoverPayload {
+                                                active: false,
+                                                x: 0,
+                                                y: 0,
+                                            },
+                                        );
+                                        last_sent_pos = (i32::MIN, i32::MIN);
+                                    }
+                                }
+                            }
+                            thread::sleep(Duration::from_millis(55));
+                        } else {
+                            thread::sleep(Duration::from_millis(85));
+                        }
+                    }
+                });
+
             // Lightweight isolated widget telemetry thread (CPU, RAM, Battery + non-blocking Weather/GitHub/Docker/Git)
             let widget_app = app.handle().clone();
             let widget_state = Arc::clone(&state);
@@ -551,11 +713,13 @@ pub fn run() {
                     let github_busy = Arc::new(AtomicBool::new(false));
                     let docker_busy = Arc::new(AtomicBool::new(false));
                     let git_busy = Arc::new(AtomicBool::new(false));
+                    let media_busy = Arc::new(AtomicBool::new(false));
 
                     while !widget_stop.load(Ordering::Relaxed) {
                         // Zero-Overhead Game Auto-Sleep: while a fullscreen app/game is active
-                        // and `game_auto_sleep` is enabled, pause all heavy background polling
-                        // (ports, git, docker, logs, weather, github, agent discovery).
+                        // and `game_auto_sleep` is enabled, pause heavy background polling
+                        // (ports, git, docker, logs, weather, github, agent discovery),
+                        // while STILL keeping ultra-lightweight CPU/RAM/GPU live for multi-monitor Top Bar.
                         let game_auto_sleep = widget_state
                             .settings
                             .read()
@@ -567,21 +731,18 @@ pub fn run() {
                             || widget_state
                                 .is_fullscreen_hidden
                                 .load(Ordering::Relaxed);
-                        if game_auto_sleep && is_fullscreen_active {
-                            tick = tick.wrapping_add(1);
-                            thread::sleep(Duration::from_millis(3000));
-                            continue;
-                        }
+                        let sleep_heavy_probes = game_auto_sleep && is_fullscreen_active;
 
                         let (sys_enabled, media_enabled, agents_enabled, weather_enabled, gh_enabled, ports_enabled, git_enabled, docker_enabled, logs_enabled, city, gh_user, tracked_repo, tracked_log) = widget_state
                             .settings
                             .read()
                             .map(|s| {
+                                let topbar = s.show_top_bar;
                                 (
-                                    s.enabled_widgets.iter().any(|w| w == "system"),
-                                    s.enabled_widgets.iter().any(|w| w == "media"),
-                                    s.enabled_widgets.iter().any(|w| w == "agents"),
-                                    s.enabled_widgets.iter().any(|w| w == "weather"),
+                                    topbar || s.enabled_widgets.iter().any(|w| w == "system"),
+                                    topbar || s.enabled_widgets.iter().any(|w| w == "media"),
+                                    topbar || s.enabled_widgets.iter().any(|w| w == "agents"),
+                                    topbar || s.enabled_widgets.iter().any(|w| w == "weather"),
                                     s.enabled_widgets.iter().any(|w| w == "github"),
                                     s.enabled_widgets.iter().any(|w| w == "ports"),
                                     s.enabled_widgets.iter().any(|w| w == "git"),
@@ -593,7 +754,7 @@ pub fn run() {
                                     s.tracked_log_file.clone(),
                                 )
                             })
-                            .unwrap_or((false, false, false, false, false, false, false, false, false, "Istanbul".to_string(), String::new(), String::new(), String::new()));
+                            .unwrap_or((true, false, false, false, false, false, false, false, false, "Istanbul".to_string(), String::new(), String::new(), String::new()));
 
                         let edge_open = widget_state
                             .dock_state
@@ -609,12 +770,43 @@ pub fn run() {
                             }
                             changed = true;
                         }
-                        if media_enabled && tick % 2 == 0 {
-                            let media = crate::widgets::media::read_media_session();
-                            if let Ok(mut guard) = widget_state.telemetry.write() {
-                                guard.media = media;
+                        if !sleep_heavy_probes
+                            && media_enabled
+                            && tick % 2 == 0
+                            && !media_busy.swap(true, Ordering::AcqRel)
+                        {
+                            let st_m = Arc::clone(&widget_state);
+                            let app_m = widget_app.clone();
+                            let flag = Arc::clone(&media_busy);
+                            let _ = thread::Builder::new().name("veliq-media-probe".into()).spawn(move || {
+                                let media = crate::widgets::media::read_media_session();
+                                let snap = st_m
+                                    .telemetry
+                                    .write()
+                                    .map(|mut g| {
+                                        g.media = media;
+                                        g.clone()
+                                    })
+                                    .ok();
+                                if let Some(s) = snap {
+                                    emit_widgets_updated(&app_m, &s);
+                                }
+                                flag.store(false, Ordering::Release);
+                            });
+                        }
+
+                        if sleep_heavy_probes {
+                            if changed {
+                                let snap = widget_state
+                                    .telemetry
+                                    .read()
+                                    .map(|g| g.clone())
+                                    .unwrap_or_default();
+                                emit_widgets_updated(&widget_app, &snap);
                             }
-                            changed = true;
+                            tick = tick.wrapping_add(1);
+                            thread::sleep(Duration::from_millis(2000));
+                            continue;
                         }
 
                         // Scan dev listening TCP ports every ~3s via fast Win32 API
@@ -802,6 +994,17 @@ pub fn run() {
                 },
             );
 
+            // Start sanctioned WH_KEYBOARD_LL hook for optional Win-key & Win+E VELIQ OS shell interception
+            {
+                let initial = state
+                    .settings
+                    .read()
+                    .map(|s| (s.intercept_win_key, s.intercept_win_e))
+                    .unwrap_or((false, false));
+                windows::shell_hooks::set_shell_intercept_flags(initial.0, initial.1);
+                windows::shell_hooks::start_shell_keyboard_hook(app.handle().clone());
+            }
+
             // Global Hotkeys: Ctrl+Alt+A (Agent Center), Ctrl+Alt+V (Deep Vibe), Ctrl+Alt+L (Desk Studio)
             let hk_app = app.handle().clone();
             let hk_state = Arc::clone(&state);
@@ -851,6 +1054,12 @@ pub fn run() {
                             MOD_CONTROL | MOD_ALT,
                             0x4B, // 'K' — Master Hotkey Cheat Sheet
                         );
+                        // VELIQ OS Global Window Tiling Hotkeys (Ctrl+Alt+Arrows / M)
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 6, MOD_CONTROL | MOD_ALT, 0x25); // Left
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 7, MOD_CONTROL | MOD_ALT, 0x27); // Right
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 8, MOD_CONTROL | MOD_ALT, 0x26); // Up (Max)
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 9, MOD_CONTROL | MOD_ALT, 0x28); // Down (Center)
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 10, MOD_CONTROL | MOD_ALT, 0x4D); // M (Next Mon)
                         let mut msg = MSG::default();
                         while !hk_stop.load(Ordering::Relaxed)
                             && GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0).0 > 0
@@ -940,17 +1149,40 @@ pub fn run() {
                                         events::emit_panel_changed(&hk_app, &next_panel);
                                         hk_state.sync_dock_window(&hk_app);
                                     }
+                                    WPARAM(6) | WPARAM(7) | WPARAM(8) | WPARAM(9) | WPARAM(10) => {
+                                        let enabled = hk_state
+                                            .settings
+                                            .read()
+                                            .map(|s| s.global_tiling_hotkeys)
+                                            .unwrap_or(true);
+                                        if enabled {
+                                            let mode = match msg.wParam {
+                                                WPARAM(6) => "left",
+                                                WPARAM(7) => "right",
+                                                WPARAM(8) => "maximize",
+                                                WPARAM(9) => "center",
+                                                _ => "next_monitor",
+                                            };
+                                            let _ = crate::windows::activation::tile_last_user_window(
+                                                mode,
+                                                hk_state.exclude_pid,
+                                            );
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
                         }
-                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 1);
-                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 2);
-                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 3);
-                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 4);
-                        let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), 5);
+                        for id in 1..=10 {
+                            let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), id);
+                        }
                     }
                 });
+
+            widgets::clipboard::start_clipboard_watcher(
+                app.handle().clone(),
+                Arc::clone(&cursor_shutdown),
+            );
 
             setup_tray(app)?;
 
@@ -989,6 +1221,18 @@ pub fn run() {
             commands::toggle_system_radio,
             commands::get_notes,
             commands::save_notes_list,
+            commands::list_recent_downloads,
+            commands::open_file_path,
+            commands::open_file_with_app,
+            commands::open_files_with_app,
+            commands::spring_load_window,
+            commands::system_power_action,
+            commands::switch_virtual_desktop,
+            commands::get_power_status,
+            commands::set_power_profile,
+            commands::set_caffeine,
+            commands::set_night_light,
+            commands::set_charge_guard,
             commands::refresh_integrations,
             commands::set_github_token,
             commands::refresh_windows,
@@ -1104,6 +1348,46 @@ pub fn run() {
             commands::local_ai_install_target,
             commands::local_ai_cancel_install,
             commands::sync_external_themes,
+            commands::get_global_theme_status,
+            commands::sync_global_themes,
+            commands::restore_global_themes,
+            commands::kill_process_by_exe,
+            commands::list_folder_entries,
+            commands::reveal_file_in_explorer,
+            commands::get_clipboard_history,
+            commands::copy_clipboard_item,
+            commands::toggle_pin_clipboard_item,
+            commands::delete_clipboard_item,
+            commands::clear_clipboard_history,
+            commands::set_clipboard_paused,
+            commands::tile_active_window,
+            commands::trigger_screen_snip,
+            commands::list_community_themes,
+            commands::import_community_theme,
+            commands::delete_community_theme,
+            commands::open_themes_folder,
+            commands::get_debloat_status,
+            commands::set_debloat_tweak,
+            commands::apply_dev_debloat_profile,
+            commands::restore_all_debloat_defaults,
+            commands::list_directory_detailed,
+            commands::read_file_preview,
+            commands::create_directory_at,
+            commands::open_path_default,
+            commands::open_path_in_tool,
+            commands::list_installed_apps,
+            commands::launch_installed_app,
+            commands::run_power_action,
+            commands::activate_veliq_os_mode,
+            commands::restore_windows_mode,
+            commands::open_veliq_files_window,
+            commands::rename_entry,
+            commands::delete_to_trash,
+            commands::copy_or_move_entry,
+            commands::get_windhawk_status,
+            commands::install_windhawk,
+            commands::open_windhawk_mods,
+            commands::apply_windhawk_live_theme,
             commands::list_dock_plugins,
             commands::create_sample_plugin,
             commands::delete_dock_plugin,
@@ -1273,6 +1557,7 @@ pub fn run() {
                     if let Some(comp) = app_handle.try_state::<Arc<CompanionManager>>() {
                         comp.stop();
                     }
+                    widgets::power::cleanup_power_on_exit();
                     cleanup_main_runtime();
                     if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
                         if let Ok(mut guard) = state.tracker.lock() {
@@ -1280,6 +1565,7 @@ pub fn run() {
                                 tracker.stop();
                             }
                         }
+                        windows::shell_hooks::stop_shell_keyboard_hook();
                     }
                 }
                 _ => {}
@@ -1345,6 +1631,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                         }
                     }
                 }
+                widgets::power::cleanup_power_on_exit();
                 cleanup_main_runtime();
                 app.exit(0);
             }

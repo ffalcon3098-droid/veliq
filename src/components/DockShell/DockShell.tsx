@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { Check, Eye, Pause, Play, Plus, Sparkles, Square, Swords, X } from "lucide-react";
+import { Check, Eye, FolderDown, Pause, Play, Plus, Sparkles, Square, Swords, X } from "lucide-react";
 import { playEventAlertChime } from "../../audio/alertChime";
+import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
 import { computeUpcomingMmoEvents, formatMmoCountdown } from "../../kits/mmoSchedule";
 import { DockAppGroup, type AppLiveMeta } from "../DockAppGroup/DockAppGroup";
 import { DockDivider } from "../DockDivider/DockDivider";
 import { DockStartButton } from "../DockStartButton/DockStartButton";
-import { DockLayoutFan } from "../DockLayouts/DockLayoutFan";
 import {
   DockClockButton,
   DockSettingsButton,
@@ -18,10 +18,10 @@ import { useI18n } from "../../i18n/useI18n";
 import { groupModulesIntoIslands } from "../../utils/dockIslands";
 import type { AgentSession, DockModuleId, DockZoneLayout } from "../../types/dock";
 
-const VIEWPORT_HORIZ_PADDING = 44;
+const VIEWPORT_HORIZ_PADDING = 56;
 
 export const DockShell: React.FC = () => {
-  const state = useDockState();
+  const state = useDockState("dock");
   return <DockShellView state={state} nativeChrome />;
 };
 
@@ -34,6 +34,7 @@ export type DockShellState = Pick<ReturnType<typeof useDockState>,
   | "openFolder" | "createAppFolder" | "addAppToFolder"
   | "syncContentWidth" | "initialized"
 > & Partial<Pick<ReturnType<typeof useDockState>,
+  | "togglePin"
   | "vibePaused" | "vibeTotalSeconds" | "vibeIntention" | "ambientPreset" | "ambientMix"
   | "pauseResumeVibe" | "extendVibeMinutes"
 >>;
@@ -118,6 +119,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     openContextMenu,
     openDockMenu,
     reorderPinned,
+    togglePin,
     setSettingsOpen,
     setActivePopover,
     toggleAgentCenter,
@@ -257,18 +259,17 @@ export function DockShellView({ state, nativeChrome = false }: {
     };
 
     const measureNaturalBarWidth = (bar: HTMLElement): number => {
-      // Sum direct child zones/islands + flex gap + horizontal padding so width is 100% accurate
-      // even when the OS window is narrower than the bar, while staying immune to hover tooltips.
       const style = window.getComputedStyle(bar);
       const padL = parseFloat(style.paddingLeft) || 0;
       const padR = parseFloat(style.paddingRight) || 0;
       const gap = parseFloat(style.columnGap || style.gap) || 0;
       const children = Array.from(bar.children) as HTMLElement[];
+      let sum = padL + padR;
       if (children.length > 0) {
-        let sum = padL + padR;
         let visibleCount = 0;
         for (const child of children) {
-          const w = child.offsetWidth;
+          const rectW = Math.ceil(child.getBoundingClientRect().width);
+          const w = Math.max(child.offsetWidth, rectW);
           if (w > 0) {
             sum += w;
             visibleCount += 1;
@@ -277,15 +278,36 @@ export function DockShellView({ state, nativeChrome = false }: {
         if (visibleCount > 1) {
           sum += gap * (visibleCount - 1);
         }
-        return Math.ceil(Math.max(bar.offsetWidth || 0, sum));
       }
-      return Math.ceil(bar.offsetWidth || 320);
+      // Also check leaf slots inside .dock-items so nested flex containers never under-report width
+      const dockItems = bar.querySelector(".dock-items") as HTMLElement | null;
+      const startBtn = bar.querySelector(".dock-start-btn") as HTMLElement | null;
+      const dlBtn = bar.querySelector(".dock-downloads-btn") as HTMLElement | null;
+      let leafSum = padL + padR + 16;
+      if (startBtn) {
+        leafSum += Math.max(startBtn.offsetWidth, 40) + 18;
+      }
+      if (dlBtn) {
+        leafSum += Math.max(dlBtn.offsetWidth, 40) + 18;
+      }
+      if (dockItems) {
+        const itemChildren = Array.from(dockItems.children) as HTMLElement[];
+        for (const item of itemChildren) {
+          leafSum += Math.ceil(item.getBoundingClientRect().width || item.offsetWidth) + 5;
+        }
+      }
+      const barRectW = Math.ceil(bar.getBoundingClientRect().width);
+      return Math.ceil(
+        Math.max(bar.offsetWidth || 0, barRectW, sum, leafSum)
+      );
     };
 
     const measureAndSync = () => {
       const isVertical =
         settings.position === "left" || settings.position === "right";
-      const naturalHeight = Math.ceil(el.offsetHeight || 54);
+      const naturalHeight = Math.ceil(
+        Math.max(el.offsetHeight || 54, el.getBoundingClientRect().height || 54) + 10
+      );
       const naturalWidth = measureNaturalBarWidth(el);
 
       if (isVertical) {
@@ -354,8 +376,11 @@ export function DockShellView({ state, nativeChrome = false }: {
       debounce = window.setTimeout(measureAndSync, 48);
     };
     const raf = window.requestAnimationFrame(schedule);
+    const lateTimer = window.setTimeout(measureAndSync, 180);
     const resizeObs = new ResizeObserver(schedule);
     resizeObs.observe(el);
+    const itemsEl = el.querySelector(".dock-items");
+    if (itemsEl) resizeObs.observe(itemsEl);
     const listenWinResize = settings.layoutStyle === "full-width";
     if (listenWinResize) {
       window.addEventListener("resize", schedule);
@@ -364,6 +389,7 @@ export function DockShellView({ state, nativeChrome = false }: {
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(debounce);
+      window.clearTimeout(lateTimer);
       resizeObs.disconnect();
       if (listenWinResize) {
         window.removeEventListener("resize", schedule);
@@ -375,6 +401,8 @@ export function DockShellView({ state, nativeChrome = false }: {
     snapshot.apps.length,
     settings.iconSize,
     settings.showStartButton,
+    settings.showTopBar,
+    settings.appGrouping,
     settings.position,
     settings.layoutStyle,
     settings.theme,
@@ -458,7 +486,10 @@ export function DockShellView({ state, nativeChrome = false }: {
 
   return (
     <div
-      className={`dock-viewport ${positionClass} ${layoutClass} chrome-${chromePhase}`}
+      className={`dock-viewport ${positionClass} ${layoutClass} chrome-${chromePhase}${
+        nativeChrome ? " is-native-dock" : ""
+      }`}
+      data-dock-theme={settings.theme}
       style={{ "--dock-edge-pad": `${edgePad}px` } as React.CSSProperties}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -472,12 +503,26 @@ export function DockShellView({ state, nativeChrome = false }: {
       )}
 
       {(() => {
-        const defaultZones: DockZoneLayout = {
-          left: ["start", "apps"],
-          center: [],
-          right: ["agents", "widgets", "layouts", "clock", "settings"],
-        };
-        const zones = settings.dockLayout ?? defaultZones;
+        const topBarActive =
+          settings.showTopBar !== false && settings.position !== "top";
+        const defaultZones: DockZoneLayout = topBarActive
+          ? {
+              left: ["start", "apps"],
+              center: [],
+              right: [],
+            }
+          : {
+              left: ["start", "apps"],
+              center: [],
+              right: ["agents", "widgets", "clock", "settings"],
+            };
+        const zones: DockZoneLayout = topBarActive
+          ? {
+              left: settings.showStartButton ? ["start", "apps"] : ["apps"],
+              center: [],
+              right: [],
+            }
+          : (settings.dockLayout ?? defaultZones);
         const noticeCount =
           agentSnapshot.analytics.needsApprovalCount +
           agentSnapshot.analytics.errorCount;
@@ -668,7 +713,9 @@ export function DockShellView({ state, nativeChrome = false }: {
                 <DockStartButton
                   iconSize={settings.iconSize}
                   onClick={() => {
-                    void openWindowsStart();
+                    void dockBridge.openPanel("os-launcher", null).catch(() => {
+                      void openWindowsStart();
+                    });
                   }}
                 />
               );
@@ -677,7 +724,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                 <DockAppGroup
                   apps={snapshot.apps}
                   folders={settings.appFolders ?? []}
-                  appGrouping={settings.appGrouping ?? "combined"}
+                  appGrouping={topBarActive ? "split" : (settings.appGrouping ?? "combined")}
                   iconSize={settings.iconSize}
                   isVertical={
                     settings.position === "left" || settings.position === "right"
@@ -687,6 +734,9 @@ export function DockShellView({ state, nativeChrome = false }: {
                   onActivate={activateAppGroup}
                   onContextMenu={(g) => openContextMenu(g)}
                   onReorderPinned={reorderPinned}
+                  onUnpin={(g) => {
+                    if (g.isPinned) void togglePin?.(g);
+                  }}
                   onOpenFolder={(folderId) => {
                     void openFolder(folderId);
                   }}
@@ -763,7 +813,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                 </>
               );
             case "layouts":
-              return <DockLayoutFan />;
+              return null;
             case "clock":
               return (
                 <DockClockButton
@@ -813,7 +863,7 @@ export function DockShellView({ state, nativeChrome = false }: {
           ));
         };
 
-        const isSplitIslands = themeClass === "theme-split-islands";
+        const isSplitIslands = !topBarActive && themeClass === "theme-split-islands";
         const splitIslands = isSplitIslands
           ? groupModulesIntoIslands(zones, new Set(renderedMap.keys()))
           : [];
@@ -850,10 +900,12 @@ export function DockShellView({ state, nativeChrome = false }: {
           <nav
             ref={barRef}
             className={`dock-bar ${themeClass} ${glassModeClass} ${layoutClass}${
+              topBarActive ? " is-pure-app-dock" : ""
+            }${
               hasCenterZone ? " has-center-zone" : ""
             }${isSplitIslands ? ` island-count-${splitIslands.length}` : ""}${
-              activeApproval ? " has-approval-morph" : ""
-            }${isVibeMorph ? " is-vibe-morph" : ""}${
+              !topBarActive && activeApproval ? " has-approval-morph" : ""
+            }${!topBarActive && isVibeMorph ? " is-vibe-morph" : ""}${
               companionOffloaded ? " is-companion-offloaded" : ""
             }`}
             aria-label="Application Dock"
@@ -889,7 +941,46 @@ export function DockShellView({ state, nativeChrome = false }: {
             ) : (
               <>
                 {leftNodes.length > 0 && (
-                  <div className="dock-zone dock-zone-left">{leftNodes}</div>
+                  <div className="dock-zone dock-zone-left">
+                    {leftNodes}
+                    {topBarActive && (
+                      <>
+                        <DockDivider />
+                        <button
+                          type="button"
+                          className={`dock-downloads-btn ${activePopover === "downloads" ? "is-active" : ""}`}
+                          style={{
+                            width: `${settings.iconSize + 6}px`,
+                            height: `${settings.iconSize + 6}px`,
+                          }}
+                          onClick={() => {
+                            void dockBridge.closeHoverPanelIfOutside().catch(() => {});
+                            void dockBridge.openVeliqFilesWindow().catch(() => {});
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!nativeChrome) return;
+                            const r = e.currentTarget.getBoundingClientRect();
+                            void dockBridge
+                              .openPanel(
+                                "app-tooltip",
+                                "VELIQ Files",
+                                "__downloads__",
+                                Math.round(window.screenX + r.left + r.width / 2),
+                                Math.round(window.screenY + r.top)
+                              )
+                              .catch(() => {});
+                          }}
+                          onMouseLeave={() => {
+                            if (!nativeChrome) return;
+                            void dockBridge.closeHoverPanelIfOutside().catch(() => {});
+                          }}
+                          aria-label="Downloads"
+                        >
+                          <FolderDown size={Math.round(settings.iconSize * 0.52)} />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
                 {leftNodes.length > 0 && rightNodes.length > 0 && (
                   <DockDivider />

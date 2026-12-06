@@ -20,6 +20,9 @@ pub struct QuickNote {
     /// Work layout that owns this note. Empty notes stay visible on every saved desk that listed them.
     #[serde(default)]
     pub layout_id: String,
+    /// Optional calendar due date in YYYY-MM-DD format.
+    #[serde(default)]
+    pub due_date: Option<String>,
 }
 
 pub fn assign_notes_to_layout(app_data_dir: &PathBuf, layout_id: &str) -> Result<Vec<String>, String> {

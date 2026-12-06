@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  Battery,
   BatteryCharging,
   Bluetooth,
   Check,
   ChevronRight,
+  Coffee,
   Gamepad2,
   Headphones,
   Keyboard,
@@ -13,6 +15,7 @@ import {
   Mic,
   MicOff,
   Monitor,
+  Moon,
   Mouse,
   Pause,
   Play,
@@ -38,6 +41,7 @@ import type {
   AudioMixerSnapshot,
   BluetoothDetailsSnapshot,
   MediaSnapshot,
+  PowerStatusSnapshot,
   SystemMetrics,
   WifiDetailsSnapshot,
 } from "../../types/dock";
@@ -198,6 +202,7 @@ interface IosControlCenterProps {
   vibeActive: boolean;
   onToggleDeepVibe: () => void;
   onMediaAction: (action: "play_pause" | "next" | "prev") => void;
+  onOpenPower?: () => void;
 }
 
 export const IosControlCenter: React.FC<IosControlCenterProps> = ({
@@ -206,6 +211,7 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
   vibeActive,
   onToggleDeepVibe,
   onMediaAction,
+  onOpenPower,
 }) => {
   const { lang } = useI18n();
   const isTr = lang === "tr";
@@ -234,6 +240,7 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
 
   const [audioSnap, setAudioSnap] = useState<AudioMixerSnapshot | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [powerStatus, setPowerStatus] = useState<PowerStatusSnapshot | null>(null);
 
   const volTimerRef = useRef<number | null>(null);
   const briTimerRef = useRef<number | null>(null);
@@ -253,8 +260,24 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
         setBtOn(qc.bluetoothEnabled);
       })
       .catch(() => {});
+    dockBridge
+      .getPowerStatus()
+      .then((ps) => {
+        if (alive) setPowerStatus(ps);
+      })
+      .catch(() => {});
+    let unlistenPower: (() => void) | null = null;
+    dockBridge
+      .onPowerUpdated((ps) => {
+        if (alive) setPowerStatus(ps);
+      })
+      .then((fn) => {
+        unlistenPower = fn;
+      })
+      .catch(() => {});
     return () => {
       alive = false;
+      unlistenPower?.();
       if (volTimerRef.current !== null) window.clearTimeout(volTimerRef.current);
       if (briTimerRef.current !== null) window.clearTimeout(briTimerRef.current);
     };
@@ -531,7 +554,7 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
                   className="cc-detail-link"
                   onClick={() => setTab("wifi")}
                 >
-                  <span>{wifiOn ? wifiSsid ?? "Wi-Fi On" : "Wi-Fi Off"}</span>
+                  <span>{wifiOn ? (wifiSsid ? wifiSsid.slice(0, 7) : "Wi-Fi") : "Wi-Fi"}</span>
                   <ChevronRight size={11} />
                 </button>
                 <button
@@ -539,7 +562,7 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
                   className="cc-detail-link"
                   onClick={() => setTab("bluetooth")}
                 >
-                  <span>{btOn ? "Bluetooth" : "BT Off"}</span>
+                  <span>BT</span>
                   <ChevronRight size={11} />
                 </button>
               </div>
@@ -628,6 +651,59 @@ export const IosControlCenter: React.FC<IosControlCenterProps> = ({
                 )
               }
             />
+          </div>
+
+          <div className="cc-power-strip">
+            <button
+              type="button"
+              className={`cc-power-pill ${powerStatus?.caffeineActive ? "is-on" : ""}`}
+              onClick={() => {
+                const next = !powerStatus?.caffeineActive;
+                dockBridge
+                  .setCaffeine(next, null)
+                  .then(setPowerStatus)
+                  .catch((err) =>
+                    showNotice(err instanceof Error ? err.message : String(err))
+                  );
+              }}
+              aria-pressed={Boolean(powerStatus?.caffeineActive)}
+              title={isTr ? "Ekranı uyanık tut" : "Keep display & system awake"}
+            >
+              <Coffee size={13} />
+              <span>{isTr ? "Kafein" : "Caffeine"}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`cc-power-pill ${powerStatus?.nightLightEnabled ? "is-on" : ""}`}
+              onClick={() => {
+                const next = !powerStatus?.nightLightEnabled;
+                const k = powerStatus?.nightLightKelvin ?? 3800;
+                dockBridge
+                  .setNightLight(next, k)
+                  .then(setPowerStatus)
+                  .catch((err) =>
+                    showNotice(err instanceof Error ? err.message : String(err))
+                  );
+              }}
+              aria-pressed={Boolean(powerStatus?.nightLightEnabled)}
+              title={isTr ? "Ekran renk sıcaklığı (Gece Işığı)" : "Display color warmth (Night Light)"}
+            >
+              <Moon size={13} />
+              <span>{isTr ? "Gece Işığı" : "Night Light"}</span>
+            </button>
+
+            {onOpenPower && (
+              <button
+                type="button"
+                className="cc-power-pill is-icon-only"
+                onClick={onOpenPower}
+                title={isTr ? "Güç ve Batarya Sağlığı" : "Power & Battery Health"}
+                aria-label="Open Power & Battery"
+              >
+                {system.isLaptop ? <Battery size={13} /> : <Zap size={13} />}
+              </button>
+            )}
           </div>
 
           <div className="cc-bottom-bar">

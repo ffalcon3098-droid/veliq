@@ -1,15 +1,20 @@
 pub mod audio_mixer;
+pub mod clipboard;
 pub mod clips;
 pub mod connectivity;
+pub mod debloat;
 pub mod docker;
 pub mod eyedropper;
+pub mod files;
 pub mod gaming;
 pub mod git;
 pub mod industrial;
 pub mod logs;
 pub mod media;
 pub mod notes;
+pub mod os_shell;
 pub mod ports;
+pub mod power;
 pub mod snippets;
 pub mod system;
 

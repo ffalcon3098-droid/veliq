@@ -32,6 +32,7 @@ execFileSync("npm.cmd", ["run", "tauri", "build"], {
   cwd: rootDir,
   stdio: "inherit",
   env,
+  shell: true,
 });
 
 const nsisDir = path.join(rootDir, "src-tauri", "target", "release", "bundle", "nsis");

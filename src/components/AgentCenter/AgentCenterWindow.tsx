@@ -3,30 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   Bot,
-  Check,
-  FolderKanban,
   GripHorizontal,
   ListTodo,
-  Minimize2,
-  Moon,
   PanelLeft,
   PanelRight,
   Pin,
   PinOff,
-  Plug,
-  RefreshCw,
-  Smartphone,
   Sparkles,
-  Sun,
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
-import { useI18n } from "../../i18n/useI18n";
-import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { consumeRequestedEdgeTab } from "../../utils/picoStore";
 import {
   computeProjectRollupStatus,
@@ -36,16 +25,27 @@ import {
 } from "../../utils/spaceStatus";
 import { PicoPopover } from "../DockWidgets/PicoPopover";
 import { NotesBoard } from "../Notes/NotesBoard";
-import {
-  AgentsLiveTab,
-  formatClock,
-  formatDurationMinutes,
-} from "./AgentsLiveTab";
-import { ConnectTab } from "./ConnectTab";
-import { FlowsTab } from "./FlowsTab";
-import { WorkspaceTab } from "./WorkspaceTab";
+import { AgentsLiveTab } from "./AgentsLiveTab";
+import "./agent-center-quarz.css";
 
-type EdgeTab = "agents" | "assist" | "notes" | "workspace" | "flows" | "connect";
+type EdgeTab = "assist" | "agents" | "notes";
+
+function normalizeEdgeTab(raw: string | null | undefined): {
+  tab: EdgeTab;
+  openHooks?: boolean;
+} | null {
+  if (!raw) return null;
+  if (raw === "assist" || raw === "agents" || raw === "notes") {
+    return { tab: raw };
+  }
+  if (raw === "connect") {
+    return { tab: "agents", openHooks: true };
+  }
+  if (raw === "workspace" || raw === "flows") {
+    return { tab: "assist" };
+  }
+  return null;
+}
 
 export const AgentCenterWindow: React.FC = () => {
   const {
@@ -53,12 +53,6 @@ export const AgentCenterWindow: React.FC = () => {
     telemetry,
     agentSnapshot,
     hookStatuses,
-    companionStatus,
-    companionDevices,
-    pendingPairs,
-    auditLogs,
-    macros,
-    pairingQr,
     vibeActive,
     vibePaused,
     vibeTotalSeconds,
@@ -69,10 +63,6 @@ export const AgentCenterWindow: React.FC = () => {
     ambientVolume,
     vibeMinimizedCount,
     vibeDebrief,
-    snippets,
-    pickedColor,
-    eyedropperActive,
-    mcpConfigJson,
     statusMessage,
     workLayout,
     updateSettings,
@@ -87,14 +77,7 @@ export const AgentCenterWindow: React.FC = () => {
     deleteNote,
     installAgentHook,
     uninstallAgentHook,
-    generatePairingQr,
-    approvePairRequest,
-    rejectPairRequest,
-    updateDeviceRole,
-    revokeDevice,
     decideApproval,
-    runSafeMacro,
-    saveMacrosList,
     selectVibePreset,
     toggleDeepVibe,
     pauseResumeVibe,
@@ -104,18 +87,20 @@ export const AgentCenterWindow: React.FC = () => {
     updateAmbient,
     restoreVibeDistractions,
     dismissVibeDebrief,
-    killDevPort,
     triggerGitCheckpoint,
-    refreshDevTelemetry,
-    pickScreenColor,
-    dockerAction,
-  } = useDockState();
+  } = useDockState("agent-center");
 
-  const [tab, setTab] = useState<EdgeTab>(() => consumeRequestedEdgeTab() ?? "assist");
+  const initialRequested = normalizeEdgeTab(consumeRequestedEdgeTab());
+  const [tab, setTab] = useState<EdgeTab>(initialRequested?.tab ?? "assist");
+  const [hooksDrawerOpen, setHooksDrawerOpen] = useState<boolean>(
+    Boolean(initialRequested?.openHooks)
+  );
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [ageTick, setAgeTick] = useState(0);
-  const [spaceSounds, setSpaceSounds] = useState<boolean>(() => getSpaceSoundsEnabled());
+  const [spaceSounds, setSpaceSounds] = useState<boolean>(() =>
+    getSpaceSoundsEnabled()
+  );
   const prevStatusesRef = useRef<Map<string, string>>(new Map());
 
   // Subtle background sound alert when an agent transitions to `needs_approval` or `done`
@@ -137,15 +122,21 @@ export const AgentCenterWindow: React.FC = () => {
     }
   }, [agentSnapshot.sessions, spaceSounds]);
 
-  // Sync tab jumps from Dock Popovers ("Expand to Right Edge")
+  // Sync tab jumps from Dock / Top Bar
   useEffect(() => {
-    const requested = consumeRequestedEdgeTab();
-    if (requested) setTab(requested);
+    const requested = normalizeEdgeTab(consumeRequestedEdgeTab());
+    if (requested) {
+      setTab(requested.tab);
+      if (requested.openHooks) setHooksDrawerOpen(true);
+    }
 
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === "veliq.edge.requestedTab") {
-        const next = consumeRequestedEdgeTab();
-        if (next) setTab(next);
+        const next = normalizeEdgeTab(consumeRequestedEdgeTab());
+        if (next) {
+          setTab(next.tab);
+          if (next.openHooks) setHooksDrawerOpen(true);
+        }
       }
     };
     window.addEventListener("storage", onStorage);
@@ -153,16 +144,10 @@ export const AgentCenterWindow: React.FC = () => {
     let unlisten: (() => void) | null = null;
     if ("__TAURI_INTERNALS__" in window) {
       void listen<string>("dock://edge-tab", (ev) => {
-        const payload = ev.payload;
-        if (
-          payload === "agents" ||
-          payload === "assist" ||
-          payload === "notes" ||
-          payload === "workspace" ||
-          payload === "flows" ||
-          payload === "connect"
-        ) {
-          setTab(payload);
+        const next = normalizeEdgeTab(ev.payload);
+        if (next) {
+          setTab(next.tab);
+          if (next.openHooks) setHooksDrawerOpen(true);
         }
       }).then((fn) => {
         unlisten = fn;
@@ -174,14 +159,14 @@ export const AgentCenterWindow: React.FC = () => {
     };
   }, []);
 
-  // Only tick relative timestamps when the live Agents tab is visible and has sessions
+  // Tick relative timestamps when Agents tab is visible and has sessions
   useEffect(() => {
     if (tab !== "agents" || agentSnapshot.sessions.length === 0) return;
     const id = window.setInterval(() => setAgeTick((t) => t + 1), 15_000);
     return () => window.clearInterval(id);
   }, [tab, agentSnapshot.sessions.length]);
 
-  // Only allow Escape to close if NOT manually pinned always-on-top and not consumed by an input/drawer
+  // Escape closes unless pinned always-on-top or consumed by a child drawer/input
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !settings.edgePanelPinned) {
@@ -199,106 +184,113 @@ export const AgentCenterWindow: React.FC = () => {
       const p = projects.find((x) => x.id === selectedProjectId);
       if (p) return p.workspacePath;
     }
-    if (settings.trackedGitRepo.trim()) return settings.trackedGitRepo.trim();
-    return projects[0]?.workspacePath ?? "";
-  }, [selectedProjectId, projects, settings.trackedGitRepo]);
-
-  const openNotesCount = useMemo(
-    () => notes.filter((n) => !n.done).length,
-    [notes]
-  );
+    return projects[0]?.workspacePath ?? settings.trackedGitRepo ?? "";
+  }, [projects, selectedProjectId, settings.trackedGitRepo]);
 
   const copyText = useCallback((txt: string, label: string) => {
     if (txt) {
       navigator.clipboard?.writeText(txt).catch(() => {});
     }
     setCopiedMsg(label);
-    window.setTimeout(
-      () => setCopiedMsg((curr) => (curr === label ? null : curr)),
-      1600
-    );
+    window.setTimeout(() => setCopiedMsg(null), 1800);
   }, []);
 
+  const openNotesCount = useMemo(
+    () => notes.filter((n) => !n.done).length,
+    [notes]
+  );
+
   const handleAssistAddNote = useCallback(
-    (text: string) => {
-      void addNote(text);
+    (txt: string) => {
+      void addNote(txt, "", "note");
     },
     [addNote]
   );
 
   const handleAssistAddTask = useCallback(
-    (ws: string, title: string) => {
-      const targetWs =
-        ws ||
-        projects.find((p) => p.id === selectedProjectId)?.workspacePath ||
-        projects[0]?.workspacePath ||
-        "";
-      void dockBridge.addAgentTask(targetWs, title);
+    (wsPath: string, title: string) => {
+      void addNote(title, wsPath, "todo");
     },
-    [projects, selectedProjectId]
+    [addNote]
   );
 
-  const handleOpenConnectTab = useCallback(() => setTab("connect"), []);
-
-  const { t } = useI18n(settings.language);
-  const studioSurface = resolveEffectiveSurface(settings.studioSurface);
+  const handleStartFocus = useCallback(
+    (taskTitle: string) => {
+      setVibeIntention(taskTitle);
+      if (!vibeActive) {
+        toggleDeepVibe(settings.vibePresetMinutes || 25);
+      }
+      copyText("", `Focus started: ${taskTitle.slice(0, 36)}`);
+    },
+    [copyText, setVibeIntention, settings.vibePresetMinutes, toggleDeepVibe, vibeActive]
+  );
 
   const handleStartDrag = useCallback((e: React.MouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest("button, input, textarea, select, a")) return;
+    if (target?.closest("button, input, select, textarea, a")) return;
     if ("__TAURI_INTERNALS__" in window) {
       void dockBridge.setAgentCenterDetached(true).catch(() => {});
       void getCurrentWebviewWindow().startDragging().catch(() => {});
     }
   }, []);
 
+  const pendingApprovalCount =
+    (agentSnapshot.pendingApprovals?.length ?? 0) || analytics.needsApprovalCount;
+
   return (
     <div
-      className="agent-edge-shell"
-      data-studio-surface={studioSurface}
+      className="agent-edge-shell is-quarz"
+      data-studio-surface="nocturne"
       data-dock-theme={settings.theme}
     >
+      {/* Minimal 38px Quarz Header */}
       <header
-        className="agent-edge-header is-draggable"
+        className="q-ac-header"
         onMouseDown={handleStartDrag}
-        title="Drag to move anywhere on screen (edges are resizable)"
+        title="Drag to move window"
       >
-        <div className="agent-edge-title-col">
-          <div className="agent-edge-title">
-            <GripHorizontal size={13} className="edge-drag-grip" />
-            <Sparkles size={13} className="widget-accent-cyan" />
-            <span>veliq. {t("agents.title")}</span>
-            {settings.edgePanelPinned && (
-              <span className="edge-pinned-badge" title="Always on top until manually minimized">
-                TOP
-              </span>
-            )}
-          </div>
+        <div className="q-ac-brand">
+          <GripHorizontal size={13} className="q-ac-grip" />
+          <span className="q-ac-wordmark">veliq</span>
+          <span className="q-ac-sep" aria-hidden="true">·</span>
+          <span className="q-ac-edition">Quarz</span>
         </div>
 
-        <div className="settings-header-actions">
+        <div className="q-ac-win-actions">
           <button
             type="button"
-            className="settings-icon-btn"
-            onClick={() =>
-              updateSettings({
-                ...settings,
-                studioSurface:
-                  studioSurface === "parchment" ? "nocturne" : "parchment",
-              })
-            }
-            title={
-              studioSurface === "parchment"
-                ? t("studio.surface.toNocturne")
-                : t("studio.surface.toParchment")
-            }
+            className={`q-ac-icon-btn ${spaceSounds ? "is-on" : ""}`}
+            onClick={() => {
+              const next = !spaceSounds;
+              setSpaceSounds(next);
+              setSpaceSoundsEnabled(next);
+              if (next) playSpaceStatusChime("done");
+            }}
+            title={spaceSounds ? "Status chime: ON" : "Status chime: OFF"}
           >
-            {studioSurface === "parchment" ? <Moon size={13} /> : <Sun size={13} />}
+            {spaceSounds ? <Volume2 size={13} /> : <VolumeX size={13} />}
           </button>
           <button
             type="button"
-            className="settings-icon-btn"
+            className={`q-ac-icon-btn ${settings.edgePanelPinned ? "is-on" : ""}`}
+            onClick={() =>
+              updateSettings({
+                ...settings,
+                edgePanelPinned: !settings.edgePanelPinned,
+              })
+            }
+            title={
+              settings.edgePanelPinned
+                ? "Always on top: ON"
+                : "Always on top: OFF"
+            }
+          >
+            {settings.edgePanelPinned ? <Pin size={13} /> : <PinOff size={13} />}
+          </button>
+          <button
+            type="button"
+            className="q-ac-icon-btn"
             onClick={() => {
               void dockBridge.setAgentCenterDetached(false);
               void updateSettings({
@@ -307,7 +299,9 @@ export const AgentCenterWindow: React.FC = () => {
                   settings.edgePanelSide === "right" ? "left" : "right",
               });
             }}
-            title={`Snap to ${settings.edgePanelSide === "right" ? "Left" : "Right"} edge`}
+            title={`Snap to ${
+              settings.edgePanelSide === "right" ? "Left" : "Right"
+            } edge`}
           >
             {settings.edgePanelSide === "right" ? (
               <PanelLeft size={13} />
@@ -317,95 +311,67 @@ export const AgentCenterWindow: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`settings-icon-btn ${
-              settings.edgePanelPinned ? "is-active-pin" : ""
-            }`}
-            onClick={() =>
-              updateSettings({
-                ...settings,
-                edgePanelPinned: !settings.edgePanelPinned,
-              })
-            }
-            title={
-              settings.edgePanelPinned
-                ? "Always on top: ON (stays over all windows until minimized)"
-                : "Always on top: OFF"
-            }
-          >
-            {settings.edgePanelPinned ? <Pin size={13} /> : <PinOff size={13} />}
-          </button>
-          <button
-            type="button"
-            className={`settings-icon-btn ${spaceSounds ? "is-active-pin" : ""}`}
-            onClick={() => {
-              const next = !spaceSounds;
-              setSpaceSounds(next);
-              setSpaceSoundsEnabled(next);
-              if (next) playSpaceStatusChime("done");
-            }}
-            title={
-              spaceSounds
-                ? "Agent status sounds: ON (chimes when waiting or done)"
-                : "Agent status sounds: OFF"
-            }
-          >
-            {spaceSounds ? <Volume2 size={13} /> : <VolumeX size={13} />}
-          </button>
-          <button
-            type="button"
-            className="settings-icon-btn"
-            onClick={() => refreshDevTelemetry(activeWorkspacePath || undefined)}
-            title="Refresh ports & git status"
-          >
-            <RefreshCw size={13} />
-          </button>
-          <button
-            type="button"
-            className="settings-icon-btn"
+            className="q-ac-icon-btn"
             onClick={() => toggleAgentCenter(false)}
-            title="Minimize to Dock"
+            title="Close (Esc)"
           >
-            <Minimize2 size={13} />
+            <X size={13} />
           </button>
         </div>
       </header>
 
-      {/* Compact Live Telemetry KPI Bar (shown on Agents/Work tabs, hidden on full-height Chat/Notes for max space) */}
-      {(tab === "agents" || tab === "workspace") && (
-        <div className="agent-kpi-strip">
-          <div className={`agent-kpi-cell ${analytics.workingCount > 0 ? "is-live" : ""}`}>
-            <span className="agent-kpi-label">Active</span>
-            <strong className="agent-kpi-val">{analytics.workingCount}</strong>
-          </div>
-          <div
-            className={`agent-kpi-cell ${
-              analytics.needsApprovalCount > 0 ? "is-alert" : ""
-            }`}
-          >
-            <span className="agent-kpi-label">Approvals</span>
-            <strong className="agent-kpi-val">{analytics.needsApprovalCount}</strong>
-          </div>
-          <div className="agent-kpi-cell">
-            <span className="agent-kpi-label">{vibeActive ? "Flow" : "Focus"}</span>
-            <strong className="agent-kpi-val">
-              {vibeActive
-                ? formatClock(vibeSeconds)
-                : formatDurationMinutes(analytics.userFocusSecondsToday)}
-            </strong>
-          </div>
-        </div>
-      )}
+      {/* Clean 3-Tab Segmented Navigation — ZERO Clipping, ZERO Clutter */}
+      <nav className="q-ac-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "assist"}
+          className={`q-ac-tab ${tab === "assist" ? "is-active" : ""}`}
+          onClick={() => setTab("assist")}
+        >
+          <Sparkles size={12} />
+          <span>Pico AI</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "agents"}
+          className={`q-ac-tab ${tab === "agents" ? "is-active" : ""}`}
+          onClick={() => setTab("agents")}
+        >
+          <Bot size={12} />
+          <span>Agents</span>
+          {pendingApprovalCount > 0 ? (
+            <em className="q-ac-badge is-amber">{pendingApprovalCount}</em>
+          ) : sessions.length > 0 ? (
+            <em className="q-ac-badge">{sessions.length}</em>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "notes"}
+          className={`q-ac-tab ${tab === "notes" ? "is-active" : ""}`}
+          onClick={() => setTab("notes")}
+        >
+          <ListTodo size={12} />
+          <span>Notes</span>
+          {openNotesCount > 0 && <em className="q-ac-badge">{openNotesCount}</em>}
+        </button>
+      </nav>
 
       {(statusMessage || copiedMsg) && (
-        <div className="agent-edge-banner">{copiedMsg ?? statusMessage}</div>
+        <div className="q-ac-toast">{copiedMsg ?? statusMessage}</div>
       )}
 
       {tab === "agents" && projects.length > 1 && (
-        <div className="agent-project-chips">
+        <div className="q-ac-project-strip">
           <button
             type="button"
-            className={`agent-proj-chip ${
-              selectedProjectId === "all" ? "is-selected" : ""
+            className={`q-ac-proj-pill ${
+              selectedProjectId === "all" ? "is-active" : ""
             }`}
             onClick={() => setSelectedProjectId("all")}
           >
@@ -417,20 +383,24 @@ export const AgentCenterWindow: React.FC = () => {
               <button
                 key={p.id}
                 type="button"
-                className={`agent-proj-chip ${
-                  selectedProjectId === p.id ? "is-selected" : ""
+                className={`q-ac-proj-pill ${
+                  selectedProjectId === p.id ? "is-active" : ""
                 }`}
                 onClick={() => {
                   setSelectedProjectId(p.id);
-                  refreshDevTelemetry(p.workspacePath);
                   if (rollup === "done") {
-                    void dockBridge.acknowledgeSpaceDone(p.workspacePath).catch(() => {});
+                    void dockBridge
+                      .acknowledgeSpaceDone(p.workspacePath)
+                      .catch(() => {});
                   }
                 }}
                 title={p.workspacePath}
               >
                 {rollup !== "idle" && (
-                  <span className={`space-status-dot is-${rollup} is-inline`} aria-hidden="true" />
+                  <span
+                    className={`q-status-dot is-${rollup}`}
+                    aria-hidden="true"
+                  />
                 )}
                 <span>{p.name}</span>
               </button>
@@ -439,99 +409,15 @@ export const AgentCenterWindow: React.FC = () => {
         </div>
       )}
 
-      <nav className="agent-edge-tabs is-six">
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "assist" ? "is-active" : ""}`}
-          onClick={() => setTab("assist")}
-        >
-          <Sparkles size={12} />
-          <span>Pico AI</span>
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "notes" ? "is-active" : ""}`}
-          onClick={() => setTab("notes")}
-        >
-          <ListTodo size={12} />
-          <span>Notes</span>
-          {openNotesCount > 0 && <em className="agent-tab-count">{openNotesCount}</em>}
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "agents" ? "is-active" : ""}`}
-          onClick={() => setTab("agents")}
-        >
-          <Bot size={12} />
-          <span>Agents</span>
-          {sessions.length > 0 && <em className="agent-tab-count">{sessions.length}</em>}
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "workspace" ? "is-active" : ""}`}
-          onClick={() => setTab("workspace")}
-        >
-          <FolderKanban size={12} />
-          <span>Work</span>
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "flows" ? "is-active" : ""}`}
-          onClick={() => setTab("flows")}
-        >
-          <Zap size={12} />
-          <span>Flows</span>
-        </button>
-        <button
-          type="button"
-          className={`agent-tab-btn ${tab === "connect" ? "is-active" : ""}`}
-          onClick={() => setTab("connect")}
-        >
-          <Plug size={12} />
-          <span>Link</span>
-          {pendingPairs.length > 0 ? (
-            <em className="agent-tab-count is-alert">{pendingPairs.length}</em>
-          ) : companionStatus.running ? (
-            <span className="agent-tab-dot" aria-hidden="true" />
-          ) : null}
-        </button>
-      </nav>
-
-      <main className={`agent-edge-content ${tab === "assist" || tab === "notes" ? "is-full-pane" : ""}`}>
-        {pendingPairs.map((req) => (
-          <div key={req.reqId} className="agent-dev-card companion-pair-alert">
-            <div className="agent-session-top">
-              <span className="agent-provider-name">
-                <Smartphone size={13} /> Pair Request: {req.deviceName} ({req.deviceType})
-              </span>
-            </div>
-            <div className="agent-action-btns">
-              <button
-                type="button"
-                className="settings-btn is-selected"
-                onClick={() => approvePairRequest(req.reqId, req.requestedRole)}
-              >
-                <Check size={11} /> Approve ({req.requestedRole})
-              </button>
-              <button
-                type="button"
-                className="settings-btn is-danger-subtle"
-                onClick={() => rejectPairRequest(req.reqId)}
-              >
-                <X size={11} /> Reject
-              </button>
-            </div>
-          </div>
-        ))}
-
-        {/* Keep PicoPopover mounted once opened so tab switches NEVER lose scroll, draft, or chat state */}
+      <main
+        className={`q-ac-main ${
+          tab === "assist" || tab === "notes" ? "is-full-pane" : ""
+        }`}
+      >
+        {/* Keep PicoPopover mounted so tab switches never lose scroll, draft, or active stream */}
         <div
-          style={{
-            display: tab === "assist" ? "flex" : "none",
-            flexDirection: "column",
-            flex: 1,
-            minHeight: 0,
-          }}
+          className="q-ac-pico-host"
+          style={{ display: tab === "assist" ? "flex" : "none" }}
           aria-hidden={tab !== "assist"}
         >
           <PicoPopover
@@ -545,23 +431,9 @@ export const AgentCenterWindow: React.FC = () => {
             defaultWorkspacePath={activeWorkspacePath}
             onAddNote={handleAssistAddNote}
             onAddTask={handleAssistAddTask}
+            onStartFocus={handleStartFocus}
           />
         </div>
-
-        {tab === "notes" && (
-          <NotesBoard
-            notes={notes}
-            expanded
-            layoutId={workLayout.activeId}
-            layoutName={workLayout.name}
-            noteIds={workLayout.noteIds}
-            onAdd={addNote}
-            onToggle={toggleNote}
-            onUpdate={updateNote}
-            onDelete={deleteNote}
-            onClearDone={clearDoneNotes}
-          />
-        )}
 
         {tab === "agents" && (
           <AgentsLiveTab
@@ -570,8 +442,6 @@ export const AgentCenterWindow: React.FC = () => {
             selectedProjectId={selectedProjectId}
             settings={settings}
             telemetry={telemetry}
-            snippets={snippets}
-            mcpConfigJson={mcpConfigJson}
             vibeActive={vibeActive}
             vibePaused={vibePaused}
             vibeTotalSeconds={vibeTotalSeconds}
@@ -583,6 +453,10 @@ export const AgentCenterWindow: React.FC = () => {
             vibeMinimizedCount={vibeMinimizedCount}
             vibeDebrief={vibeDebrief}
             ageTick={ageTick}
+            hooksOpen={hooksDrawerOpen}
+            onToggleHooksOpen={() => setHooksDrawerOpen((v) => !v)}
+            onInstallHook={installAgentHook}
+            onUninstallHook={uninstallAgentHook}
             onDecideApproval={decideApproval}
             onFocusWorkspace={focusAgentWorkspace}
             onDismissSession={dismissAgentSession}
@@ -597,58 +471,22 @@ export const AgentCenterWindow: React.FC = () => {
             onDismissVibeDebrief={dismissVibeDebrief}
             onTriggerGitCheckpoint={triggerGitCheckpoint}
             onCopyText={copyText}
-            onOpenConnectTab={handleOpenConnectTab}
           />
         )}
 
-        {tab === "workspace" && (
-          <WorkspaceTab
+        {tab === "notes" && (
+          <NotesBoard
             notes={notes}
-            activeWorkspacePath={activeWorkspacePath}
-            telemetry={telemetry}
-            settings={settings}
-            pickedColor={pickedColor}
-            eyedropperActive={eyedropperActive}
-            onAddNote={addNote}
-            onToggleNote={toggleNote}
-            onDeleteNote={deleteNote}
-            onKillDevPort={killDevPort}
-            onTriggerGitCheckpoint={triggerGitCheckpoint}
-            onUpdateSettings={updateSettings}
-            onRefreshDevTelemetry={refreshDevTelemetry}
-            onPickScreenColor={pickScreenColor}
-            onDockerAction={dockerAction}
-            onCopyText={copyText}
-          />
-        )}
-
-        {tab === "flows" && (
-          <FlowsTab
-            activeWorkspacePath={activeWorkspacePath}
-            onCopyText={copyText}
-          />
-        )}
-
-        {tab === "connect" && (
-          <ConnectTab
-            hookStatuses={hookStatuses}
-            companionStatus={companionStatus}
-            companionDevices={companionDevices}
-            auditLogs={auditLogs}
-            macros={macros}
-            pairingQr={pairingQr}
-            agentSnapshot={agentSnapshot}
-            settings={settings}
-            activeWorkspacePath={activeWorkspacePath}
-            onInstallHook={installAgentHook}
-            onUninstallHook={uninstallAgentHook}
-            onUpdateSettings={updateSettings}
-            onGeneratePairingQr={generatePairingQr}
-            onUpdateDeviceRole={updateDeviceRole}
-            onRevokeDevice={revokeDevice}
-            onRunSafeMacro={runSafeMacro}
-            onSaveMacrosList={saveMacrosList}
-            onCopyText={copyText}
+            expanded
+            layoutId={workLayout.activeId}
+            layoutName={workLayout.name}
+            noteIds={workLayout.noteIds}
+            onAdd={addNote}
+            onToggle={toggleNote}
+            onUpdate={updateNote}
+            onDelete={deleteNote}
+            onClearDone={clearDoneNotes}
+            onStartFocus={handleStartFocus}
           />
         )}
       </main>

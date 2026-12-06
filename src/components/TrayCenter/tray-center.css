@@ -1,0 +1,468 @@
+.tc-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 22px;
+  background: linear-gradient(
+    180deg,
+    rgba(22, 24, 30, 0.95) 0%,
+    rgba(13, 14, 18, 0.97) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: #f5f6f8;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.tc-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tc-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tc-clock-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tc-time {
+  font-size: 32px;
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.tc-weather-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 450;
+  color: rgba(255, 255, 255, 0.58);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-date {
+  font-size: 12.5px;
+  font-weight: 450;
+  color: rgba(255, 255, 255, 0.54);
+  text-transform: capitalize;
+  letter-spacing: -0.01em;
+}
+
+.tc-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.tc-close:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+/* Quiet Metadata Row */
+.tc-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 450;
+  color: rgba(255, 255, 255, 0.52);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-pill.is-live {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* Editorial Monthly Calendar */
+.tc-calendar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tc-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tc-cal-month {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-transform: capitalize;
+  color: #ffffff;
+}
+
+.tc-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tc-today-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tc-today-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.tc-cal-arrow {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.58);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tc-cal-arrow:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.tc-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.tc-cal-weekdays .is-weekend {
+  color: rgba(255, 255, 255, 0.24);
+}
+
+.tc-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.tc-cal-day {
+  width: 28px;
+  height: 26px;
+  margin: 0 auto;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 11.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.tc-cal-day:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.tc-cal-day.is-muted {
+  color: rgba(255, 255, 255, 0.18);
+}
+
+.tc-cal-day.is-weekend:not(.is-muted):not(.is-today) {
+  color: rgba(255, 255, 255, 0.54);
+}
+
+.tc-cal-day.is-selected {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.tc-cal-day.is-today {
+  background: #ffffff;
+  color: #0b0c0e;
+  font-weight: 650;
+  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.22);
+}
+
+/* Quiet Editorial Agenda */
+.tc-agenda {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tc-agenda-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tc-agenda-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.tc-agenda-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.tc-add-note-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tc-add-note-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.tc-agenda-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.tc-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.tc-item:last-child {
+  border-bottom: none;
+}
+
+.tc-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tc-item-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.48);
+  flex-shrink: 0;
+}
+
+.tc-item.is-amber .tc-item-ico {
+  color: #fbbf24;
+}
+
+.tc-item.is-rose .tc-item-ico {
+  color: #f87171;
+}
+
+.tc-item-copy {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+
+.tc-item-copy strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tc-item-copy em {
+  font-size: 10.5px;
+  font-style: normal;
+  color: rgba(255, 255, 255, 0.36);
+  flex-shrink: 0;
+}
+
+.tc-empty {
+  padding: 14px 6px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+/* Footer */
+.tc-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tc-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tc-foot-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.tc-amber,
+.tc-cyan,
+.tc-emerald {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.tc-cal-day {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.tc-day-dot {
+  position: absolute;
+  bottom: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.tc-cal-day.is-today .tc-day-dot {
+  background: #0b0c0e;
+}
+
+.tc-day-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.tc-day-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.tc-day-input::placeholder {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.tc-day-add-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: #ffffff;
+  color: #0b0c0e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tc-day-add-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}

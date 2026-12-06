@@ -30,12 +30,13 @@ use windows::Win32::System::Power::{
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, GetProcessTimes, GetSystemTimes, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, GetProcessTimes, GetSystemTimes, OpenProcess, TerminateProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_PREV_TRACK, VK_RIGHT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_HWNDNEXT,
@@ -72,6 +73,14 @@ pub struct SystemMetrics {
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
     pub ram_percent: f32,
+    #[serde(default)]
+    pub gpu_percent: Option<f32>,
+    #[serde(default)]
+    pub gpu_vram_used_gb: Option<f32>,
+    #[serde(default)]
+    pub gpu_vram_total_gb: Option<f32>,
+    #[serde(default)]
+    pub gpu_name: Option<String>,
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
     pub is_laptop: bool,
@@ -111,18 +120,82 @@ pub struct QuickControlsState {
     pub is_charging: bool,
 }
 
+#[derive(Debug, Clone)]
+struct CachedSlowHw {
+    wifi_connected: bool,
+    wifi_ssid: Option<String>,
+    bt_enabled: bool,
+    brightness: u8,
+    brightness_supported: bool,
+    last_probe: Option<Instant>,
+}
+
+impl Default for CachedSlowHw {
+    fn default() -> Self {
+        Self {
+            wifi_connected: false,
+            wifi_ssid: None,
+            bt_enabled: false,
+            brightness: 80,
+            brightness_supported: false,
+            last_probe: None,
+        }
+    }
+}
+
+static SLOW_HW_CACHE: OnceLock<Mutex<CachedSlowHw>> = OnceLock::new();
+static SLOW_HW_PROBING: AtomicBool = AtomicBool::new(false);
+
+fn read_cached_slow_hw() -> (bool, Option<String>, bool, u8, bool) {
+    let lock = SLOW_HW_CACHE.get_or_init(|| Mutex::new(CachedSlowHw::default()));
+    let (snap, stale) = {
+        let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let is_stale = g
+            .last_probe
+            .map(|t| t.elapsed() >= Duration::from_secs(30))
+            .unwrap_or(true);
+        (
+            (
+                g.wifi_connected,
+                g.wifi_ssid.clone(),
+                g.bt_enabled,
+                g.brightness,
+                g.brightness_supported,
+            ),
+            is_stale,
+        )
+    };
+    if stale
+        && SLOW_HW_PROBING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        std::thread::spawn(|| {
+            let (wifi_ok, ssid) = probe_wifi_status();
+            let bt_ok = probe_bluetooth_status();
+            let (br_pct, br_ok) = probe_display_brightness();
+            if let Some(m) = SLOW_HW_CACHE.get() {
+                if let Ok(mut g) = m.lock() {
+                    g.wifi_connected = wifi_ok;
+                    g.wifi_ssid = ssid;
+                    g.bt_enabled = bt_ok;
+                    g.brightness = br_pct;
+                    g.brightness_supported = br_ok;
+                    g.last_probe = Some(Instant::now());
+                }
+            }
+            SLOW_HW_PROBING.store(false, Ordering::SeqCst);
+        });
+    }
+    snap
+}
+
 #[derive(Debug, Default)]
 pub struct SystemTelemetrySampler {
     prev_idle: u64,
     prev_kernel: u64,
     prev_user: u64,
     initialized: bool,
-    last_net_probe: Option<Instant>,
-    cached_wifi_connected: bool,
-    cached_wifi_ssid: Option<String>,
-    cached_bt_enabled: bool,
-    cached_brightness: u8,
-    cached_brightness_supported: bool,
 }
 
 impl SystemTelemetrySampler {
@@ -136,37 +209,29 @@ impl SystemTelemetrySampler {
         let (battery_percent, is_charging) = sample_battery();
         let is_laptop = detect_is_laptop(battery_percent);
         let (volume_percent, is_muted) = read_master_volume();
-
-        let should_probe_net = self
-            .last_net_probe
-            .map(|t| t.elapsed() >= Duration::from_secs(30))
-            .unwrap_or(true);
-        if should_probe_net {
-            let (wifi_ok, ssid) = probe_wifi_status();
-            self.cached_wifi_connected = wifi_ok;
-            self.cached_wifi_ssid = ssid;
-            self.cached_bt_enabled = probe_bluetooth_status();
-            let (br_pct, br_ok) = probe_display_brightness();
-            self.cached_brightness = br_pct;
-            self.cached_brightness_supported = br_ok;
-            self.last_net_probe = Some(Instant::now());
-        }
+        let (wifi_connected, wifi_ssid, bluetooth_enabled, brightness_percent, brightness_supported) =
+            read_cached_slow_hw();
+        let (gpu_percent, gpu_vram_used_gb, gpu_vram_total_gb, gpu_name) = read_cached_gpu();
 
         SystemMetrics {
             cpu_percent,
             ram_used_gb,
             ram_total_gb,
             ram_percent,
+            gpu_percent,
+            gpu_vram_used_gb,
+            gpu_vram_total_gb,
+            gpu_name,
             battery_percent,
             is_charging,
             is_laptop,
-            wifi_connected: self.cached_wifi_connected,
-            wifi_ssid: self.cached_wifi_ssid.clone(),
-            bluetooth_enabled: self.cached_bt_enabled,
+            wifi_connected,
+            wifi_ssid,
+            bluetooth_enabled,
             volume_percent,
             is_muted,
-            brightness_percent: self.cached_brightness,
-            brightness_supported: self.cached_brightness_supported,
+            brightness_percent,
+            brightness_supported,
         }
     }
 
@@ -706,10 +771,12 @@ pub fn snapshot_quick_controls() -> QuickControlsState {
 #[serde(rename_all = "camelCase")]
 pub struct TopProcessUsage {
     pub name: String,
+    pub exe_name: String,
     pub pid_count: u32,
     pub cpu_percent: f32,
     pub ram_mb: f32,
     pub ram_percent: f32,
+    pub killable: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -741,8 +808,34 @@ fn proc_tracker() -> &'static Mutex<ProcTrackerState> {
 struct RawProcSample {
     pid: u32,
     name: String,
+    exe_name: String,
     cpu_time_100ns: u64,
     ram_bytes: u64,
+}
+
+fn is_protected_system_exe(exe_name: &str) -> bool {
+    matches!(
+        exe_name.trim().to_ascii_lowercase().as_str(),
+        "" | "system"
+            | "idle"
+            | "registry"
+            | "memory compression"
+            | "smss.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "winlogon.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "svchost.exe"
+            | "dwm.exe"
+            | "explorer.exe"
+            | "fontdrvhost.exe"
+            | "audiodg.exe"
+            | "veliq.exe"
+            | "msedgewebview2.exe"
+            | "securityhealthservice.exe"
+            | "msmpeng.exe"
+    )
 }
 
 fn friendly_proc_label(raw: &str) -> String {
@@ -850,6 +943,7 @@ fn snapshot_raw_processes() -> (u64, u64, u64, Vec<RawProcSample>) {
                                 list.push(RawProcSample {
                                     pid,
                                     name: friendly_proc_label(&raw_name),
+                                    exe_name: raw_name,
                                     cpu_time_100ns,
                                     ram_bytes,
                                 });
@@ -932,6 +1026,7 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
     };
 
     struct Grouped {
+        exe_name: String,
         pid_count: u32,
         cpu_pct: f64,
         ram_bytes: u64,
@@ -946,6 +1041,7 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
             .unwrap_or(0);
         let pct = ((delta_100ns as f64 / cpu_denom) * 100.0).clamp(0.0, 100.0);
         let entry = grouped.entry(p.name).or_insert(Grouped {
+            exe_name: p.exe_name.clone(),
             pid_count: 0,
             cpu_pct: 0.0,
             ram_bytes: 0,
@@ -957,12 +1053,18 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
 
     let mut all: Vec<TopProcessUsage> = grouped
         .into_iter()
-        .map(|(name, g)| TopProcessUsage {
-            name,
-            pid_count: g.pid_count,
-            cpu_percent: (g.cpu_pct.min(100.0)) as f32,
-            ram_mb: (g.ram_bytes as f64 / (1024.0 * 1024.0)) as f32,
-            ram_percent: ((g.ram_bytes as f64 / total_ram_bytes) * 100.0).clamp(0.0, 100.0) as f32,
+        .map(|(name, g)| {
+            let killable = !is_protected_system_exe(&g.exe_name);
+            TopProcessUsage {
+                name,
+                exe_name: g.exe_name,
+                pid_count: g.pid_count,
+                cpu_percent: (g.cpu_pct.min(100.0)) as f32,
+                ram_mb: (g.ram_bytes as f64 / (1024.0 * 1024.0)) as f32,
+                ram_percent: ((g.ram_bytes as f64 / total_ram_bytes) * 100.0).clamp(0.0, 100.0)
+                    as f32,
+                killable,
+            }
         })
         .collect();
 
@@ -972,14 +1074,14 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.ram_mb.partial_cmp(&a.ram_mb).unwrap_or(std::cmp::Ordering::Equal))
     });
-    let top_cpu = all.iter().take(6).cloned().collect();
+    let top_cpu = all.iter().take(24).cloned().collect();
 
     all.sort_by(|a, b| {
         b.ram_mb
             .partial_cmp(&a.ram_mb)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let top_ram = all.into_iter().take(6).collect();
+    let top_ram = all.into_iter().take(24).collect();
 
     SystemProcessDetails {
         cpu_percent: overall_cpu,
@@ -989,6 +1091,58 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
         logical_cores: cores,
         top_cpu,
         top_ram,
+    }
+}
+
+pub fn terminate_process_by_exe(exe_name: &str, exclude_pid: u32) -> Result<u32, String> {
+    let target = exe_name.trim();
+    if target.is_empty() {
+        return Err("Missing executable name".to_string());
+    }
+    if is_protected_system_exe(target) {
+        return Err(format!("Protected system process cannot be terminated: {target}"));
+    }
+    let self_pid = unsafe { GetCurrentProcessId() };
+    let mut terminated = 0u32;
+
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| format!("Process snapshot failed: {e}"))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                if pid != 0 && pid != 4 && pid != self_pid && pid != exclude_pid {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    let raw = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                    if raw.eq_ignore_ascii_case(target) {
+                        if let Ok(proc_h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                            if TerminateProcess(proc_h, 1).is_ok() {
+                                terminated += 1;
+                            }
+                            let _ = CloseHandle(proc_h);
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+
+    if terminated == 0 {
+        Err(format!("No terminable instances found for {target} (may require administrator rights)."))
+    } else {
+        Ok(terminated)
     }
 }
 
@@ -1015,4 +1169,170 @@ mod tests {
         assert!(!procs.top_ram.is_empty(), "Expected live RAM process list");
         assert!(!procs.top_cpu.is_empty(), "Expected live CPU process list");
     }
+}
+
+
+#[derive(Debug, Clone, Default)]
+struct CachedGpu {
+    percent: Option<f32>,
+    vram_used_gb: Option<f32>,
+    vram_total_gb: Option<f32>,
+    name: Option<String>,
+    last_probe: Option<Instant>,
+}
+
+static GPU_CACHE: OnceLock<Mutex<CachedGpu>> = OnceLock::new();
+static GPU_PROBE_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn read_cached_gpu() -> (Option<f32>, Option<f32>, Option<f32>, Option<String>) {
+    let lock = GPU_CACHE.get_or_init(|| Mutex::new(CachedGpu::default()));
+    let (snapshot, should_refresh) = {
+        let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let stale = g
+            .last_probe
+            .map(|t| t.elapsed() >= Duration::from_secs(5))
+            .unwrap_or(true);
+        (
+            (g.percent, g.vram_used_gb, g.vram_total_gb, g.name.clone()),
+            stale,
+        )
+    };
+
+    if should_refresh
+        && GPU_PROBE_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        std::thread::spawn(move || {
+            let (pct, used_gb, total_gb, name) = probe_gpu_once();
+            if let Some(m) = GPU_CACHE.get() {
+                if let Ok(mut g) = m.lock() {
+                    g.percent = pct;
+                    g.vram_used_gb = used_gb;
+                    g.vram_total_gb = total_gb;
+                    if name.is_some() {
+                        g.name = name;
+                    }
+                    g.last_probe = Some(Instant::now());
+                }
+            }
+            GPU_PROBE_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
+
+    snapshot
+}
+
+fn probe_gpu_once() -> (Option<f32>, Option<f32>, Option<f32>, Option<String>) {
+    // 1) Fast path: nvidia-smi if available
+    if let Ok(out) = Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=utilization.gpu,memory.used,memory.total,name",
+            "--format=csv,noheader,nounits",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            let line = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+            if parts.len() >= 4 {
+                let pct = parts[0].parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0));
+                let used = parts[1].parse::<f32>().ok().map(|mb| mb / 1024.0);
+                let total = parts[2].parse::<f32>().ok().map(|mb| mb / 1024.0);
+                let name = Some(parts[3].to_string());
+                return (pct, used, total, name);
+            }
+        }
+    }
+
+    // 2) Universal Windows 10/11 path (AMD Radeon, Intel, NVIDIA) via GPU performance counters
+    let ps = r#"$u=(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*engtype_3D*' } | Measure-Object -Property UtilizationPercentage -Sum).Sum; if ($null -eq $u) { $u = 0 }; $m=(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction SilentlyContinue | Measure-Object -Property DedicatedUsage -Sum).Sum; $g=Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1; $tot=if($g -and $g.AdapterRAM){[math]::Round([double]$g.AdapterRAM/1GB,1)}else{0}; $used=if($m){[math]::Round([double]$m/1GB,2)}else{0}; $nm=if($g){$g.Name}else{''}; Write-Output "$([math]::Min(100,[math]::Round([double]$u,1)))|$used|$tot|$nm""#;
+    if let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            let line = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .last()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let parts: Vec<&str> = line.split('|').collect();
+            if parts.len() >= 4 {
+                let pct = parts[0].replace(',', ".").parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0));
+                let used = parts[1].replace(',', ".").parse::<f32>().ok().filter(|&v| v > 0.0);
+                let total = parts[2].replace(',', ".").parse::<f32>().ok().filter(|&v| v > 0.0);
+                let name = if parts[3].trim().is_empty() {
+                    None
+                } else {
+                    Some(parts[3].trim().to_string())
+                };
+                return (pct, used, total, name);
+            }
+        }
+    }
+
+    (None, None, None, None)
+}
+
+pub fn switch_virtual_desktop(action: &str) -> Result<(), String> {
+    let chord: Vec<VIRTUAL_KEY> = match action {
+        "prev" => vec![VK_LWIN, VK_CONTROL, VK_LEFT],
+        "next" => vec![VK_LWIN, VK_CONTROL, VK_RIGHT],
+        "new" => vec![VK_LWIN, VK_CONTROL, VK_D],
+        "overview" => vec![VK_LWIN, VK_TAB],
+        _ => return Err(format!("Unknown desktop action: {action}")),
+    };
+
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(chord.len() * 2);
+    for &vk in &chord {
+        let ext = matches!(vk, VK_LWIN | VK_LEFT | VK_RIGHT);
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if ext { KEYEVENTF_EXTENDEDKEY } else { Default::default() },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        });
+    }
+    for &vk in chord.iter().rev() {
+        let ext = matches!(vk, VK_LWIN | VK_LEFT | VK_RIGHT);
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if ext {
+                        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+                    } else {
+                        KEYEVENTF_KEYUP
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        });
+    }
+
+    unsafe {
+        let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        if sent == 0 {
+            return Err("SendInput failed for virtual desktop shortcut".to_string());
+        }
+    }
+    Ok(())
 }

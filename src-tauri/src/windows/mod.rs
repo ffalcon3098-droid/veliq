@@ -5,6 +5,7 @@ pub mod preview;
 pub mod enumeration;
 pub mod icon_service;
 pub mod monitors;
+pub mod shell_hooks;
 pub mod taskbar;
 pub mod tracking;
 pub mod wallpaper;

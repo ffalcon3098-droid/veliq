@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
+  ArrowUp,
   Check,
   ChevronDown,
   Clipboard,
   Copy,
   Download,
   Eraser,
-  FileSearch,
   FileText,
   FileUp,
   GitBranch,
@@ -15,15 +15,17 @@ import {
   ListPlus,
   MessageSquarePlus,
   Mic,
+  MoreHorizontal,
+  Paperclip,
   Pencil,
   Pin,
   Plus,
   RotateCcw,
   Search,
-  SendHorizontal,
   Sparkles,
   Square,
   Sun,
+  Timer,
   Trash2,
   Volume2,
   X,
@@ -64,9 +66,11 @@ import {
   type PicoSubTab,
 } from "../../utils/picoStore";
 import { ChatMessageText } from "./ChatMessageText";
+import { PicoAudioPill } from "./pico/PicoAudioPill";
 import { PicoDocsTab } from "./PicoDocsTab";
 import { PicoEngineTab } from "./PicoEngineTab";
 import { PicoVoiceTab } from "./PicoVoiceTab";
+import "../AgentCenter/agent-center-quarz.css";
 
 export type PicoPopoverMode = "hub" | "docs" | "voice";
 
@@ -81,6 +85,7 @@ interface PicoPopoverProps {
   defaultWorkspacePath: string;
   onAddNote: (text: string) => void;
   onAddTask: (workspacePath: string, title: string) => void;
+  onStartFocus?: (taskTitle: string) => void;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -129,6 +134,7 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     defaultWorkspacePath,
     onAddNote,
     onAddTask,
+    onStartFocus,
   }) => {
     const store = usePicoStore();
     const subTab: PicoSubTab = mode === "docs" ? "docs" : store.activeSubTab;
@@ -165,8 +171,10 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [tickNow, setTickNow] = useState(() => Date.now());
 
-    // Thread Manager Drawer state
+    // Thread Manager Drawer & Popover Menu state
     const [drawerOpen, setDrawerOpen] = useState(false);
+    const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
     const [threadSearch, setThreadSearch] = useState("");
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [renameDraft, setRenameDraft] = useState("");
@@ -638,18 +646,6 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
       );
     }, [flashFeedback, handleRunChat, refreshDesktopContext]);
 
-    const handleProjectStatusCard = useCallback(async () => {
-      const fresh = await refreshDesktopContext();
-      if (!fresh?.workspacePath && !fresh?.agentSummary && tasks.length === 0) {
-        flashFeedback("No active project folder linked yet — bind a folder in Project Spaces.");
-        return;
-      }
-      await handleRunChat(
-        "Aktif projedeki git değişikliklerini, çalışan ajanları ve açık görevleri inceleyip kısa bir durum özeti + öncelikli 3 sonraki adım çıkar.",
-        { clip: false, win: false, proj: true }
-      );
-    }, [flashFeedback, handleRunChat, refreshDesktopContext, tasks.length]);
-
     const handleToggleContextPill = useCallback(
       async (kind: "clip" | "win" | "proj") => {
         const fresh = await refreshDesktopContext();
@@ -1072,24 +1068,147 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
     const docsOnline = Boolean(aiStatus?.picodocs.online);
     const voiceOnline = Boolean(aiStatus?.picovoice.online);
 
+    const activeModelShort = useMemo(() => {
+      const detail = aiStatus?.picocode.detail?.trim() || "";
+      if (!codeOnline) return "Offline";
+      if (!detail || detail.toLowerCase() === "ready" || detail.toLowerCase() === "online") {
+        const active = models.find((m) => m.active);
+        return active?.id?.split(/[:/]/)[0] || "Local";
+      }
+      return detail.replace(/^model:\s*/i, "").split(/[\s(]/)[0].slice(0, 14);
+    }, [aiStatus?.picocode.detail, codeOnline, models]);
+
     const hasAnyAttachment =
       attachClipboard || attachWindow || attachProject || Boolean(store.attachedDoc);
 
+    // Auto-grow composer textarea (1–5 lines)
+    useEffect(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+    }, [store.promptDraft]);
+
+    // Inline "/" Slash Command & "@" Context Autocomplete detection
+    const draftTrimmed = store.promptDraft.trimStart();
+    const slashSuggestions = useMemo(() => {
+      if (!draftTrimmed.startsWith("/") || draftTrimmed.includes(" ")) return [];
+      const q = draftTrimmed.slice(1).toLowerCase();
+      const cmds = [
+        { id: "brief", cmd: "/brief", label: "Morning Brief", hint: "Weather, tasks & docs" },
+        { id: "note", cmd: "/note", label: "Quick Note", hint: "Save a note (n: ...)" },
+        { id: "task", cmd: "/task", label: "Quick Task", hint: "Add a task (t: ...)" },
+        { id: "vault", cmd: "/vault", label: "Search Vault", hint: "Query indexed docs (? ...)" },
+        { id: "clear", cmd: "/clear", label: "Clear Chat", hint: "Reset messages in this thread" },
+      ];
+      return cmds.filter((c) => c.id.includes(q) || c.label.toLowerCase().includes(q));
+    }, [draftTrimmed]);
+
+    const mentionSuggestions = useMemo(() => {
+      const m = store.promptDraft.match(/(?:^|\s)@([a-zA-Z]*)$/);
+      if (!m) return [];
+      const q = (m[1] ?? "").toLowerCase();
+      const items = [
+        {
+          id: "clip" as const,
+          tag: "@clipboard",
+          label: "Clipboard",
+          hint: desktopCtx?.clipboardPreview
+            ? desktopCtx.clipboardPreview.slice(0, 32)
+            : "Current clipboard text",
+          active: attachClipboard,
+        },
+        {
+          id: "win" as const,
+          tag: "@window",
+          label: "Active Window",
+          hint: desktopCtx?.activeAppName || "Focused desktop app",
+          active: attachWindow,
+        },
+        {
+          id: "proj" as const,
+          tag: "@project",
+          label: "Git Project",
+          hint: desktopCtx?.projectName || "Active workspace diff & branch",
+          active: attachProject,
+        },
+        {
+          id: "doc" as const,
+          tag: "@doc",
+          label: "Attach PDF / Doc",
+          hint: store.attachedDoc?.name || "Index document for offline RAG",
+          active: Boolean(store.attachedDoc),
+        },
+      ];
+      return items.filter(
+        (it) => it.id.includes(q) || it.tag.includes(q) || it.label.toLowerCase().includes(q)
+      );
+    }, [
+      store.promptDraft,
+      desktopCtx?.clipboardPreview,
+      desktopCtx?.activeAppName,
+      desktopCtx?.projectName,
+      attachClipboard,
+      attachWindow,
+      attachProject,
+      store.attachedDoc,
+    ]);
+
+    const applySlashCommand = (id: string) => {
+      if (id === "brief") {
+        updatePicoState((prev) => ({ ...prev, promptDraft: "" }));
+        void handleMorningBrief();
+      } else if (id === "note") {
+        updatePicoState((prev) => ({ ...prev, promptDraft: "n: " }));
+        composerInputRef.current?.focus();
+      } else if (id === "task") {
+        updatePicoState((prev) => ({ ...prev, promptDraft: "t: " }));
+        composerInputRef.current?.focus();
+      } else if (id === "vault") {
+        updatePicoState((prev) => ({ ...prev, promptDraft: "? " }));
+        composerInputRef.current?.focus();
+      } else if (id === "clear") {
+        updatePicoState((prev) => ({ ...prev, promptDraft: "" }));
+        clearPicoThreadMessages(activeThread.id);
+      }
+    };
+
+    const applyMentionContext = (id: "clip" | "win" | "proj" | "doc") => {
+      updatePicoState((prev) => ({
+        ...prev,
+        promptDraft: prev.promptDraft.replace(/(?:^|\s)@[a-zA-Z]*$/, (m) =>
+          m.startsWith(" ") ? " " : ""
+        ),
+      }));
+      if (id === "doc") {
+        fileInputRef.current?.click();
+      } else {
+        void handleToggleContextPill(id);
+      }
+      composerInputRef.current?.focus();
+    };
+
     return (
       <div
-        className={`popover-body pico-popover-body ${expanded ? "is-expanded" : ""} ${
+        className={`pico-q-root ${expanded ? "is-expanded" : ""} ${
           dragOver ? "is-drag-over" : ""
         }`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
         }}
-        onDragLeave={() => setDragOver(false)}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDragOver(false);
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
           const f = e.dataTransfer.files?.[0];
           if (f) void handleDocFile(f, subTab === "ask");
+        }}
+        onClick={() => {
+          if (ctxMenuOpen) setCtxMenuOpen(false);
+          if (moreMenuOpen) setMoreMenuOpen(false);
         }}
       >
         <input
@@ -1104,66 +1223,168 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
           }}
         />
 
-        {/* CLEAN 2-SURFACE TOP BAR (Chat · Vault) + Collapsible ●●● Engine Drawer Toggle */}
-        <div className="pico-topbar">
-          {mode === "hub" ? (
-            <div className="pico-seg-tabs is-two" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subTab === "ask" && !engineOpen}
-                className={`pico-seg-tab ${subTab === "ask" && !engineOpen ? "is-active" : ""}`}
-                onClick={() => {
-                  setEngineOpen(false);
-                  setSubTab("ask");
-                }}
-              >
-                <Sparkles size={11} />
-                <span>Chat</span>
-                {anyChatBusy && <span className="pico-live-pulse" aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subTab === "docs" && !engineOpen}
-                className={`pico-seg-tab ${subTab === "docs" && !engineOpen ? "is-active" : ""}`}
-                onClick={() => {
-                  setEngineOpen(false);
-                  setSubTab("docs");
-                }}
-              >
-                <FileSearch size={11} />
-                <span>Vault</span>
-                {docsList.length > 0 && (
-                  <span className="pico-tab-badge">{docsList.length}</span>
-                )}
-                {docsBusyLabel && <span className="pico-live-pulse" aria-hidden="true" />}
-              </button>
-            </div>
-          ) : (
-            <div className="pico-mode-label">
-              {mode === "docs" ? "Offline RAG Vault" : "Whisper STT + Piper TTS"}
-            </div>
-          )}
+        {dragOver && (
+          <div className="pico-q-dropzone" aria-hidden="true">
+            <FileUp size={22} />
+            <strong>Drop document to index &amp; attach</strong>
+            <span>PDF, DOCX, MD, TXT · 100% offline RAG</span>
+          </div>
+        )}
 
-          {/* Compact 3-Dot Local Stack Health Pill -> toggles Engine & Model Drawer */}
-          <button
-            type="button"
-            className={`pico-dots-btn ${engineOpen ? "is-active" : ""}`}
-            onClick={() => setEngineOpen((v) => !v)}
-            title={`Local Engine · Code: ${aiStatus?.picocode.detail ?? "checking"} | Docs: ${
-              aiStatus?.picodocs.detail ?? "checking"
-            } | Voice: ${aiStatus?.picovoice.detail ?? "checking"} — Click to manage RAM & models`}
-          >
-            <span className={`pico-dot ${codeOnline ? "is-on" : ""}`} />
-            <span className={`pico-dot ${docsOnline ? "is-on" : ""}`} />
-            <span className={`pico-dot ${voiceOnline ? "is-on" : ""}`} />
-          </button>
+        {/* UNIFIED SINGLE-ROW 36px TOOLBAR */}
+        <div className="pico-q-toolbar">
+          <div className="pico-q-tb-left">
+            {mode === "hub" && subTab === "ask" && !engineOpen ? (
+              <button
+                type="button"
+                className={`pico-q-thread-btn ${drawerOpen ? "is-open" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDrawerOpen((v) => !v);
+                  setMoreMenuOpen(false);
+                }}
+                title="Switch or manage saved chats"
+              >
+                {activeThread.pinned && <Pin size={10} className="pico-q-pin" />}
+                <span className="pico-q-thread-name">{activeThread.title}</span>
+                {savedChatsCount > 1 && (
+                  <em className="pico-q-thread-num">{savedChatsCount}</em>
+                )}
+                <ChevronDown size={11} className="pico-q-chev" />
+              </button>
+            ) : (
+              <span className="pico-q-mode-title">
+                {engineOpen
+                  ? "Local Engine"
+                  : mode === "voice"
+                  ? "Voice Studio"
+                  : "Private Vault"}
+              </span>
+            )}
+          </div>
+
+          <div className="pico-q-tb-right">
+            {mode === "hub" && (
+              <div className="pico-q-seg" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === "ask" && !engineOpen}
+                  className={`pico-q-seg-btn ${
+                    subTab === "ask" && !engineOpen ? "is-active" : ""
+                  }`}
+                  onClick={() => {
+                    setEngineOpen(false);
+                    setSubTab("ask");
+                  }}
+                >
+                  Chat
+                  {anyChatBusy && <span className="pico-q-pulse" aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === "docs" && !engineOpen}
+                  className={`pico-q-seg-btn ${
+                    subTab === "docs" && !engineOpen ? "is-active" : ""
+                  }`}
+                  onClick={() => {
+                    setEngineOpen(false);
+                    setDrawerOpen(false);
+                    setSubTab("docs");
+                  }}
+                >
+                  Vault
+                  {docsList.length > 0 && <em>{docsList.length}</em>}
+                </button>
+              </div>
+            )}
+
+            {mode === "hub" && subTab === "ask" && !engineOpen && (
+              <button
+                type="button"
+                className="q-icon-mini"
+                title="New Chat"
+                onClick={() => {
+                  createNewPicoThread();
+                  setDrawerOpen(false);
+                }}
+              >
+                <MessageSquarePlus size={12} />
+              </button>
+            )}
+
+            {/* Compact Model / Engine Health Pill */}
+            <button
+              type="button"
+              className={`pico-q-engine-pill ${engineOpen ? "is-active" : ""}`}
+              onClick={() => {
+                setEngineOpen((v) => !v);
+                setDrawerOpen(false);
+              }}
+              title={`Local Engine · Code: ${
+                aiStatus?.picocode.detail ?? "checking"
+              } | Docs: ${docsOnline ? "online" : "idle"} | Voice: ${
+                voiceOnline ? "online" : "idle"
+              }`}
+            >
+              <span className={`pico-q-status-dot ${codeOnline ? "is-on" : ""}`} />
+              <span>{activeModelShort}</span>
+            </button>
+
+            {mode === "hub" &&
+              subTab === "ask" &&
+              !engineOpen &&
+              activeThread.messages.length > 0 && (
+                <div className="pico-q-more-wrap">
+                  <button
+                    type="button"
+                    className={`q-icon-mini ${moreMenuOpen ? "is-active" : ""}`}
+                    title="Chat options"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreMenuOpen((v) => !v);
+                    }}
+                  >
+                    <MoreHorizontal size={13} />
+                  </button>
+                  {moreMenuOpen && (
+                    <div
+                      className="pico-q-popover-menu is-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="pico-q-menu-item"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          handleExportMarkdown();
+                        }}
+                      >
+                        <Download size={12} />
+                        <span>Export Markdown</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="pico-q-menu-item is-danger"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          clearPicoThreadMessages(activeThread.id);
+                        }}
+                      >
+                        <Eraser size={12} />
+                        <span>Clear Messages</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+          </div>
         </div>
 
         {/* COLLAPSIBLE ENGINE & MODEL HOT-SWAP DRAWER */}
         {engineOpen && (
-          <div className="pico-engine-drawer">
+          <div className="pico-q-drawer-pane">
             <PicoEngineTab
               status={aiStatus}
               models={models}
@@ -1180,7 +1401,7 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
           </div>
         )}
 
-        {/* DEDICATED VOICE POPOVER MODE (when opened directly from dock Voice icon) */}
+        {/* DEDICATED VOICE POPOVER MODE */}
         {!engineOpen && mode === "voice" && (
           <PicoVoiceTab
             recording={recording}
@@ -1194,7 +1415,9 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
             copiedTranscript={copiedId === "transcript"}
             defaultWorkspacePath={defaultWorkspacePath}
             onToggleVoice={() => void handleToggleVoice()}
-            onTtsTextChange={(txt) => updatePicoState((prev) => ({ ...prev, ttsText: txt }))}
+            onTtsTextChange={(txt) =>
+              updatePicoState((prev) => ({ ...prev, ttsText: txt }))
+            }
             onVoiceSpeedChange={(speed) =>
               updatePicoState((prev) => ({ ...prev, voiceSpeed: speed }))
             }
@@ -1222,86 +1445,24 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
           />
         )}
 
-        {/* SURFACE 1: OS-AWARE STREAMING CHAT */}
+        {/* SURFACE 1: QUARZ v4 EDITORIAL CHAT */}
         {!engineOpen && mode !== "voice" && subTab === "ask" && (
-          <div className="pico-chat-shell">
-            {/* Thread & Chat History Header Bar */}
-            <div className="pico-thread-header">
-              <button
-                type="button"
-                className={`pico-thread-picker ${drawerOpen ? "is-open" : ""}`}
-                onClick={() => setDrawerOpen((v) => !v)}
-                title="Saved Chat History — switch, search, pin or rename chats"
-              >
-                <History size={11} className="pico-history-ico" />
-                {activeThread.pinned && <Pin size={10} className="pico-pin-ico" />}
-                <span className="pico-thread-picker-title">{activeThread.title}</span>
-                <span className="pico-thread-count" title="Saved chats">
-                  {savedChatsCount || store.threads.length}
-                </span>
-                <ChevronDown size={11} className="pico-thread-chev" />
-              </button>
-
-              <div className="pico-thread-actions">
-                <button
-                  type="button"
-                  className={`pico-history-toggle-btn ${drawerOpen ? "is-active" : ""}`}
-                  title="Show Past Chats (saved to disk)"
-                  onClick={() => setDrawerOpen((v) => !v)}
-                >
-                  <History size={11} />
-                  <span>History</span>
-                  {savedChatsCount > 0 && <em>{savedChatsCount}</em>}
-                </button>
-                <button
-                  type="button"
-                  className="settings-icon-btn"
-                  title="New Chat"
-                  onClick={() => {
-                    createNewPicoThread();
-                    setDrawerOpen(false);
-                  }}
-                >
-                  <MessageSquarePlus size={12} />
-                </button>
-                {activeThread.messages.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      className="settings-icon-btn"
-                      title="Export Chat as Markdown (.md)"
-                      onClick={handleExportMarkdown}
-                    >
-                      <Download size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-icon-btn"
-                      title="Clear messages in this chat"
-                      onClick={() => clearPicoThreadMessages(activeThread.id)}
-                    >
-                      <Eraser size={11} />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Collapsible Chat History Drawer */}
+          <div className="pico-q-chat">
+            {/* Clean Collapsible Chat History Drawer */}
             {drawerOpen && (
-              <div className="pico-thread-drawer">
-                <div className="pico-drawer-search">
+              <div className="pico-q-history">
+                <div className="pico-q-history-search">
                   <Search size={11} />
                   <input
                     type="text"
-                    placeholder="Search chat titles & messages..."
+                    placeholder="Search chats..."
                     value={threadSearch}
                     onChange={(e) => setThreadSearch(e.target.value)}
                   />
                   {threadSearch && (
                     <button
                       type="button"
-                      className="pico-drawer-clear"
+                      className="pico-q-clear-x"
                       onClick={() => setThreadSearch("")}
                     >
                       <X size={10} />
@@ -1309,33 +1470,38 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                   )}
                 </div>
 
-                <div className="pico-drawer-list">
+                <div className="pico-q-history-list">
                   {sortedFilteredThreads.map((t) => {
                     const isSelected = t.id === activeThread.id;
                     const isRunning = Boolean(activeStreams[t.id]);
                     const isRenaming = renamingId === t.id;
                     const lastMsg = t.messages[t.messages.length - 1];
                     const preview = lastMsg
-                      ? lastMsg.content.replace(/\s+/g, " ").trim().slice(0, 62)
+                      ? lastMsg.content.replace(/\s+/g, " ").trim().slice(0, 58)
                       : "Empty chat";
                     return (
                       <div
                         key={t.id}
-                        className={`pico-drawer-item ${isSelected ? "is-active" : ""}`}
+                        className={`pico-q-history-row ${isSelected ? "is-active" : ""}`}
                         onClick={() => {
                           if (isRenaming) return;
-                          updatePicoState((prev) => ({ ...prev, activeThreadId: t.id }));
+                          updatePicoState((prev) => ({
+                            ...prev,
+                            activeThreadId: t.id,
+                          }));
                           setDrawerOpen(false);
                         }}
                       >
-                        <div className="pico-drawer-item-col">
-                          <div className="pico-drawer-item-main">
-                            {isRunning && <span className="pico-live-pulse" aria-hidden="true" />}
-                            {t.pinned && <Pin size={9.5} className="pico-pin-ico" />}
+                        <div className="pico-q-history-info">
+                          <div className="pico-q-history-top">
+                            {isRunning && (
+                              <span className="pico-q-pulse" aria-hidden="true" />
+                            )}
+                            {t.pinned && <Pin size={9.5} className="pico-q-pin" />}
                             {isRenaming ? (
                               <input
                                 type="text"
-                                className="pico-rename-input"
+                                className="pico-q-rename"
                                 autoFocus
                                 value={renameDraft}
                                 onClick={(e) => e.stopPropagation()}
@@ -1356,20 +1522,19 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                                 }}
                               />
                             ) : (
-                              <span className="pico-drawer-title">{t.title}</span>
+                              <strong>{t.title}</strong>
                             )}
-                            <span className="pico-drawer-time">
+                            <span className="pico-q-history-time">
                               {formatThreadRelativeTime(t.updatedAt)}
                             </span>
-                            <span className="pico-drawer-count">{t.messages.length}</span>
                           </div>
-                          <div className="pico-drawer-preview">{preview}</div>
+                          <span className="pico-q-history-prev">{preview}</span>
                         </div>
-                        <div className="pico-drawer-acts">
+                        <div className="pico-q-history-acts">
                           <button
                             type="button"
-                            className={`pico-msg-act ${t.pinned ? "is-pinned" : ""}`}
-                            title={t.pinned ? "Unpin" : "Pin to top"}
+                            className={`pico-q-act ${t.pinned ? "is-on" : ""}`}
+                            title={t.pinned ? "Unpin" : "Pin"}
                             onClick={(e) => {
                               e.stopPropagation();
                               togglePinPicoThread(t.id);
@@ -1379,7 +1544,7 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                           </button>
                           <button
                             type="button"
-                            className="pico-msg-act"
+                            className="pico-q-act"
                             title="Rename"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1392,8 +1557,8 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                           {store.threads.length > 1 && (
                             <button
                               type="button"
-                              className="pico-msg-act is-danger"
-                              title="Delete chat"
+                              className="pico-q-act is-danger"
+                              title="Delete"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 deletePicoThread(t.id);
@@ -1410,129 +1575,99 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
               </div>
             )}
 
-            {/* Scrollable Chat Stream */}
-            <div ref={chatScrollRef} className="pico-chat-messages">
+            {/* Scrollable Borderless Message Stream */}
+            <div ref={chatScrollRef} className="pico-q-stream">
               {activeThread.messages.length === 0 ? (
-                <div className="pico-chat-empty">
-                  <div className="pico-empty-badge">
+                <div className="pico-q-empty">
+                  <div className="pico-q-emblem">
                     <Sparkles size={15} />
                   </div>
-                  <strong>Veliq Local Copilot</strong>
-                  <span>
-                    100% offline. Attach clipboard, active window, git project or PDF — or type{" "}
-                    <code>n:</code> note · <code>t:</code> task · <code>?</code> vault.
-                  </span>
-                  <div className="pico-starter-grid">
+                  <h3>Pico AI</h3>
+                  <p>
+                    Local-first copilot. Type <code>/</code> for actions or{" "}
+                    <code>@</code> to attach clipboard, window, project, or PDF.
+                  </p>
+
+                  <div className="pico-q-starters">
                     <button
                       type="button"
-                      className="pico-starter-card"
+                      className="pico-q-starter"
                       onClick={() => void handleMorningBrief()}
                     >
                       <Sun size={13} />
-                      <div>
-                        <strong>Morning Brief</strong>
-                        <span>Weather, tasks &amp; docs</span>
-                      </div>
+                      <span>Morning Brief</span>
+                      <small>Weather, tasks &amp; docs</small>
                     </button>
                     <button
                       type="button"
-                      className="pico-starter-card"
+                      className="pico-q-starter"
                       onClick={() => void handleAnalyzeClipboardCard()}
-                      title={desktopCtx?.clipboardPreview || "Analyze current clipboard text"}
                     >
                       <Clipboard size={13} />
-                      <div>
-                        <strong>Analyze Clipboard</strong>
-                        <span>
-                          {desktopCtx?.clipboardPreview
-                            ? desktopCtx.clipboardPreview.slice(0, 26)
-                            : "Summarize, translate, fix"}
-                        </span>
-                      </div>
+                      <span>Analyze Clipboard</span>
+                      <small>
+                        {desktopCtx?.clipboardPreview
+                          ? desktopCtx.clipboardPreview.slice(0, 28)
+                          : "Summarize, translate, fix"}
+                      </small>
                     </button>
                     <button
                       type="button"
-                      className="pico-starter-card"
+                      className="pico-q-starter"
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <FileUp size={13} />
-                      <div>
-                        <strong>Ask Private PDF</strong>
-                        <span>Offline cited RAG</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="pico-starter-card"
-                      onClick={() => void handleProjectStatusCard()}
-                    >
-                      <GitBranch size={13} />
-                      <div>
-                        <strong>Project Status</strong>
-                        <span>
-                          {desktopCtx?.projectName
-                            ? `${desktopCtx.projectName}${
-                                desktopCtx.gitBranch ? ` · ${desktopCtx.gitBranch}` : ""
-                              }`
-                            : "Git diff, agents & tasks"}
-                        </span>
-                      </div>
+                      <span>Ask a Private PDF</span>
+                      <small>Offline cited RAG</small>
                     </button>
                   </div>
 
                   {savedHistoryThreads.length > 0 && (
-                    <div className="pico-recent-chats">
-                      <div className="pico-recent-head">
+                    <div className="pico-q-recents">
+                      <div className="pico-q-recents-head">
                         <span>
-                          <History size={11} /> Past Chats ({savedHistoryThreads.length})
+                          <History size={10.5} /> Recent chats
                         </span>
-                        {savedHistoryThreads.length > 4 && (
+                        {savedHistoryThreads.length > 3 && (
                           <button
                             type="button"
-                            className="pico-recent-all-btn"
                             onClick={() => setDrawerOpen(true)}
                           >
-                            View all
+                            All ({savedHistoryThreads.length})
                           </button>
                         )}
                       </div>
-                      <div className="pico-recent-list">
-                        {savedHistoryThreads.slice(0, 5).map((t) => {
-                          const last = t.messages[t.messages.length - 1];
-                          const preview = last
-                            ? last.content.replace(/\s+/g, " ").trim().slice(0, 72)
-                            : "";
-                          return (
-                            <button
-                              key={t.id}
-                              type="button"
-                              className="pico-recent-card"
-                              onClick={() =>
-                                updatePicoState((prev) => ({
-                                  ...prev,
-                                  activeThreadId: t.id,
-                                }))
-                              }
-                            >
-                              <div className="pico-recent-card-top">
-                                <strong>
-                                  {Boolean(activeStreams[t.id]) && (
-                                    <span className="pico-live-pulse" aria-hidden="true" />
-                                  )}
-                                  {t.title}
-                                </strong>
-                                <small>{formatThreadRelativeTime(t.updatedAt)}</small>
-                              </div>
-                              <p>{preview || `${t.messages.length} messages`}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {savedHistoryThreads.slice(0, 3).map((t) => {
+                        const last = t.messages[t.messages.length - 1];
+                        const preview = last
+                          ? last.content.replace(/\s+/g, " ").trim().slice(0, 64)
+                          : "";
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="pico-q-recent-row"
+                            onClick={() =>
+                              updatePicoState((prev) => ({
+                                ...prev,
+                                activeThreadId: t.id,
+                              }))
+                            }
+                          >
+                            <div>
+                              <strong>{t.title}</strong>
+                              <span>{preview || `${t.messages.length} messages`}</span>
+                            </div>
+                            <small>{formatThreadRelativeTime(t.updatedAt)}</small>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
               ) : (
-                activeThread.messages.map((m) => {
+                activeThread.messages.map((m, idx) => {
+                  const isLast = idx === activeThread.messages.length - 1;
                   const isStreamingMsg =
                     m.meta === "streaming" && activeThreadStream?.msgId === m.id;
                   const isInterruptedEmpty =
@@ -1543,102 +1678,144 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                     isStreamingMsg && activeThreadStream
                       ? ((tickNow - activeThreadStream.startMs) / 1000).toFixed(1)
                       : "0.0";
+
+                  if (m.role === "user") {
+                    return (
+                      <div key={m.id} className="pico-q-msg is-user">
+                        <div className="pico-q-user-pill">
+                          <div className="pico-q-user-text">{m.content}</div>
+                          <div className="pico-q-user-meta">
+                            <span>{formatMsgTime(m.createdAt)}</span>
+                            {m.meta && (
+                              <span className="pico-q-ctx-tag" title={m.meta}>
+                                {m.meta}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={m.id}
-                      className={`pico-msg-row ${
-                        m.role === "user" ? "is-user" : "is-assistant"
+                      className={`pico-q-msg is-assistant ${
+                        isLast ? "is-latest" : ""
                       }`}
                     >
-                      <div className="pico-msg-bubble">
+                      <div className="pico-q-ai-body">
                         {isStreamingMsg && !m.content ? (
-                          <div className="pico-thinking-inline">
-                            <span className="pico-live-pulse" aria-hidden="true" />
+                          <div className="pico-q-thinking">
+                            <span className="pico-q-pulse" aria-hidden="true" />
                             <span>
                               {codeOnline
-                                ? `Generating · ${waitSec}s`
-                                : `Waking PicoCode · ${waitSec}s`}
+                                ? `Thinking · ${waitSec}s`
+                                : `Starting local model · ${waitSec}s`}
                             </span>
                           </div>
                         ) : isInterruptedEmpty ? (
-                          <div className="pico-interrupted-inline">
+                          <div className="pico-q-interrupted">
                             <span>
-                              {m.content.trim() ||
-                                "Yanıt kesildi — yeniden oluşturmak için tıklayın."}
+                              {m.content.trim() || "Response interrupted."}
                             </span>
                             <button
                               type="button"
-                              className="pico-retry-inline-btn"
+                              className="q-btn"
                               disabled={Boolean(activeThreadStream)}
                               onClick={() => void handleRegenerate(m)}
                             >
-                              <RotateCcw size={11} /> Retry
+                              <RotateCcw size={10.5} /> Retry
                             </button>
                           </div>
                         ) : (
-                          <div className="pico-msg-content-wrap">
+                          <div className="pico-q-prose">
                             <ChatMessageText content={m.content} />
                             {isStreamingMsg && (
-                              <span className="pico-stream-cursor" aria-hidden="true" />
+                              <span className="pico-q-cursor" aria-hidden="true" />
                             )}
                           </div>
                         )}
-                        <div className="pico-msg-footer">
-                          <span className="pico-msg-meta">
-                            {formatMsgTime(m.createdAt)}
-                            {m.meta && m.meta !== "streaming" ? ` · ${m.meta}` : ""}
-                            {isStreamingMsg ? ` · live ${waitSec}s` : ""}
-                          </span>
-                          {m.role === "assistant" && !isStreamingMsg && (
-                            <div className="pico-msg-actions">
+
+                        {!isStreamingMsg && !isInterruptedEmpty && (
+                          <div className="pico-q-ai-foot">
+                            <span className="pico-q-time">
+                              {formatMsgTime(m.createdAt)}
+                              {m.meta && m.meta !== "streaming"
+                                ? ` · ${m.meta}`
+                                : ""}
+                            </span>
+                            <div className="pico-q-actions">
                               <button
                                 type="button"
-                                className="pico-msg-act"
+                                className="pico-q-act"
                                 onClick={() => handleCopy(m.id, m.content)}
                                 title="Copy"
                               >
-                                {copiedId === m.id ? <Check size={10} /> : <Copy size={10} />}
+                                {copiedId === m.id ? (
+                                  <Check size={11} />
+                                ) : (
+                                  <Copy size={11} />
+                                )}
                               </button>
                               <button
                                 type="button"
-                                className="pico-msg-act"
+                                className="pico-q-act"
                                 disabled={Boolean(activeThreadStream)}
                                 onClick={() => void handleRegenerate(m)}
-                                title="Regenerate response"
+                                title="Regenerate"
                               >
-                                <RotateCcw size={10} />
+                                <RotateCcw size={11} />
                               </button>
                               <button
                                 type="button"
-                                className="pico-msg-act"
+                                className="pico-q-act"
                                 onClick={() => {
                                   onAddNote(m.content.slice(0, 400));
                                   flashFeedback("Saved to Notes.");
                                 }}
                                 title="Save to Notes"
                               >
-                                <Plus size={10} />
+                                <Plus size={11} />
                               </button>
                               <button
                                 type="button"
-                                className="pico-msg-act"
+                                className="pico-q-act"
                                 onClick={() => handleExtractTasks(m.content)}
-                                title="Extract as Tasks"
+                                title="Extract Tasks"
                               >
-                                <ListPlus size={10} />
+                                <ListPlus size={11} />
                               </button>
+                              {onStartFocus && (
+                                <button
+                                  type="button"
+                                  className="pico-q-act"
+                                  onClick={() => {
+                                    const firstLine = m.content
+                                      .split("\n")
+                                      .map((l) =>
+                                        l.replace(/^[\s#*\-•\d.)]+/, "").trim()
+                                      )
+                                      .find((l) => l.length >= 4);
+                                    onStartFocus((firstLine || activeThread.title).slice(0, 60));
+                                  }}
+                                  title="Focus in Deep Vibe"
+                                >
+                                  <Timer size={11} />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                className="pico-msg-act"
+                                className="pico-q-act"
                                 disabled={ttsBusy}
                                 onClick={() => void handleSpeak(m.content)}
-                                title="Read aloud (Piper TR)"
+                                title="Read aloud"
                               >
-                                <Volume2 size={10} />
+                                <Volume2 size={11} />
                               </button>
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1646,39 +1823,64 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
               )}
             </div>
 
-            {/* Inline Piper TTS Audio Bar (only when user clicked 🔊 Speak) */}
+            {/* Custom Quarz v4 Minimal Audio Pill (replaces ugly native <audio controls>) */}
             {store.audioUrl && (
-              <div className="pico-inline-audio">
-                <audio controls autoPlay src={store.audioUrl} />
-                <button
-                  type="button"
-                  className="pico-attach-clear"
-                  onClick={() => updatePicoState((prev) => ({ ...prev, audioUrl: "" }))}
-                  title="Close audio player"
-                >
-                  <X size={11} />
-                </button>
-              </div>
+              <PicoAudioPill
+                src={store.audioUrl}
+                onClose={() =>
+                  updatePicoState((prev) => ({ ...prev, audioUrl: "" }))
+                }
+              />
             )}
 
-            {/* OS-AWARE COMPOSER (Live Context Chips — ZERO Preset Clutter!) */}
-            <div className="pico-composer">
-              {/* Active Attached Context Chips */}
+            {/* UNIFIED RAYCAST / CURSOR-STYLE COMPOSER */}
+            <div className="pico-q-composer">
+              {/* Inline Slash / Mention Autocomplete Menu */}
+              {(slashSuggestions.length > 0 || mentionSuggestions.length > 0) && (
+                <div className="pico-q-suggest">
+                  {slashSuggestions.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="pico-q-suggest-item"
+                      onClick={() => applySlashCommand(item.id)}
+                    >
+                      <code>{item.cmd}</code>
+                      <strong>{item.label}</strong>
+                      <span>{item.hint}</span>
+                    </button>
+                  ))}
+                  {mentionSuggestions.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`pico-q-suggest-item ${
+                        item.active ? "is-on" : ""
+                      }`}
+                      onClick={() => applyMentionContext(item.id)}
+                    >
+                      <code>{item.tag}</code>
+                      <strong>{item.label}</strong>
+                      <span>{item.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Active Attached Context Chips (only shown when something is attached) */}
               {hasAnyAttachment && (
-                <div className="pico-ctx-chips">
+                <div className="pico-q-chips">
                   {attachClipboard && (
                     <span
-                      className="pico-ctx-chip"
+                      className="pico-q-chip"
                       title={desktopCtx?.clipboardPreview || "Clipboard attached"}
                     >
                       <Clipboard size={10} />
-                      <span>
-                        Clipboard ({desktopCtx?.clipboardChars ?? 0})
-                      </span>
+                      <span>Clipboard ({desktopCtx?.clipboardChars ?? 0})</span>
                       <button
                         type="button"
                         onClick={() => setAttachClipboard(false)}
-                        aria-label="Remove clipboard context"
+                        aria-label="Remove clipboard"
                       >
                         <X size={9.5} />
                       </button>
@@ -1686,46 +1888,49 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                   )}
                   {attachWindow && (
                     <span
-                      className="pico-ctx-chip"
+                      className="pico-q-chip"
                       title={desktopCtx?.activeWindowTitle || "Active window"}
                     >
                       <AppWindow size={10} />
-                      <span>
-                        {desktopCtx?.activeAppName || "Active Window"}
-                      </span>
+                      <span>{desktopCtx?.activeAppName || "Window"}</span>
                       <button
                         type="button"
                         onClick={() => setAttachWindow(false)}
-                        aria-label="Remove window context"
+                        aria-label="Remove window"
                       >
                         <X size={9.5} />
                       </button>
                     </span>
                   )}
                   {attachProject && (
-                    <span className="pico-ctx-chip" title={desktopCtx?.workspacePath || ""}>
+                    <span
+                      className="pico-q-chip"
+                      title={desktopCtx?.workspacePath || ""}
+                    >
                       <GitBranch size={10} />
                       <span>
                         {desktopCtx?.projectName || "Project"}
                         {desktopCtx?.gitBranch ? ` · ${desktopCtx.gitBranch}` : ""}
-                        {desktopCtx && desktopCtx.gitDirty > 0
-                          ? ` +${desktopCtx.gitDirty}`
-                          : ""}
                       </span>
                       <button
                         type="button"
                         onClick={() => setAttachProject(false)}
-                        aria-label="Remove project context"
+                        aria-label="Remove project"
                       >
                         <X size={9.5} />
                       </button>
                     </span>
                   )}
                   {store.attachedDoc && (
-                    <span className="pico-ctx-chip is-doc" title={store.attachedDoc.name}>
+                    <span
+                      className="pico-q-chip is-doc"
+                      title={store.attachedDoc.name}
+                    >
                       <FileText size={10} />
-                      <span className="pico-ctx-doc-name">{store.attachedDoc.name}</span>
-                      <span className="pico-attach-tag">RAG</span>
+                      <span className="pico-q-chip-name">
+                        {store.attachedDoc.name}
+                      </span>
+                      <em>RAG</em>
                       <button
                         type="button"
                         onClick={() => setAttachedDoc(null)}
@@ -1738,111 +1943,163 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
                 </div>
               )}
 
-              {/* Live OS Context Quick-Add Bar */}
-              <div className="pico-context-bar">
-                <button
-                  type="button"
-                  className={`pico-ctx-btn ${attachClipboard ? "is-on" : ""}`}
-                  onClick={() => void handleToggleContextPill("clip")}
-                  title={
-                    desktopCtx?.clipboardPreview
-                      ? `Attach clipboard: "${desktopCtx.clipboardPreview}"`
-                      : "Attach current clipboard text"
-                  }
-                >
-                  <Clipboard size={10.5} />
-                  <span>Clipboard</span>
-                </button>
-                <button
-                  type="button"
-                  className={`pico-ctx-btn ${attachWindow ? "is-on" : ""}`}
-                  onClick={() => void handleToggleContextPill("win")}
-                  title={
-                    desktopCtx?.activeWindowTitle
-                      ? `Attach active window: ${desktopCtx.activeWindowTitle}`
-                      : "Attach active desktop window"
-                  }
-                >
-                  <AppWindow size={10.5} />
-                  <span>Window</span>
-                </button>
-                <button
-                  type="button"
-                  className={`pico-ctx-btn ${attachProject ? "is-on" : ""}`}
-                  onClick={() => void handleToggleContextPill("proj")}
-                  title="Attach active Space git diff, ports & AI agents"
-                >
-                  <GitBranch size={10.5} />
-                  <span>Project</span>
-                </button>
-                <button
-                  type="button"
-                  className={`pico-ctx-btn ${store.attachedDoc ? "is-on" : ""}`}
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Attach & index PDF/DOCX for grounded RAG"
-                >
-                  <FileUp size={10.5} />
-                  <span>Doc</span>
-                </button>
-                <button
-                  type="button"
-                  className="pico-ctx-btn is-brief"
-                  disabled={Boolean(activeThreadStream)}
-                  onClick={() => void handleMorningBrief()}
-                  title="Live weather + tasks + docs morning brief"
-                >
-                  <Sun size={10.5} />
-                  <span>Brief</span>
-                </button>
-              </div>
-
-              <div className="pico-composer-box">
-                <textarea
-                  ref={composerInputRef}
-                  className="pico-composer-input"
-                  rows={expanded ? 3 : 2}
-                  placeholder={
-                    store.attachedDoc
-                      ? `Ask about ${store.attachedDoc.name}...`
-                      : "Ask anything... (Enter to send · n: note · t: task · ? vault)"
-                  }
-                  value={store.promptDraft}
-                  onChange={(e) =>
-                    updatePicoState((prev) => ({ ...prev, promptDraft: e.target.value }))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+              {/* Text Input */}
+              <textarea
+                ref={composerInputRef}
+                className="pico-q-input"
+                rows={1}
+                placeholder={
+                  store.attachedDoc
+                    ? `Ask about ${store.attachedDoc.name}...`
+                    : "Ask anything… (/ commands · @ context)"
+                }
+                value={store.promptDraft}
+                onChange={(e) =>
+                  updatePicoState((prev) => ({
+                    ...prev,
+                    promptDraft: e.target.value,
+                  }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    if (slashSuggestions.length === 1) {
                       e.preventDefault();
-                      if (!activeThreadStream) void handleRunChat();
+                      applySlashCommand(slashSuggestions[0].id);
+                      return;
                     }
-                  }}
-                />
-                <div className="pico-composer-tools">
+                    if (mentionSuggestions.length === 1) {
+                      e.preventDefault();
+                      applyMentionContext(mentionSuggestions[0].id);
+                      return;
+                    }
+                    e.preventDefault();
+                    if (!activeThreadStream) void handleRunChat();
+                  }
+                }}
+              />
+
+              {/* Composer Bottom Tool Bar */}
+              <div className="pico-q-composer-foot">
+                <div className="pico-q-composer-left">
+                  <div className="pico-q-ctx-wrap">
+                    <button
+                      type="button"
+                      className={`pico-q-tool-btn ${
+                        ctxMenuOpen || hasAnyAttachment ? "is-active" : ""
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCtxMenuOpen((v) => !v);
+                      }}
+                      title="Attach desktop context or run quick action"
+                    >
+                      <Plus size={12} />
+                      <span>Context</span>
+                    </button>
+                    {ctxMenuOpen && (
+                      <div
+                        className="pico-q-popover-menu is-up"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className={`pico-q-menu-item ${
+                            attachClipboard ? "is-on" : ""
+                          }`}
+                          onClick={() => {
+                            void handleToggleContextPill("clip");
+                            setCtxMenuOpen(false);
+                          }}
+                        >
+                          <Clipboard size={12} />
+                          <span>Clipboard</span>
+                          {attachClipboard && <Check size={11} className="pico-q-check" />}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pico-q-menu-item ${
+                            attachWindow ? "is-on" : ""
+                          }`}
+                          onClick={() => {
+                            void handleToggleContextPill("win");
+                            setCtxMenuOpen(false);
+                          }}
+                        >
+                          <AppWindow size={12} />
+                          <span>Active Window</span>
+                          {attachWindow && <Check size={11} className="pico-q-check" />}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pico-q-menu-item ${
+                            attachProject ? "is-on" : ""
+                          }`}
+                          onClick={() => {
+                            void handleToggleContextPill("proj");
+                            setCtxMenuOpen(false);
+                          }}
+                        >
+                          <GitBranch size={12} />
+                          <span>Git Project</span>
+                          {attachProject && <Check size={11} className="pico-q-check" />}
+                        </button>
+                        <div className="pico-q-menu-sep" />
+                        <button
+                          type="button"
+                          className="pico-q-menu-item"
+                          onClick={() => {
+                            setCtxMenuOpen(false);
+                            void handleMorningBrief();
+                          }}
+                        >
+                          <Sun size={12} />
+                          <span>Morning Brief</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <button
                     type="button"
-                    className={`settings-icon-btn ${recording ? "is-recording" : ""}`}
-                    onClick={() => void handleToggleVoice()}
-                    title={recording ? "Stop & transcribe" : "Voice dictate (Whisper)"}
+                    className="pico-q-tool-icon"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Attach PDF / DOCX / TXT for offline RAG"
                   >
-                    {recording ? <Square size={10} /> : <Mic size={12} />}
+                    <Paperclip size={12.5} />
+                  </button>
+                </div>
+
+                <div className="pico-q-composer-right">
+                  <button
+                    type="button"
+                    className={`pico-q-tool-icon ${
+                      recording ? "is-recording" : ""
+                    }`}
+                    onClick={() => void handleToggleVoice()}
+                    title={
+                      recording ? "Stop & transcribe" : "Voice dictate (Whisper)"
+                    }
+                  >
+                    {recording ? <Square size={10} /> : <Mic size={12.5} />}
                   </button>
                   {activeThreadStream ? (
                     <button
                       type="button"
-                      className="pico-send-btn is-stop"
+                      className="pico-q-send is-stop"
                       onClick={handleCancelActiveStream}
                       title="Stop generation"
                     >
-                      <Square size={11} />
+                      <Square size={10} />
                     </button>
                   ) : (
                     <button
                       type="button"
-                      className="pico-send-btn"
+                      className="pico-q-send"
+                      disabled={!store.promptDraft.trim() && !hasAnyAttachment}
                       onClick={() => void handleRunChat()}
                       title="Send (Enter)"
                     >
-                      <SendHorizontal size={12} />
+                      <ArrowUp size={13} />
                     </button>
                   )}
                 </div>
@@ -1853,32 +2110,36 @@ export const PicoPopover: React.FC<PicoPopoverProps> = React.memo(
 
         {/* SURFACE 2: PRIVATE DOCUMENT VAULT */}
         {!engineOpen && mode !== "voice" && subTab === "docs" && (
-          <PicoDocsTab
-            docQuery={store.docQuery}
-            onDocQueryChange={(q) => updatePicoState((prev) => ({ ...prev, docQuery: q }))}
-            onSearch={() => void handleSearchDocs()}
-            onPickFile={() => fileInputRef.current?.click()}
-            docsList={docsList}
-            docsLoading={docsLoading}
-            onRefreshDocs={() => void refreshDocsList()}
-            attachedDocId={store.attachedDoc?.id ?? null}
-            onAttachToChat={handleAttachDocToChat}
-            onAnalyze={(doc, kind) => void handleDocAnalyze(doc, kind)}
-            onExportWord={(doc) => void handleDocConvertWord(doc)}
-            onDeleteDoc={(doc) => void handleDocDelete(doc)}
-            docHits={store.docHits}
-            busyLabel={docsBusyLabel}
-            onAskAboutHit={handleAskAboutHit}
-          />
+          <div className="pico-q-drawer-pane">
+            <PicoDocsTab
+              docQuery={store.docQuery}
+              onDocQueryChange={(q) =>
+                updatePicoState((prev) => ({ ...prev, docQuery: q }))
+              }
+              onSearch={() => void handleSearchDocs()}
+              onPickFile={() => fileInputRef.current?.click()}
+              docsList={docsList}
+              docsLoading={docsLoading}
+              onRefreshDocs={() => void refreshDocsList()}
+              attachedDocId={store.attachedDoc?.id ?? null}
+              onAttachToChat={handleAttachDocToChat}
+              onAnalyze={(doc, kind) => void handleDocAnalyze(doc, kind)}
+              onExportWord={(doc) => void handleDocConvertWord(doc)}
+              onDeleteDoc={(doc) => void handleDocDelete(doc)}
+              docHits={store.docHits}
+              busyLabel={docsBusyLabel}
+              onAskAboutHit={handleAskAboutHit}
+            />
+          </div>
         )}
 
-        {/* Single-Line Non-Wrapping Footer for Concurrent Jobs & Feedback */}
+        {/* Subtle Single-Line Status Footer */}
         {(activeJobs.length > 0 || feedback) && (
-          <div className="pico-status-footer">
+          <div className="pico-q-footer">
             {activeJobs.length > 0 && (
-              <span className="pico-jobs-badge">{activeJobs.join(" · ")}</span>
+              <span className="pico-q-job">{activeJobs.join(" · ")}</span>
             )}
-            {feedback && <span className="assist-feedback">{feedback}</span>}
+            {feedback && <span className="pico-q-feedback">{feedback}</span>}
           </div>
         )}
       </div>

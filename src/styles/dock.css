@@ -16238,3 +16238,119 @@ body,
   cursor: pointer;
   white-space: nowrap;
 }
+
+/* ==================== PURE APP DOCK REFINEMENT (Apple Sequoia / Luxury Minimal) ==================== */
+.dock-bar.is-pure-app-dock {
+  width: max-content !important;
+  max-width: none !important;
+  overflow: visible !important;
+  margin-bottom: 6px;
+  padding: 6px 12px !important;
+  gap: 8px !important;
+  border-radius: 20px !important;
+  background: linear-gradient(
+    180deg,
+    rgba(22, 24, 30, 0.88) 0%,
+    rgba(13, 14, 18, 0.92) 100%
+  ) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.dock-bar.is-pure-app-dock.theme-light-glass {
+  background: rgba(252, 252, 254, 0.82) !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  box-shadow:
+    0 16px 36px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94) !important;
+}
+
+.dock-bar.is-pure-app-dock .dock-zone,
+.dock-bar.is-pure-app-dock .dock-zone-left {
+  gap: 6px;
+  min-width: max-content !important;
+  flex-shrink: 0 !important;
+}
+
+.dock-bar.is-pure-app-dock .dock-apps-split-sep {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 5px;
+}
+
+/* Refined Apple + Windows active indicator: 4px quiet dot -> 14px crisp white pill */
+.dock-bar.is-pure-app-dock .dock-indicator.running {
+  width: 4px !important;
+  height: 4px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.5) !important;
+  box-shadow: none !important;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+}
+
+.dock-bar.is-pure-app-dock .dock-indicator.active {
+  width: 14px !important;
+  height: 2.5px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45) !important;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+}
+
+/* Gentle macOS launch bounce */
+@keyframes dock-launch-bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(-9px);
+  }
+  65% {
+    transform: translateY(-2px);
+  }
+  82% {
+    transform: translateY(-5px);
+  }
+}
+
+.dock-item.is-launching .dock-icon-frame {
+  animation: dock-launch-bounce 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Luxury Obsidian Live Window Preview */
+.app-preview-panel {
+  border-radius: 16px !important;
+  background: rgba(15, 16, 20, 0.94) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+  backdrop-filter: none !important;
+}
+
+.app-preview-card {
+  border-radius: 11px !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  transition: border-color 150ms ease, transform 150ms ease !important;
+}
+
+.app-preview-card:hover {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  transform: translateY(-2px);
+}
+
+.app-preview-card.is-active {
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
+.app-preview-active-dot {
+  background: #ffffff !important;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.5) !important;
+}

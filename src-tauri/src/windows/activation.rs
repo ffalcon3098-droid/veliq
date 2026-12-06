@@ -11,10 +11,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsZoomed, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP,
-    HWND_TOPMOST, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_CLOSE,
+    BringWindowToTop, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
+    GW_HWNDNEXT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -47,7 +49,20 @@ pub fn activate_window(hwnd_val: isize) -> ActivationResult {
             restored = true;
         }
 
-        let fg_ok = SetForegroundWindow(hwnd).as_bool();
+        let mut fg_ok = SetForegroundWindow(hwnd).as_bool();
+        if !fg_ok && GetForegroundWindow() != hwnd {
+            let fg = GetForegroundWindow();
+            let fg_tid = GetWindowThreadProcessId(fg, None);
+            let our_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0
+                && fg_tid != our_tid
+                && AttachThreadInput(fg_tid, our_tid, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            fg_ok = SetForegroundWindow(hwnd).as_bool();
+            if attached {
+                let _ = AttachThreadInput(fg_tid, our_tid, false);
+            }
+        }
         let current_fg = GetForegroundWindow();
         let foreground_granted = fg_ok || current_fg == hwnd;
 
@@ -72,6 +87,41 @@ pub fn activate_window(hwnd_val: isize) -> ActivationResult {
                 message: "Windows restricted foreground activation for this window.".to_string(),
             }
         }
+    }
+}
+
+/// Spring-load a target window to the front during an active OS drag-and-drop operation
+/// WITHOUT activating it or cancelling the user's in-progress OLE drag.
+pub fn spring_load_window(hwnd_val: isize) -> bool {
+    let hwnd = HWND(hwnd_val as *mut _);
+    // SAFETY: Validates `HWND`, un-minimizes if iconic, and raises Z-order with `SWP_NOACTIVATE`.
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        info!(hwnd = hwnd_val, "Spring-loaded window for drag-and-drop");
+        true
     }
 }
 
@@ -126,6 +176,38 @@ pub fn snap_window(hwnd_val: isize, side: &str) -> bool {
             let _ = SetForegroundWindow(hwnd);
             return true;
         }
+        if side == "next_monitor" {
+            let monitors = crate::windows::monitors::get_monitors();
+            if monitors.len() < 2 {
+                return false;
+            }
+            let mut rc = windows::Win32::Foundation::RECT::default();
+            if GetWindowRect(hwnd, &mut rc).is_err() {
+                return false;
+            }
+            let cx = (rc.left + rc.right) / 2;
+            let cy = (rc.top + rc.bottom) / 2;
+            let cur_idx = monitors
+                .iter()
+                .position(|m| cx >= m.x && cx < m.x + m.width && cy >= m.y && cy < m.y + m.height)
+                .unwrap_or(0);
+            let next = &monitors[(cur_idx + 1) % monitors.len()];
+            let was_zoomed = IsZoomed(hwnd).as_bool();
+            if IsIconic(hwnd).as_bool() || was_zoomed {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let cur_w = (rc.right - rc.left).clamp(420, next.work_width.max(420));
+            let cur_h = (rc.bottom - rc.top).clamp(320, next.work_height.max(320));
+            let nx = next.work_x + ((next.work_width - cur_w) / 2).max(0);
+            let ny = next.work_y + ((next.work_height - cur_h) / 2).max(0);
+            let ok = SetWindowPos(hwnd, HWND_TOP, nx, ny, cur_w, cur_h, SWP_SHOWWINDOW).is_ok();
+            if was_zoomed {
+                let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            }
+            let _ = SetForegroundWindow(hwnd);
+            return ok;
+        }
+
         let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -135,12 +217,33 @@ pub fn snap_window(hwnd_val: isize, side: &str) -> bool {
             return false;
         }
         let work = mi.rcWork;
-        let full_w = (work.right - work.left).max(320);
-        let full_h = (work.bottom - work.top).max(240);
-        let half_w = full_w / 2;
+        let gap = 6;
+        let wx = work.left + gap;
+        let wy = work.top + gap;
+        let full_w = (work.right - work.left - gap * 2).max(320);
+        let full_h = (work.bottom - work.top - gap * 2).max(240);
+        let half_w = (full_w - gap) / 2;
+        let half_h = (full_h - gap) / 2;
+
         let (x, y, w, h) = match side {
-            "left" => (work.left, work.top, half_w, full_h),
-            "right" => (work.left + half_w, work.top, full_w - half_w, full_h),
+            "left" => (wx, wy, half_w, full_h),
+            "right" => (wx + half_w + gap, wy, full_w - half_w - gap, full_h),
+            "top" => (wx, wy, full_w, half_h),
+            "bottom" => (wx, wy + half_h + gap, full_w, full_h - half_h - gap),
+            "top_left" => (wx, wy, half_w, half_h),
+            "top_right" => (wx + half_w + gap, wy, full_w - half_w - gap, half_h),
+            "bottom_left" => (wx, wy + half_h + gap, half_w, full_h - half_h - gap),
+            "bottom_right" => (
+                wx + half_w + gap,
+                wy + half_h + gap,
+                full_w - half_w - gap,
+                full_h - half_h - gap,
+            ),
+            "center" => {
+                let cw = ((full_w as f32) * 0.72).round() as i32;
+                let ch = ((full_h as f32) * 0.84).round() as i32;
+                (wx + (full_w - cw) / 2, wy + (full_h - ch) / 2, cw, ch)
+            }
             _ => return false,
         };
         if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
@@ -149,6 +252,40 @@ pub fn snap_window(hwnd_val: isize, side: &str) -> bool {
         let ok = SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW).is_ok();
         let _ = SetForegroundWindow(hwnd);
         ok
+    }
+}
+
+pub fn tile_last_user_window(mode: &str, exclude_pid: u32) -> bool {
+    let target_hwnd: Option<isize> = unsafe {
+        let mut cur = GetTopWindow(HWND(std::ptr::null_mut())).ok();
+        let mut found = None;
+        while let Some(hwnd) = cur {
+            if !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                let is_tool = (ex & WS_EX_TOOLWINDOW.0) != 0;
+                let title_len = GetWindowTextLengthW(hwnd);
+                if !is_tool && title_len > 0 {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                    if pid != 0 && pid != exclude_pid {
+                        let mut rc = windows::Win32::Foundation::RECT::default();
+                        if GetWindowRect(hwnd, &mut rc).is_ok()
+                            && (rc.right - rc.left) >= 160
+                            && (rc.bottom - rc.top) >= 100
+                        {
+                            found = Some(hwnd.0 as isize);
+                            break;
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(hwnd, GW_HWNDNEXT).ok();
+        }
+        found
+    };
+    match target_hwnd {
+        Some(h) => snap_window(h, mode),
+        None => false,
     }
 }
 

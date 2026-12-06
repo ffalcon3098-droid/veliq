@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$FallbackVersion = '0.3.7'
-$FallbackFilename = 'veliq_0.3.7_x64-setup.exe'
-$FallbackSha256 = 'DB32589163DAB169682F313881E74D7B65BEDE80E0084824BAB6FF9BD4208F48'
+$FallbackVersion = '0.4.4'
+$FallbackFilename = 'veliq_0.4.4_x64-setup.exe'
+$FallbackSha256 = 'A4B660AEA8F8F450CB057423FD555C96317C7C6A41986C21764307651669DA7F'
 $ManifestUrl = 'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json'
 
 function Test-AllowedUrl([string]$Url) {
@@ -47,7 +47,7 @@ if (-not $DownloadUrl) {
 $TempInstaller = Join-Path ([System.IO.Path]::GetTempPath()) ("veliq-setup-" + [System.Guid]::NewGuid().ToString('N') + ".exe")
 
 try {
-  Write-Host "[veliq] Downloading v$VersionLabel installer..." -ForegroundColor Cyan
+  Write-Host "[veliq] Downloading VELIQ Quarz v4 (v$VersionLabel) installer..." -ForegroundColor Cyan
   Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempInstaller -UseBasicParsing
 
   if (-not (Test-Path $TempInstaller) -or ((Get-Item $TempInstaller).Length -lt 102400)) {

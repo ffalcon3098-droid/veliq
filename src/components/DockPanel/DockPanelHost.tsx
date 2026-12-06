@@ -1,15 +1,34 @@
-import React, { useEffect, useMemo } from "react";
+import React, { Suspense, useEffect, useMemo } from "react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
-import { resolveEffectiveSurface } from "../../utils/atelierTheme";
 import { DockContextMenu } from "../DockContextMenu/DockContextMenu";
 import { DockFolderPopover } from "../DockFolders/DockFolderPopover";
 import { DockBarMenu } from "../DockMenu/DockBarMenu";
 import { DockWindowPreview } from "../DockPreview/DockWindowPreview";
-import { DockSettings } from "../DockSettings/DockSettings";
 import { DockWidgetPopover } from "../DockWidgets/DockWidgetPopover";
 import { OmniCommandPalette } from "../CommandPalette/OmniCommandPalette";
 import { HotkeyCheatSheet } from "../CommandPalette/HotkeyCheatSheet";
+
+const DockSettings = React.lazy(() =>
+  import("../DockSettings/DockSettings").then((m) => ({
+    default: m.DockSettings,
+  }))
+);
+const VeliqOsLauncher = React.lazy(() =>
+  import("../VeliqOS/VeliqOsLauncher").then((m) => ({
+    default: m.VeliqOsLauncher,
+  }))
+);
+const VeliqFilesWindow = React.lazy(() =>
+  import("../VeliqOS/VeliqFilesWindow").then((m) => ({
+    default: m.VeliqFilesWindow,
+  }))
+);
+const OsThemeSwitcherPopover = React.lazy(() =>
+  import("../VeliqOS/OsThemeSwitcherPopover").then((m) => ({
+    default: m.OsThemeSwitcherPopover,
+  }))
+);
 
 
 export const DockPanelHost: React.FC = () => {
@@ -96,7 +115,7 @@ export const DockPanelHost: React.FC = () => {
     openTaskbarSettings,
     refresh,
     quit,
-  } = useDockState();
+  } = useDockState("panel");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,34 +152,50 @@ export const DockPanelHost: React.FC = () => {
     };
   }, [contextApp, telemetry.ports.ports, agentSnapshot.sessions]);
 
+  const isFromTopbar =
+    panelState.sourceLabel === "topbar" ||
+    panelState.sourceLabel.startsWith("topbar-");
+
+  const isTooltip = panelState.kind === "app-tooltip";
+  const tooltipParts = useMemo(() => {
+    if (!isTooltip || !panelState.popoverId) return null;
+    const [title, sub] = String(panelState.popoverId).split("||");
+    return { title: title?.trim() || "", sub: sub?.trim() || "" };
+  }, [isTooltip, panelState.popoverId]);
+
   return (
     <div
-      className={`panel-host-viewport${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen || panelState.kind === "command-palette" || panelState.kind === "cheat-sheet" ? " is-studio" : ""}${previewApp ? " is-preview" : ""}`}
-      data-studio-surface={resolveEffectiveSurface(settings.studioSurface)}
+      className={`panel-host-viewport${isFromTopbar ? " is-from-topbar" : ""}${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen || panelState.kind === "command-palette" || panelState.kind === "cheat-sheet" || panelState.kind === "os-launcher" || panelState.kind === "veliq-files" ? " is-studio" : ""}${previewApp ? " is-preview" : ""}${isTooltip ? " is-tooltip" : ""}`}
+      data-studio-surface="nocturne"
       data-dock-theme={settings.theme}
     >
       {settingsOpen && (
-        <DockSettings
-          settings={settings}
-          requestedCategory={
-            panelState.kind === "settings" ? panelState.popoverId : null
-          }
-          monitors={monitors}
-          taskbarState={taskbarState}
-          compositionEnabled={snapshot.compositionEnabled}
-          apps={snapshot.apps}
-          onTogglePin={togglePin}
-          onUpdate={updateSettings}
-          onOpenTaskbarSettings={openTaskbarSettings}
-          onRefresh={refresh}
-          onClose={closePanel}
-          onQuit={quit}
-        />
+        <Suspense fallback={null}>
+          <DockSettings
+            settings={settings}
+            requestedCategory={
+              panelState.kind === "settings" ? panelState.popoverId : null
+            }
+            monitors={monitors}
+            taskbarState={taskbarState}
+            compositionEnabled={snapshot.compositionEnabled}
+            apps={snapshot.apps}
+            onTogglePin={togglePin}
+            onUpdate={updateSettings}
+            onOpenTaskbarSettings={openTaskbarSettings}
+            onRefresh={refresh}
+            onClose={closePanel}
+            onQuit={quit}
+          />
+        </Suspense>
       )}
 
       {panelState.kind === "command-palette" && (
         <OmniCommandPalette
           settings={settings}
+          apps={snapshot.apps}
+          onActivateApp={activateAppGroup}
+          onAddNote={addNote}
           onUpdateSettings={(next) => {
             void updateSettings(next);
           }}
@@ -187,7 +222,51 @@ export const DockPanelHost: React.FC = () => {
         />
       )}
 
-      {activePopover && (
+      {panelState.kind === "os-launcher" && (
+        <Suspense fallback={null}>
+          <VeliqOsLauncher
+            settings={settings}
+            onUpdateSettings={(next) => {
+              void updateSettings(next);
+            }}
+            onOpenFiles={() => {
+              closePanel();
+              void dockBridge.openVeliqFilesWindow().catch(() => {});
+            }}
+            onOpenSettings={(cat) => {
+              void setSettingsOpen(true, cat);
+            }}
+            onOpenLegacyWindowsStart={() => {
+              void openWindowsStart();
+            }}
+            onClose={closePanel}
+          />
+        </Suspense>
+      )}
+
+      {panelState.kind === "veliq-files" && (
+        <Suspense fallback={null}>
+          <VeliqFilesWindow
+            settings={settings}
+            initialPath={panelState.popoverId ? String(panelState.popoverId) : null}
+            onClose={closePanel}
+          />
+        </Suspense>
+      )}
+
+      {activePopover === "os_themes" && (
+        <Suspense fallback={null}>
+          <OsThemeSwitcherPopover
+            settings={settings}
+            onUpdateSettings={(next) => {
+              void updateSettings(next);
+            }}
+            onClose={closePanel}
+          />
+        </Suspense>
+      )}
+
+      {activePopover && activePopover !== "os_themes" && (
         <DockWidgetPopover
           activePopover={activePopover}
           enabledWidgets={settings.enabledWidgets}
@@ -356,6 +435,15 @@ export const DockPanelHost: React.FC = () => {
             void quit();
           }}
         />
+      )}
+
+      {tooltipParts && tooltipParts.title && (
+        <div className="dock-floating-tooltip" role="tooltip">
+          <span className="dock-floating-tooltip-title">{tooltipParts.title}</span>
+          {tooltipParts.sub && (
+            <span className="dock-floating-tooltip-sub">{tooltipParts.sub}</span>
+          )}
+        </div>
       )}
     </div>
   );

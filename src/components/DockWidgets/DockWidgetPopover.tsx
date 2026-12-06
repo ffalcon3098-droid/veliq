@@ -59,9 +59,12 @@ import {
 } from "../../widgets/registry";
 import { filterWidgetsForKit } from "../../kits/workspaceKits";
 import { AgentCenterPopover } from "./AgentCenterPopover";
-import { GamingPopover } from "./GamingPopover";
-import { IndustrialPopover } from "./IndustrialPopover";
 import { IosControlCenter } from "./IosControlCenter";
+import { DownloadsStackPopover } from "./DownloadsStackPopover";
+import { SystemMonitorPopover } from "./SystemMonitorPopover";
+import { PowerBatteryPopover } from "./PowerBatteryPopover";
+import { ClipboardHistoryPopover } from "./ClipboardHistoryPopover";
+import { WorkspacesPopover } from "./WorkspacesPopover";
 import { PicoPopover } from "./PicoPopover";
 import { NotesBoard } from "../Notes/NotesBoard";
 import { TrayCenter } from "../TrayCenter/TrayCenter";
@@ -140,7 +143,7 @@ interface DockWidgetPopoverProps {
   onUpdateGitHubUser: (username: string) => void;
   onSaveGitHubToken: (token: string) => void;
   onRefreshIntegrations: () => void;
-  onAddNote: (text: string, body?: string, kind?: "todo" | "note") => void;
+  onAddNote: (text: string, body?: string, kind?: "todo" | "note", dueDate?: string) => void;
   onUpdateNote: (id: string, patch: Partial<QuickNote>) => void;
   onToggleNote: (id: string) => void;
   onDeleteNote: (id: string) => void;
@@ -161,7 +164,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
   activePopover,
   enabledWidgets = [],
   settings,
-  apps = [],
+  apps: _apps = [],
   onUpdateSettings,
   onSelectPopover,
   agentSnapshot,
@@ -299,6 +302,10 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     docker: "Docker Containers",
     hub: "Vibe Widget Hub",
     controls: "Control Center",
+    power: isTr ? "Güç ve Batarya" : "Power & Battery",
+    clipboard: isTr ? "Pano Geçmişi" : "Clipboard History",
+    downloads: isTr ? "Hızlı Klasörler" : "Quick Folders",
+    workspaces: isTr ? "Çalışma Alanları" : "Workspaces",
     media: isTr ? "Medya Oynatıcı" : "Now Playing",
     system: "System Telemetry",
     sys_hover_cpu: isTr ? "CPU Kullanan Uygulamalar" : "Top CPU Apps",
@@ -311,6 +318,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     ind_net: "NIC & PLC Radar",
     ind_calc: "Eng Calc & Pitch Shield",
     mmo_events: "MMO Events & Watchdog",
+    os_themes: isTr ? "OS Temaları" : "OS Themes",
   };
 
   return (
@@ -330,7 +338,12 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           : undefined
       }
     >
-      {activePopover !== "calendar" && <div className="settings-header">
+      {activePopover !== "calendar" &&
+        activePopover !== "downloads" &&
+        activePopover !== "workspaces" &&
+        activePopover !== "system" &&
+        activePopover !== "power" &&
+        activePopover !== "clipboard" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
         <div className="settings-header-actions">
           {(activePopover === "pico_ai" ||
@@ -871,35 +884,6 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       )}
 
-      {(activePopover === "ind_net" || activePopover === "ind_calc") &&
-        settings &&
-        onUpdateSettings && (
-          <IndustrialPopover
-            initialTab={
-              activePopover === "ind_net"
-                ? "radar"
-                : settings.clientPitchMode
-                ? "pitch"
-                : "calc"
-            }
-            settings={settings}
-            apps={apps}
-            notes={notes}
-            onUpdateSettings={onUpdateSettings}
-          />
-        )}
-
-      {activePopover === "mmo_events" && settings && onUpdateSettings && (
-        <GamingPopover
-          settings={settings}
-          apps={apps}
-          snippets={snippets}
-          onUpdateSettings={onUpdateSettings}
-          onAddSnippet={onAddSnippet}
-          onDeleteSnippet={onDeleteSnippet}
-        />
-      )}
-
       {activePopover === "eyedropper" && (
         <div className="popover-body">
           <button
@@ -1050,7 +1034,16 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           vibeActive={vibeActive}
           onToggleDeepVibe={() => onToggleDeepVibe(vibePresetMinutes)}
           onMediaAction={onMediaAction ?? (() => {})}
+          onOpenPower={() => onSelectPopover?.("power")}
         />
+      )}
+
+      {activePopover === "power" && (
+        <PowerBatteryPopover onClose={onClose} />
+      )}
+
+      {activePopover === "clipboard" && (
+        <ClipboardHistoryPopover onClose={onClose} />
       )}
 
       {activePopover === "media" && (() => {
@@ -1198,7 +1191,15 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         );
       })()}
 
-      {isSysView && (
+      {activePopover === "system" && (
+        <SystemMonitorPopover
+          system={system}
+          procDetails={sysProcDetails}
+          onClose={onClose}
+        />
+      )}
+
+      {isHoverSys && (
         <div className="popover-system-grid">
           <div className="sys-focus-tabs" role="tablist">
             <button
@@ -1456,6 +1457,14 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         </div>
       )}
 
+      {activePopover === "downloads" && (
+        <DownloadsStackPopover onClose={onClose} />
+      )}
+
+      {activePopover === "workspaces" && (
+        <WorkspacesPopover activeLayoutId={layoutId} onClose={onClose} />
+      )}
+
       {activePopover === "calendar" && (
         <TrayCenter
           notes={notes}
@@ -1464,6 +1473,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           weather={weather}
           vibeActive={vibeActive}
           vibeSeconds={vibeSeconds}
+          onAddNoteForDay={(text, dueDate) => onAddNote(text, "", "todo", dueDate)}
           onOpenNotes={() => onSelectPopover?.("notes")}
           onOpenAgents={() => {
             onClose();
@@ -1515,6 +1525,13 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
           onUpdate={onUpdateNote}
           onDelete={onDeleteNote}
           onClearDone={onClearDoneNotes}
+          onStartFocus={(taskTitle) => {
+            onSetVibeIntention?.(taskTitle);
+            if (!vibeActive) {
+              void onToggleDeepVibe();
+            }
+            onClose();
+          }}
         />
       )}
     </div>

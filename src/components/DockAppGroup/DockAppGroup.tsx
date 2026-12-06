@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { AppWindow } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import type { AgentSession, AppGroup, DockFolder } from "../../types/dock";
@@ -21,6 +22,7 @@ interface DockAppGroupProps {
   onActivate: (group: AppGroup) => void;
   onContextMenu: (group: AppGroup) => void;
   onReorderPinned: (sourceKey: string, targetKey: string, place?: "before" | "after") => void;
+  onUnpin?: (group: AppGroup) => void;
   onOpenFolder?: (folderId: string) => void;
   onDropAppOnFolder?: (folderId: string, sourceKey: string) => void;
   onCreateFolderWith?: (sourceKey: string, targetKey: string) => void;
@@ -50,11 +52,13 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   onActivate,
   onContextMenu,
   onReorderPinned,
+  onUnpin,
   onOpenFolder,
   onDropAppOnFolder,
   onCreateFolderWith,
 }) => {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [fileDropKey, setFileDropKey] = useState<string | null>(null);
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [dropState, setDropState] = useState<{
     kind: "app" | "folder";
@@ -68,10 +72,15 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
   dragRef.current = drag;
   const dropRef = useRef(dropState);
   dropRef.current = dropState;
+  const tooltipOpenTimerRef = useRef<number | null>(null);
   const previewOpenTimerRef = useRef<number | null>(null);
   const previewCloseTimerRef = useRef<number | null>(null);
 
   const clearPreviewTimers = () => {
+    if (tooltipOpenTimerRef.current !== null) {
+      window.clearTimeout(tooltipOpenTimerRef.current);
+      tooltipOpenTimerRef.current = null;
+    }
     if (previewOpenTimerRef.current !== null) {
       window.clearTimeout(previewOpenTimerRef.current);
       previewOpenTimerRef.current = null;
@@ -88,31 +97,72 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
 
   useEffect(() => {
     clearPreviewTimers();
-    if (drag?.active) return;
+    if (drag?.active || fileDropKey) return;
 
     const prevHovered = prevHoveredRef.current;
     prevHoveredRef.current = hoveredKey;
 
-    if (hoveredKey && !hoveredKey.startsWith("folder:")) {
+    if (hoveredKey) {
+      const el = slotRefs.current.get(hoveredKey);
+      const rect = el?.getBoundingClientRect();
+      const anchorX = rect
+        ? Math.round(window.screenX + rect.left + rect.width / 2)
+        : undefined;
+      const anchorY = rect ? Math.round(window.screenY + rect.top) : undefined;
+
+      if (hoveredKey.startsWith("folder:")) {
+        const folderId = hoveredKey.slice("folder:".length);
+        const folderSlot = slotsRef.current.find(
+          (s) => s.kind === "folder" && s.folder.id === folderId
+        );
+        const label =
+          folderSlot && folderSlot.kind === "folder"
+            ? `${folderSlot.folder.name}||${folderSlot.members.length} apps`
+            : "";
+        if (label) {
+          tooltipOpenTimerRef.current = window.setTimeout(() => {
+            dockBridge
+              .openPanel("app-tooltip", label, hoveredKey, anchorX, anchorY)
+              .catch(() => {});
+          }, 55);
+        }
+        return () => clearPreviewTimers();
+      }
+
       const hoveredGroup = appsRef.current.find((a) => a.appKey === hoveredKey);
-      if (hoveredGroup && hoveredGroup.windows.length > 0) {
-        previewOpenTimerRef.current = window.setTimeout(() => {
-          const el = slotRefs.current.get(hoveredKey);
-          const rect = el?.getBoundingClientRect();
-          const anchorX = rect
-            ? Math.round(window.screenX + rect.left + rect.width / 2)
-            : undefined;
-          const anchorY = rect ? Math.round(window.screenY + rect.top) : undefined;
+      if (hoveredGroup) {
+        const winCount = hoveredGroup.windows.length;
+        const label =
+          winCount > 1
+            ? `${hoveredGroup.appName} (${winCount})`
+            : hoveredGroup.appName;
+
+        tooltipOpenTimerRef.current = window.setTimeout(() => {
           dockBridge
-            .openPanel(
-              "app-preview",
-              String(hoveredGroup.windows.length),
-              hoveredGroup.appKey,
-              anchorX,
-              anchorY
-            )
+            .openPanel("app-tooltip", label, hoveredGroup.appKey, anchorX, anchorY)
             .catch(() => {});
-        }, 180);
+        }, 55);
+
+        if (winCount > 0) {
+          previewOpenTimerRef.current = window.setTimeout(() => {
+            const liveRect = slotRefs.current.get(hoveredKey)?.getBoundingClientRect();
+            const ax = liveRect
+              ? Math.round(window.screenX + liveRect.left + liveRect.width / 2)
+              : anchorX;
+            const ay = liveRect
+              ? Math.round(window.screenY + liveRect.top)
+              : anchorY;
+            dockBridge
+              .openPanel(
+                "app-preview",
+                String(winCount),
+                hoveredGroup.appKey,
+                ax,
+                ay
+              )
+              .catch(() => {});
+          }, 360);
+        }
         return () => clearPreviewTimers();
       }
     }
@@ -120,11 +170,11 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
     if (prevHovered !== null && hoveredKey === null) {
       previewCloseTimerRef.current = window.setTimeout(() => {
         dockBridge.closeHoverPanelIfOutside().catch(() => {});
-      }, 220);
+      }, 180);
     }
 
     return () => clearPreviewTimers();
-  }, [hoveredKey, drag?.active]);
+  }, [hoveredKey, drag?.active, fileDropKey]);
 
   const slots = useMemo<DockSlot[]>(() => {
     if (folders.length === 0) {
@@ -241,7 +291,18 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
         suppressClickRef.current = false;
       }, 120);
 
-      if (!drop) return;
+      if (!drop) {
+        const pullDist = isVertical
+          ? Math.abs(cur.x - cur.startX)
+          : Math.abs(cur.y - cur.startY);
+        if (pullDist > 52 && onUnpin) {
+          const targetApp = appsRef.current.find((a) => a.appKey === cur.sourceKey);
+          if (targetApp?.isPinned) {
+            onUnpin(targetApp);
+          }
+        }
+        return;
+      }
       if (drop.kind === "folder") {
         onDropAppOnFolder?.(drop.targetKey, cur.sourceKey);
       } else if (drop.intent === "merge") {
@@ -272,7 +333,171 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
       window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("keydown", onKey);
     };
-  }, [Boolean(drag), isVertical, onCreateFolderWith, onDropAppOnFolder, onReorderPinned]);
+  }, [Boolean(drag), isVertical, onCreateFolderWith, onDropAppOnFolder, onReorderPinned, onUnpin]);
+
+  // Native OS file drag-and-drop + spring-loaded window focus on dock icons
+  useEffect(() => {
+    let cancelled = false;
+    let unlistenDrop: (() => void) | undefined;
+    let unlistenOsDrag: (() => void) | undefined;
+    let springTimer: number | null = null;
+    let currentDragKey: string | null = null;
+    let springLoadedKey: string | null = null;
+
+    const clearSpring = () => {
+      if (springTimer !== null) {
+        window.clearTimeout(springTimer);
+        springTimer = null;
+      }
+    };
+
+    const hitAppAt = (physX: number, physY: number): AppGroup | null => {
+      const dpr = window.devicePixelRatio || 1;
+      const lx = physX / dpr;
+      const ly = physY / dpr;
+      for (const slot of slotsRef.current) {
+        if (slot.kind !== "app") continue;
+        const el = slotRefs.current.get(slot.key);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (
+          lx >= r.left - 6 &&
+          lx <= r.right + 6 &&
+          ly >= r.top - 16 &&
+          ly <= r.bottom + 16
+        ) {
+          return slot.group;
+        }
+      }
+      return null;
+    };
+
+    const showDragTooltip = (group: AppGroup, sub: string) => {
+      const el = slotRefs.current.get(group.appKey);
+      const rect = el?.getBoundingClientRect();
+      const ax = rect ? Math.round(window.screenX + rect.left + rect.width / 2) : null;
+      const ay = rect ? Math.round(window.screenY + rect.top) : null;
+      dockBridge
+        .openPanel("app-tooltip", `${group.appName}||${sub}`, group.appKey, ax, ay)
+        .catch(() => {});
+    };
+
+    const handleDragMove = (physX: number, physY: number, isNativeFile: boolean) => {
+      const hit = hitAppAt(physX, physY);
+      const nextKey = hit?.appKey ?? null;
+      setFileDropKey(nextKey);
+
+      if (nextKey === currentDragKey) {
+        return;
+      }
+      clearSpring();
+      currentDragKey = nextKey;
+
+      if (!hit) {
+        dockBridge.closeHoverPanelIfOutside().catch(() => {});
+        return;
+      }
+
+      const hasWindows = hit.windows.length > 0;
+      if (hasWindows) {
+        showDragTooltip(
+          hit,
+          springLoadedKey === hit.appKey
+            ? "Ready — drop inside"
+            : isNativeFile
+            ? "Drop to open · Hold to switch"
+            : "Hold to switch window"
+        );
+        if (springLoadedKey !== hit.appKey) {
+          const targetHwnd = hit.windows[0].hwnd;
+          const targetGroup = hit;
+          springTimer = window.setTimeout(() => {
+            springTimer = null;
+            springLoadedKey = targetGroup.appKey;
+            void dockBridge
+              .springLoadWindow(targetHwnd)
+              .then((ok) => {
+                if (ok && currentDragKey === targetGroup.appKey) {
+                  showDragTooltip(targetGroup, "Switched — drop inside");
+                }
+              })
+              .catch(() => {});
+          }, 400);
+        }
+      } else if (isNativeFile && hit.exePath) {
+        showDragTooltip(hit, "Drop to open");
+      } else {
+        showDragTooltip(hit, "Not running");
+      }
+    };
+
+    const handleDragEnd = () => {
+      clearSpring();
+      currentDragKey = null;
+      springLoadedKey = null;
+      setFileDropKey(null);
+      dockBridge.closeHoverPanelIfOutside().catch(() => {});
+    };
+
+    const curWin = getCurrentWebviewWindow();
+
+    curWin
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          handleDragMove(event.payload.position.x, event.payload.position.y, true);
+        } else if (event.payload.type === "drop") {
+          const hit = hitAppAt(event.payload.position.x, event.payload.position.y);
+          const paths = (event.payload.paths ?? []).filter((p) => Boolean(p?.trim()));
+          handleDragEnd();
+          if (hit && paths.length > 0) {
+            if (hit.exePath) {
+              void dockBridge
+                .openFilesWithApp(hit.exePath, paths)
+                .then(() => {
+                  if (hit.windows.length > 0) {
+                    return dockBridge.springLoadWindow(hit.windows[0].hwnd);
+                  }
+                  return false;
+                })
+                .catch(() => {});
+            } else if (hit.windows.length > 0) {
+              void dockBridge.springLoadWindow(hit.windows[0].hwnd).catch(() => {});
+            }
+          }
+        } else {
+          handleDragEnd();
+        }
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlistenDrop = fn;
+      })
+      .catch(() => {});
+
+    curWin
+      .listen<{ active: boolean; x: number; y: number }>(
+        "dock://os-drag-hover",
+        (event) => {
+          if (event.payload.active) {
+            handleDragMove(event.payload.x, event.payload.y, false);
+          } else {
+            handleDragEnd();
+          }
+        }
+      )
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlistenOsDrag = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      clearSpring();
+      unlistenDrop?.();
+      unlistenOsDrag?.();
+    };
+  }, []);
 
   const registerSlotRef = (key: string) => (el: HTMLElement | null) => {
     if (el) {
@@ -360,6 +585,7 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
               iconSize={iconSize}
               hoverScale={getHoverScale(idx)}
               isDragging={Boolean(drag?.active && drag.sourceKey === group.appKey)}
+              isFileDropTarget={fileDropKey === group.appKey}
               draggedApp={draggedApp}
               dropIntent={intentForThis}
               livePort={meta?.port}
@@ -396,7 +622,15 @@ export const DockAppGroup: React.FC<DockAppGroupProps> = ({
 
       {drag?.active && draggedApp && (
         <div
-          className="dock-drag-ghost"
+          className={`dock-drag-ghost${
+            !dropState &&
+            draggedApp.isPinned &&
+            (isVertical
+              ? Math.abs(drag.x - drag.startX) > 52
+              : Math.abs(drag.y - drag.startY) > 52)
+              ? " is-unpin-zone"
+              : ""
+          }`}
           style={{
             left: `${drag.x}px`,
             top: `${drag.y}px`,

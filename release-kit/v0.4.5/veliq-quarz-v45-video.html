@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VELIQ · Quarz v4.5 — Launch Promo Video Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #06070a;
+      color: #f3f4f6;
+      font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 20px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: rgba(20, 22, 28, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+    .brand {
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      padding-right: 10px;
+      border-right: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .brand span { color: rgba(255, 255, 255, 0.5); font-weight: 500; }
+    button {
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #f3f4f6;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    button:hover { background: rgba(255, 255, 255, 0.13); }
+    button.is-primary {
+      background: #ffffff;
+      color: #0b0c0e;
+      border-color: #ffffff;
+      font-weight: 650;
+    }
+    button.is-active {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .status {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.62);
+      font-variant-numeric: tabular-nums;
+      min-width: 140px;
+      text-align: right;
+    }
+    .stage-wrap {
+      max-width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72);
+      background: #090a0e;
+      max-width: min(92vw, 1120px);
+      max-height: 74vh;
+      width: auto;
+      height: auto;
+    }
+    .hint {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.45);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="brand">VELIQ · Quarz v4.5 <span>Video Studio</span></div>
+    <button id="btnAspect16" class="is-active">16:9 (1920×1080)</button>
+    <button id="btnAspect9">9:16 Reels (1080×1920)</button>
+    <button id="btnLang">Lang: EN</button>
+    <button id="btnPlay">Replay</button>
+    <button id="btnRecord" class="is-primary">Record &amp; Download 60fps (.webm)</button>
+    <span id="status" class="status">00.0s / 24.0s</span>
+  </div>
+  <div class="stage-wrap">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+  </div>
+  <p class="hint">
+    Click <strong>Record &amp; Download 60fps (.webm)</strong> to export a crisp 1080p launch video ready for X, LinkedIn, YouTube, Instagram Reels, or TikTok.
+  </p>
+
+  <script>
+    const canvas = document.getElementById("stage");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const btnRecord = document.getElementById("btnRecord");
+    const btnPlay = document.getElementById("btnPlay");
+    const btnAspect16 = document.getElementById("btnAspect16");
+    const btnAspect9 = document.getElementById("btnAspect9");
+    const btnLang = document.getElementById("btnLang");
+
+    const DURATION = 24.0; // seconds
+    let isVertical = false;
+    let isTr = false;
+    let startTime = performance.now();
+    let recording = false;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+
+    const THEMES = [
+      { id: "obsidian", name: "Quarz Obsidian", bg: "#0c0d11", surface: "#15171e", accent: "#f3f4f6", badge: "DEFAULT" },
+      { id: "matrix", name: "Nothing Matrix", bg: "#08090b", surface: "#121318", accent: "#e11d24", badge: "MATRIX" },
+      { id: "pixel", name: "Analogue 8-Bit", bg: "#0f1116", surface: "#171b22", accent: "#9ae6b4", badge: "8-BIT" },
+      { id: "nixie", name: "Amber Nixie", bg: "#100d0a", surface: "#1b1510", accent: "#f0a452", badge: "NIXIE" },
+      { id: "silk", name: "Moonlight Silk", bg: "#0b0d15", surface: "#141827", accent: "#c4b5fd", badge: "SILK" },
+      { id: "stealth", name: "Stealth Graphite", bg: "#0b0e12", surface: "#131920", accent: "#94a3b8", badge: "CHRONO" },
+    ];
+
+    const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+    const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(t)));
+    const easeInOutCubic = (t) => {
+      t = clamp(t);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+    }
+
+    function drawBg(W, H, accentHex, glowX = 0.5, glowY = 0.4, alpha = 0.14) {
+      ctx.fillStyle = "#08090d";
+      ctx.fillRect(0, 0, W, H);
+
+      const g = ctx.createRadialGradient(W * glowX, H * glowY, 20, W * glowX, H * glowY, Math.max(W, H) * 0.62);
+      g.addColorStop(0, hexAlpha(accentHex, alpha));
+      g.addColorStop(1, "rgba(8,9,13,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle architectural micro-dot grid
+      ctx.fillStyle = "rgba(255,255,255,0.035)";
+      const step = 48;
+      for (let y = step; y < H; y += step) {
+        for (let x = step; x < W; x += step) {
+          ctx.fillRect(x, y, 1.5, 1.5);
+        }
+      }
+    }
+
+    function hexAlpha(hex, a) {
+      const h = hex.replace("#", "");
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    function drawSurfaceCard(x, y, w, h, r = 24, borderColor = "rgba(255,255,255,0.11)") {
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, "rgba(24,26,33,0.96)");
+      grad.addColorStop(1, "rgba(13,14,19,0.98)");
+      roundRect(x, y, w, h, r);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+
+      // Top hairline highlight
+      ctx.beginPath();
+      ctx.moveTo(x + r, y + 1);
+      ctx.lineTo(x + w - r, y + 1);
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function drawTopBar(cx, y, scale, cpu, ram, gpu, theme, showCaffeine = false) {
+      const w = 780 * scale;
+      const h = 54 * scale;
+      const x = cx - w / 2;
+      ctx.save();
+      roundRect(x, y, w, h, 999);
+      ctx.fillStyle = theme.surface;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = hexAlpha(theme.accent, 0.25);
+      ctx.stroke();
+
+      ctx.font = `600 ${15 * scale}px Inter, Segoe UI, sans-serif`;
+      ctx.fillStyle = "#f3f4f6";
+      ctx.textBaseline = "middle";
+      const cy = y + h / 2;
+
+      // Left: Workspaces pill
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      roundRect(x + 14 * scale, cy - 15 * scale, 118 * scale, 30 * scale, 999);
+      ctx.fill();
+      ctx.fillStyle = "#f3f4f6";
+      ctx.textAlign = "left";
+      ctx.fillText("◈  Spaces", x + 28 * scale, cy + 1);
+
+      // Center: Clock
+      ctx.textAlign = "center";
+      ctx.font = `700 ${17 * scale}px "Cascadia Code", monospace`;
+      ctx.fillStyle = theme.accent;
+      ctx.fillText("15:42  ·  Sun 6 Dec", cx - 18 * scale, cy + 1);
+
+      // Right: Live CPU / RAM / GPU
+      ctx.textAlign = "right";
+      ctx.font = `600 ${14 * scale}px "Cascadia Code", monospace`;
+      const rightX = x + w - 24 * scale;
+      ctx.fillStyle = "#4ade80";
+      ctx.fillText(`C ${cpu}%  R ${ram}%  G ${gpu}%`, rightX - (showCaffeine ? 38 * scale : 0), cy + 1);
+      if (showCaffeine) {
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillText("☕", rightX, cy + 1);
+      }
+      ctx.restore();
+    }
+
+    function drawBottomDock(cx, y, scale, theme) {
+      const w = 520 * scale;
+      const h = 68 * scale;
+      const x = cx - w / 2;
+      roundRect(x, y, w, h, 22 * scale);
+      ctx.fillStyle = theme.surface;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = hexAlpha(theme.accent, 0.22);
+      ctx.stroke();
+
+      const icons = ["⊞", "⌘", "⚡", "◈", "♫", "⚙", "✦"];
+      const gap = 64 * scale;
+      const startX = cx - ((icons.length - 1) * gap) / 2;
+      icons.forEach((glyph, idx) => {
+        const ix = startX + idx * gap;
+        const iy = y + h / 2 - 2 * scale;
+        roundRect(ix - 21 * scale, iy - 21 * scale, 42 * scale, 42 * scale, 11 * scale);
+        ctx.fillStyle = idx === 2 ? hexAlpha(theme.accent, 0.22) : "rgba(255,255,255,0.07)";
+        ctx.fill();
+        ctx.fillStyle = idx === 2 ? theme.accent : "#e5e7eb";
+        ctx.font = `600 ${19 * scale}px Segoe UI, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(glyph, ix, iy);
+
+        if (idx === 2 || idx === 3 || idx === 4) {
+          ctx.beginPath();
+          ctx.arc(ix, y + h - 8 * scale, idx === 2 ? 3 * scale : 2 * scale, 0, Math.PI * 2);
+          ctx.fillStyle = idx === 2 ? theme.accent : "rgba(255,255,255,0.45)";
+          ctx.fill();
+        }
+      });
+    }
+
+    // SCENE 1: 0s -> 4.5s — Intro Hero
+    function sceneHero(t, W, H) {
+      const p = easeOutExpo(t / 1.4);
+      const fadeOut = t > 3.8 ? 1 - clamp((t - 3.8) / 0.7) : 1;
+      ctx.save();
+      ctx.globalAlpha = fadeOut;
+      drawBg(W, H, "#e4e7ee", 0.5, 0.42, 0.11);
+
+      const scale = isVertical ? 0.95 : 1.0;
+      const topY = isVertical ? H * 0.14 : H * 0.13;
+      const cpu = Math.round(12 + Math.sin(t * 3.1) * 4);
+      const ram = 28;
+      const gpu = Math.round(5 + Math.cos(t * 2.4) * 3);
+      drawTopBar(W / 2, topY - (1 - p) * 40, scale, cpu, ram, gpu, THEMES[0], true);
+
+      // Pill badge
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const badgeY = H * 0.42 + (1 - p) * 28;
+      roundRect(W / 2 - 145, badgeY - 19, 290, 38, 999);
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.14)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#d1d5db";
+      ctx.font = "600 15px Inter, Segoe UI, sans-serif";
+      ctx.fillText("WINDOWS 11 · NATIVE WIN32", W / 2, badgeY + 1);
+
+      // Main Hero Title
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${isVertical ? 82 : 108}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText("VELIQ · Quarz v4.5", W / 2, H * 0.52 + (1 - p) * 38);
+
+      ctx.fillStyle = "rgba(243,244,246,0.62)";
+      ctx.font = `450 ${isVertical ? 28 : 30}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText(
+        isTr
+          ? "Sıfır bloat. Gerçek donanım hızı. Bütünleşik masaüstü."
+          : "Zero bloat. Native Win32 speed. One calm desktop shell.",
+        W / 2,
+        H * 0.61 + (1 - p) * 26
+      );
+
+      drawBottomDock(W / 2, H - (isVertical ? 190 : 128) + (1 - p) * 40, scale, THEMES[0]);
+      ctx.restore();
+    }
+
+    // SCENE 2: 4.5s -> 9.8s — Power, Battery Health, Caffeine & Night Light
+    function scenePower(t, W, H) {
+      const p = easeOutExpo(t / 1.1);
+      const fadeOut = t > 4.6 ? 1 - clamp((t - 4.6) / 0.7) : 1;
+      const kelvinT = easeInOutCubic(clamp((t - 1.2) / 2.6));
+      const kelvin = Math.round(6500 - kelvinT * 2700); // 6500K -> 3800K
+      ctx.save();
+      ctx.globalAlpha = fadeOut;
+      drawBg(W, H, "#f0a452", 0.55, 0.55, 0.08 + kelvinT * 0.12);
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "600 16px 'Cascadia Code', monospace";
+      ctx.fillText("01 · NATIVE POWER & DISPLAY ENGINE", W / 2, isVertical ? 170 : 108);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${isVertical ? 54 : 62}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText(
+        isTr ? "Batarya Sağlığı · Kafein · Gece Işığı" : "Battery Health · Caffeine · Night Light",
+        W / 2,
+        isVertical ? 240 : 172
+      );
+
+      const cards = isVertical
+        ? [
+            { x: 110, y: 340, w: W - 220, h: 420 },
+            { x: 110, y: 800, w: W - 220, h: 390 },
+            { x: 110, y: 1230, w: W - 220, h: 390 },
+          ]
+        : [
+            { x: 120, y: 270, w: 530, h: 560 },
+            { x: 695, y: 270, w: 530, h: 560 },
+            { x: 1270, y: 270, w: 530, h: 560 },
+          ];
+
+      // Card 1: Battery Health
+      const c1 = cards[0];
+      const yOff1 = (1 - p) * 40;
+      drawSurfaceCard(c1.x, c1.y + yOff1, c1.w, c1.h, 24);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255,255,255,0.52)";
+      ctx.font = "600 15px 'Cascadia Code', monospace";
+      ctx.fillText(isTr ? "BATARYA SAĞLIĞI (WMI)" : "BATTERY HEALTH (WMI)", c1.x + 34, c1.y + yOff1 + 48);
+      ctx.fillStyle = "#4ade80";
+      ctx.font = "700 68px 'Cascadia Code', monospace";
+      const healthNum = Math.round(p * 92);
+      ctx.fillText(`${healthNum}%`, c1.x + 34, c1.y + yOff1 + 128);
+
+      // Bar
+      roundRect(c1.x + 34, c1.y + yOff1 + 166, c1.w - 68, 10, 999);
+      ctx.fillStyle = "rgba(255,255,255,0.09)";
+      ctx.fill();
+      roundRect(c1.x + 34, c1.y + yOff1 + 166, (c1.w - 68) * (0.92 * p), 10, 999);
+      ctx.fillStyle = "#4ade80";
+      ctx.fill();
+
+      // 3 Metrics
+      const mLabels = isTr
+        ? [["Kapasite", "54.2 / 58.9 Wh"], ["Döngü", "142"], ["Güç", "+18.4 W"]]
+        : [["Capacity", "54.2 / 58.9 Wh"], ["Cycles", "142"], ["Draw", "+18.4 W"]];
+      const mw = (c1.w - 68 - 20) / 3;
+      mLabels.forEach(([k, v], i) => {
+        const mx = c1.x + 34 + i * (mw + 10);
+        const my = c1.y + yOff1 + 210;
+        roundRect(mx, my, mw, 86, 14);
+        ctx.fillStyle = "rgba(255,255,255,0.04)";
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.48)";
+        ctx.font = "500 14px Inter, sans-serif";
+        ctx.fillText(k, mx + 14, my + 28);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "650 18px 'Cascadia Code', monospace";
+        ctx.fillText(v, mx + 14, my + 60);
+      });
+
+      // 80% Guard row
+      roundRect(c1.x + 34, c1.y + yOff1 + 324, c1.w - 68, 66, 14);
+      ctx.fillStyle = "rgba(74,222,128,0.08)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(74,222,128,0.32)";
+      ctx.stroke();
+      ctx.fillStyle = "#e5f9ec";
+      ctx.font = "600 17px Inter, sans-serif";
+      ctx.fillText(isTr ? "✓ %80 Şarj Koruması Aktif" : "✓ 80% Charge Guard Active", c1.x + 54, c1.y + yOff1 + 359);
+
+      // Card 2: Caffeine + Power Profile
+      const c2 = cards[1];
+      const yOff2 = (1 - easeOutExpo(clamp((t - 0.15) / 1.1))) * 46;
+      drawSurfaceCard(c2.x, c2.y + yOff2, c2.w, c2.h, 24);
+      ctx.fillStyle = "rgba(255,255,255,0.52)";
+      ctx.font = "600 15px 'Cascadia Code', monospace";
+      ctx.fillText(isTr ? "KAFEİN · UYANIK TUT" : "CAFFEINE · KEEP AWAKE", c2.x + 34, c2.y + yOff2 + 48);
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = "700 54px 'Cascadia Code', monospace";
+      ctx.fillText("☕  59:42", c2.x + 34, c2.y + yOff2 + 124);
+
+      const durs = ["30m", "1h", "2h", "∞"];
+      const dw = (c2.w - 68 - 30) / 4;
+      durs.forEach((d, i) => {
+        const dx = c2.x + 34 + i * (dw + 10);
+        const dy = c2.y + yOff2 + 178;
+        roundRect(dx, dy, dw, 48, 12);
+        ctx.fillStyle = i === 1 ? "#ffffff" : "rgba(255,255,255,0.05)";
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.fillStyle = i === 1 ? "#0b0c0e" : "rgba(255,255,255,0.75)";
+        ctx.font = "650 17px 'Cascadia Code', monospace";
+        ctx.fillText(d, dx + dw / 2, dy + 25);
+      });
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255,255,255,0.48)";
+      ctx.font = "600 14px 'Cascadia Code', monospace";
+      ctx.fillText(isTr ? "GÜÇ PROFİLİ" : "POWER PROFILE", c2.x + 34, c2.y + yOff2 + 278);
+      const profs = isTr ? ["Tasarruf", "Dengeli", "Performans"] : ["Saver", "Balanced", "Perf"];
+      const pw = (c2.w - 68 - 20) / 3;
+      profs.forEach((pr, i) => {
+        const px = c2.x + 34 + i * (pw + 10);
+        const py = c2.y + yOff2 + 300;
+        roundRect(px, py, pw, 52, 12);
+        ctx.fillStyle = i === 2 ? "#ffffff" : "rgba(255,255,255,0.05)";
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.fillStyle = i === 2 ? "#0b0c0e" : "rgba(255,255,255,0.78)";
+        ctx.font = "600 16px Inter, sans-serif";
+        ctx.fillText(pr, px + pw / 2, py + 27);
+      });
+
+      // Card 3: Night Light Kelvin Sweep
+      const c3 = cards[2];
+      const yOff3 = (1 - easeOutExpo(clamp((t - 0.3) / 1.1))) * 52;
+      drawSurfaceCard(c3.x, c3.y + yOff3, c3.w, c3.h, 24, hexAlpha("#f0a452", 0.16 + kelvinT * 0.25));
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255,255,255,0.52)";
+      ctx.font = "600 15px 'Cascadia Code', monospace";
+      ctx.fillText(isTr ? "GECE IŞIĞI · TÜM MONİTÖRLER" : "NIGHT LIGHT · ALL MONITORS", c3.x + 34, c3.y + yOff3 + 48);
+      ctx.fillStyle = "#f0a452";
+      ctx.font = "700 66px 'Cascadia Code', monospace";
+      ctx.fillText(`${kelvin}K`, c3.x + 34, c3.y + yOff3 + 128);
+
+      // Kelvin slider track
+      const sx = c3.x + 34;
+      const sy = c3.y + yOff3 + 206;
+      const sw = c3.w - 68;
+      const sg = ctx.createLinearGradient(sx, sy, sx + sw, sy);
+      sg.addColorStop(0, "#f59e0b");
+      sg.addColorStop(0.5, "#fde68a");
+      sg.addColorStop(1, "#e2e8f0");
+      roundRect(sx, sy, sw, 14, 999);
+      ctx.fillStyle = sg;
+      ctx.fill();
+
+      const thumbRatio = (kelvin - 2700) / (6500 - 2700);
+      ctx.beginPath();
+      ctx.arc(sx + sw * thumbRatio, sy + 7, 15, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#0b0c0e";
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255,255,255,0.58)";
+      ctx.font = "500 16px Inter, sans-serif";
+      ctx.fillText(
+        isTr ? "SetDeviceGammaRamp · Çıkışta otomatik 6500K" : "SetDeviceGammaRamp · Clean 6500K restore on exit",
+        c3.x + 34,
+        c3.y + yOff3 + 290
+      );
+      ctx.restore();
+    }
+
+    // SCENE 3: 9.8s -> 15.8s — 6 Hardware Themes & Global Theme Sync v2
+    function sceneThemes(t, W, H) {
+      const fadeOut = t > 5.3 ? 1 - clamp((t - 5.3) / 0.7) : 1;
+      const activeIdx = Math.min(THEMES.length - 1, Math.floor((t / 5.4) * THEMES.length));
+      const th = THEMES[activeIdx];
+      ctx.save();
+      ctx.globalAlpha = fadeOut;
+      drawBg(W, H, th.accent, 0.5, 0.5, 0.16);
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = th.accent;
+      ctx.font = "600 16px 'Cascadia Code', monospace";
+      ctx.fillText("02 · GLOBAL THEME SYNC v2 (OPTIONAL)", W / 2, isVertical ? 160 : 96);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${isVertical ? 54 : 60}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText(
+        isTr ? "6 Donanım Teması · Tek Tık Senkron" : "6 Hardware Themes · 1-Click Sync",
+        W / 2,
+        isVertical ? 230 : 158
+      );
+
+      // Live morphing Top Bar + Dock
+      drawTopBar(W / 2, isVertical ? 300 : 220, isVertical ? 0.96 : 1.04, 14, 29, 7, th, false);
+
+      // 6 Theme Cards Grid
+      const cols = isVertical ? 2 : 3;
+      const cardW = isVertical ? 440 : 510;
+      const cardH = isVertical ? 250 : 210;
+      const gapX = 28;
+      const gapY = 24;
+      const gridW = cols * cardW + (cols - 1) * gapX;
+      const startX = (W - gridW) / 2;
+      const startY = isVertical ? 420 : 320;
+
+      THEMES.forEach((item, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const x = startX + col * (cardW + gapX);
+        const y = startY + row * (cardH + gapY);
+        const isAct = idx === activeIdx;
+
+        roundRect(x, y, cardW, cardH, 20);
+        ctx.fillStyle = item.surface;
+        ctx.fill();
+        ctx.lineWidth = isAct ? 2.5 : 1.2;
+        ctx.strokeStyle = isAct ? item.accent : "rgba(255,255,255,0.1)";
+        ctx.stroke();
+
+        // Swatch dot + Name
+        ctx.beginPath();
+        ctx.arc(x + 34, y + 44, 9, 0, Math.PI * 2);
+        ctx.fillStyle = item.accent;
+        ctx.fill();
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "650 22px Inter, sans-serif";
+        ctx.fillText(item.name, x + 56, y + 46);
+
+        // Mini bar preview inside card
+        roundRect(x + 24, y + 92, cardW - 48, 34, 999);
+        ctx.fillStyle = item.bg;
+        ctx.fill();
+        ctx.strokeStyle = hexAlpha(item.accent, 0.35);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = item.accent;
+        ctx.font = "600 13px 'Cascadia Code', monospace";
+        ctx.fillText("15:42  ·  C 14%  R 29%", x + 44, y + 110);
+
+        // Badge
+        ctx.fillStyle = "rgba(255,255,255,0.5)";
+        ctx.font = "600 12px 'Cascadia Code', monospace";
+        ctx.fillText(item.badge, x + 28, y + cardH - 26);
+      });
+
+      // Sync target pills at bottom
+      const pills = ["Windows 11 DWM", "QHD Wallpaper", "Windows Terminal", "VS Code / Cursor", "1-Click Restore"];
+      const py = isVertical ? 1310 : 810;
+      ctx.font = "600 15px 'Cascadia Code', monospace";
+      const pillW = isVertical ? 410 : 280;
+      if (isVertical) {
+        pills.forEach((label, i) => {
+          const px = W / 2 - pillW / 2;
+          const y = py + i * 54;
+          roundRect(px, y, pillW, 40, 999);
+          ctx.fillStyle = "rgba(255,255,255,0.06)";
+          ctx.fill();
+          ctx.strokeStyle = hexAlpha(th.accent, 0.35);
+          ctx.stroke();
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#f3f4f6";
+          ctx.fillText(`●  ${label}`, W / 2, y + 21);
+        });
+      } else {
+        const totalW = pills.length * pillW + (pills.length - 1) * 14;
+        let curX = (W - totalW) / 2;
+        pills.forEach((label) => {
+          roundRect(curX, py, pillW, 44, 999);
+          ctx.fillStyle = "rgba(255,255,255,0.05)";
+          ctx.fill();
+          ctx.strokeStyle = hexAlpha(th.accent, 0.35);
+          ctx.stroke();
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#f3f4f6";
+          ctx.fillText(`●  ${label}`, curX + pillW / 2, py + 23);
+          curX += pillW + 14;
+        });
+      }
+
+      drawBottomDock(W / 2, H - (isVertical ? 180 : 120), isVertical ? 0.94 : 1.0, th);
+      ctx.restore();
+    }
+
+    // SCENE 4: 15.8s -> 20.4s — Mini Task Manager, RAM Clipboard, Quick Folders, Tiling
+    function sceneTools(t, W, H) {
+      const p = easeOutExpo(t / 1.0);
+      const fadeOut = t > 3.9 ? 1 - clamp((t - 3.9) / 0.7) : 1;
+      ctx.save();
+      ctx.globalAlpha = fadeOut;
+      drawBg(W, H, "#4ade80", 0.45, 0.45, 0.08);
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "600 16px 'Cascadia Code', monospace";
+      ctx.fillText("03 · THEMED SYSTEM UTILITIES & TILING", W / 2, isVertical ? 160 : 104);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${isVertical ? 50 : 58}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText(
+        isTr ? "Görevler · RAM Pano · Klasörler · Hizalama" : "Tasks · RAM Clipboard · Folders · Tiling",
+        W / 2,
+        isVertical ? 230 : 168
+      );
+
+      const items = isTr
+        ? [
+            { tag: "MINI GÖREV YÖNETİCİSİ", title: "Canlı CPU · RAM · GPU", body: "Anlık işlem arama + korumalı 2 tık Bitir?", accent: "#4ade80" },
+            { tag: "PANO GEÇMİŞİ (RAM-ONLY)", title: "Diske Yazmayan Kasa", body: "Son 40 kopya · #HEX renk noktası · Pin & Gizlilik", accent: "#f0a452" },
+            { tag: "HIZLI KLASÖRLER", title: "İndirilenler · Masaüstü · Belgeler", body: "Anlık dosya filtresi + Explorer'da Göster", accent: "#93c5fd" },
+            { tag: "PENCERE HİZALAMA", title: "Hyprland Tarzı 6px Tiling", body: "Sol · Sağ · Orta %72 · Tam · Diğer Monitör", accent: "#c4b5fd" },
+          ]
+        : [
+            { tag: "MINI TASK MANAGER", title: "Live CPU · RAM · GPU", body: "Instant process filter + safe 2-click End Task", accent: "#4ade80" },
+            { tag: "CLIPBOARD VAULT (RAM-ONLY)", title: "Zero Disk Writes", body: "40 recent items · #HEX swatches · Pin & Privacy Pause", accent: "#f0a452" },
+            { tag: "QUICK FOLDERS", title: "Downloads · Desktop · Documents", body: "Instant file search + 1-click Reveal in Explorer", accent: "#93c5fd" },
+            { tag: "WINDOW TILING", title: "6px Hyprland-Style Snap", body: "Left · Right · Center 72% · Max · Next Monitor", accent: "#c4b5fd" },
+          ];
+
+      const cols = isVertical ? 1 : 2;
+      const cw = isVertical ? W - 180 : 780;
+      const ch = isVertical ? 300 : 300;
+      const gx = 36;
+      const gy = 30;
+      const startX = (W - (cols * cw + (cols - 1) * gx)) / 2;
+      const startY = isVertical ? 330 : 265;
+
+      items.forEach((it, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const delayP = easeOutExpo(clamp((t - idx * 0.12) / 0.9));
+        const x = startX + col * (cw + gx);
+        const y = startY + row * (ch + gy) + (1 - delayP) * 34;
+
+        drawSurfaceCard(x, y, cw, ch, 24, hexAlpha(it.accent, 0.25));
+        ctx.textAlign = "left";
+        ctx.fillStyle = it.accent;
+        ctx.font = "600 15px 'Cascadia Code', monospace";
+        ctx.fillText(it.tag, x + 36, y + 54);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 36px Inter, Segoe UI, sans-serif";
+        ctx.fillText(it.title, x + 36, y + 114);
+
+        ctx.fillStyle = "rgba(243,244,246,0.68)";
+        ctx.font = "450 22px Inter, Segoe UI, sans-serif";
+        ctx.fillText(it.body, x + 36, y + 166);
+
+        // Minimal sparkline / wireframe graphic
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const sx = x + 36 + (k / 24) * (cw - 72);
+          const sy = y + ch - 44 - Math.abs(Math.sin(k * 0.45 + t * 2 + idx)) * 34;
+          if (k === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.strokeStyle = hexAlpha(it.accent, 0.72);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      });
+
+      ctx.restore();
+    }
+
+    // SCENE 5: 20.4s -> 24.0s — Outro CTA
+    function sceneOutro(t, W, H) {
+      const p = easeOutExpo(t / 1.1);
+      ctx.save();
+      drawBg(W, H, "#f3f4f6", 0.5, 0.48, 0.14);
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(255,255,255,0.56)";
+      ctx.font = "600 18px 'Cascadia Code', monospace";
+      ctx.fillText("RUST · TAURI v2 · NATIVE WIN32 · FREE & LOCAL-FIRST", W / 2, H * 0.37 + (1 - p) * 20);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${isVertical ? 84 : 112}px Inter, Segoe UI, sans-serif`;
+      ctx.fillText("VELIQ · Quarz v4.5", W / 2, H * 0.48 + (1 - p) * 26);
+
+      // URL pill
+      const pw = isVertical ? 460 : 420;
+      const py = H * 0.61 + (1 - p) * 20;
+      roundRect(W / 2 - pw / 2, py - 34, pw, 68, 999);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.fillStyle = "#0b0c0e";
+      ctx.font = "700 30px 'Cascadia Code', monospace";
+      ctx.fillText("veliq.online", W / 2, py + 2);
+
+      ctx.fillStyle = "rgba(255,255,255,0.48)";
+      ctx.font = "500 20px Inter, sans-serif";
+      ctx.fillText(
+        isTr ? "Windows 10 & 11 için ücretsiz indir · İmzalı otomatik güncelleme" : "Free download for Windows 10 & 11 · Signed auto-updates",
+        W / 2,
+        H * 0.72
+      );
+      ctx.restore();
+    }
+
+    function renderFrame(now) {
+      const elapsed = ((now - startTime) / 1000) % DURATION;
+      const W = canvas.width;
+      const H = canvas.height;
+
+      if (elapsed < 4.5) {
+        sceneHero(elapsed, W, H);
+      } else if (elapsed < 9.8) {
+        scenePower(elapsed - 4.5, W, H);
+      } else if (elapsed < 15.8) {
+        sceneThemes(elapsed - 9.8, W, H);
+      } else if (elapsed < 20.4) {
+        sceneTools(elapsed - 15.8, W, H);
+      } else {
+        sceneOutro(elapsed - 20.4, W, H);
+      }
+
+      // Thin bottom timeline bar
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fillRect(0, H - 4, W, 4);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, H - 4, W * (elapsed / DURATION), 4);
+
+      statusEl.textContent = recording
+        ? `REC ● ${elapsed.toFixed(1)}s / ${DURATION.toFixed(1)}s`
+        : `${elapsed.toFixed(1)}s / ${DURATION.toFixed(1)}s`;
+
+      if (recording && (now - startTime) / 1000 >= DURATION) {
+        stopRecording();
+      }
+      requestAnimationFrame(renderFrame);
+    }
+
+    function setAspect(vertical) {
+      if (recording) return;
+      isVertical = vertical;
+      canvas.width = vertical ? 1080 : 1920;
+      canvas.height = vertical ? 1920 : 1080;
+      btnAspect16.classList.toggle("is-active", !vertical);
+      btnAspect9.classList.toggle("is-active", vertical);
+      startTime = performance.now();
+    }
+
+    function startRecording() {
+      if (recording) return;
+      const stream = canvas.captureStream(60);
+      const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(stream, {
+        mimeType: mime,
+        videoBitsPerSecond: 14_000_000,
+      });
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+      };
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `veliq-quarz-v4.5-${isVertical ? "reels-9x16" : "launch-16x9"}-${isTr ? "tr" : "en"}.webm`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        btnRecord.disabled = false;
+        btnRecord.textContent = "Record & Download 60fps (.webm)";
+      };
+      recording = true;
+      btnRecord.disabled = true;
+      btnRecord.textContent = "Recording 24s @ 60fps...";
+      startTime = performance.now();
+      mediaRecorder.start();
+    }
+
+    function stopRecording() {
+      recording = false;
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+    }
+
+    btnAspect16.addEventListener("click", () => setAspect(false));
+    btnAspect9.addEventListener("click", () => setAspect(true));
+    btnLang.addEventListener("click", () => {
+      isTr = !isTr;
+      btnLang.textContent = `Lang: ${isTr ? "TR" : "EN"}`;
+    });
+    btnPlay.addEventListener("click", () => {
+      if (!recording) startTime = performance.now();
+    });
+    btnRecord.addEventListener("click", startRecording);
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>

@@ -97,6 +97,13 @@ export const DockWindowPreview: React.FC<DockWindowPreviewProps> = ({
                 onFocusWindow(win.hwnd);
                 onClose();
               }}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCloseWindow(win.hwnd);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();

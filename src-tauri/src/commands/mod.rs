@@ -632,6 +632,10 @@ pub async fn update_settings(
     .await
     .map_err(|e| e.to_string())??;
     comp_arc.sync_with_settings(&app_for_comp, state.inner(), &saved);
+    crate::windows::shell_hooks::set_shell_intercept_flags(
+        saved.intercept_win_key,
+        saved.intercept_win_e,
+    );
     Ok(saved)
 }
 
@@ -661,9 +665,17 @@ pub fn open_panel(
             .dock_state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if kind == "app-preview"
+        if (kind == "app-preview" || kind == "app-tooltip")
             && ds.panel_state.kind != "none"
             && ds.panel_state.kind != "app-preview"
+            && ds.panel_state.kind != "app-tooltip"
+        {
+            return;
+        }
+        // Prevent a stale app-tooltip from clobbering an already-open app-preview for the same app
+        if kind == "app-tooltip"
+            && ds.panel_state.kind == "app-preview"
+            && ds.panel_state.context_app_key == context_app_key
         {
             return;
         }
@@ -717,6 +729,7 @@ pub fn open_panel(
         } else {
             ds.panel_closed_at = None;
             let is_hover = next.kind == "app-preview"
+                || next.kind == "app-tooltip"
                 || (next.kind == "popover"
                     && matches!(
                         next.popover_id.as_deref(),
@@ -1721,42 +1734,49 @@ pub fn close_hover_panel_if_outside(app: AppHandle, state: State<'_, Arc<AppStat
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
-    let is_hover = state
+    let (is_hover, is_tooltip) = state
         .dock_state
         .lock()
         .map(|ds| {
-            ds.panel_state.kind == "app-preview"
+            let tip = ds.panel_state.kind == "app-tooltip";
+            let hover = tip
+                || ds.panel_state.kind == "app-preview"
                 || (ds.panel_state.kind == "popover"
                     && matches!(
                         ds.panel_state.popover_id.as_deref(),
                         Some("sys_hover_cpu" | "sys_hover_ram")
-                    ))
+                    ));
+            (hover, tip)
         })
-        .unwrap_or(false);
+        .unwrap_or((false, false));
     if !is_hover {
         return;
     }
 
-    let keep_open = unsafe {
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_ok() {
-            app.get_webview_window("dock-panel")
-                .and_then(|w| w.hwnd().ok())
-                .map(|raw| {
-                    let mut rc = RECT::default();
-                    if GetWindowRect(HWND(raw.0 as *mut _), &mut rc).is_ok() {
-                        // Include a 26px bridge downward toward the dock so the user can move into the card smoothly.
-                        pt.x >= rc.left - 8
-                            && pt.x <= rc.right + 8
-                            && pt.y >= rc.top - 8
-                            && pt.y <= rc.bottom + 26
-                    } else {
-                        false
-                    }
-                })
-                .unwrap_or(false)
-        } else {
-            false
+    let keep_open = if is_tooltip {
+        false
+    } else {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                app.get_webview_window("dock-panel")
+                    .and_then(|w| w.hwnd().ok())
+                    .map(|raw| {
+                        let mut rc = RECT::default();
+                        if GetWindowRect(HWND(raw.0 as *mut _), &mut rc).is_ok() {
+                            // Include a 26px bridge downward toward the dock so the user can move into the card smoothly.
+                            pt.x >= rc.left - 8
+                                && pt.x <= rc.right + 8
+                                && pt.y >= rc.top - 8
+                                && pt.y <= rc.bottom + 26
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            }
         }
     };
     if keep_open {
@@ -1769,6 +1789,7 @@ pub fn close_hover_panel_if_outside(app: AppHandle, state: State<'_, Arc<AppStat
         .ok()
         .and_then(|mut ds| {
             let still_hover = ds.panel_state.kind == "app-preview"
+                || ds.panel_state.kind == "app-tooltip"
                 || (ds.panel_state.kind == "popover"
                     && matches!(
                         ds.panel_state.popover_id.as_deref(),
@@ -4510,4 +4531,812 @@ pub fn is_safe_log_path(raw: &str, allowed_roots: &[std::path::PathBuf]) -> bool
             .map(|r| canon.starts_with(&r))
             .unwrap_or(false)
     })
+}
+
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadEntry {
+    pub name: String,
+    pub path: String,
+    pub ext: String,
+    pub size_bytes: u64,
+    pub modified_ms: u64,
+    pub is_dir: bool,
+}
+
+#[tauri::command]
+pub fn list_recent_downloads(limit: Option<usize>) -> Vec<DownloadEntry> {
+    let max_items = limit.unwrap_or(6).clamp(1, 24);
+    let downloads_dir = std::env::var("USERPROFILE")
+        .map(|p| std::path::PathBuf::from(p).join("Downloads"))
+        .unwrap_or_default();
+    let Ok(read_dir) = std::fs::read_dir(&downloads_dir) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let path = item.path();
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") || name.ends_with(".crdownload") || name.ends_with(".tmp") {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let is_dir = meta.is_dir();
+        let ext = if is_dir {
+            "folder".to_string()
+        } else {
+            path.extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        entries.push(DownloadEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            ext,
+            size_bytes: if is_dir { 0 } else { meta.len() },
+            modified_ms,
+            is_dir,
+        });
+    }
+    entries.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    entries.truncate(max_items);
+    entries
+}
+
+#[tauri::command]
+pub fn open_file_path(path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path".to_string());
+    }
+    let target = if let Ok(profile) = std::env::var("USERPROFILE") {
+        let base = std::path::PathBuf::from(profile);
+        match trimmed.to_ascii_lowercase().as_str() {
+            "downloads" => base.join("Downloads").to_string_lossy().to_string(),
+            "desktop" => base.join("Desktop").to_string_lossy().to_string(),
+            "documents" => base.join("Documents").to_string_lossy().to_string(),
+            "home" => base.to_string_lossy().to_string(),
+            _ => trimmed.to_string(),
+        }
+    } else {
+        trimmed.to_string()
+    };
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", &target])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to open path: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_file_with_app(exe_path: String, file_path: String) -> Result<(), String> {
+    open_files_with_app(exe_path, vec![file_path])
+}
+
+#[tauri::command]
+pub fn open_files_with_app(exe_path: String, file_paths: Vec<String>) -> Result<(), String> {
+    let exe = exe_path.trim();
+    let cleaned: Vec<String> = file_paths
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if exe.is_empty() || cleaned.is_empty() {
+        return Err("Missing exe or file path".to_string());
+    }
+    let exe_lower = exe.to_lowercase();
+    if exe_lower.ends_with("\\explorer.exe") || exe_lower == "explorer.exe" {
+        let first = &cleaned[0];
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if std::path::Path::new(first).is_dir() {
+            cmd.arg(first);
+        } else {
+            cmd.arg(format!("/select,{first}"));
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to open in Explorer: {e}"))?;
+        return Ok(());
+    }
+    std::process::Command::new(exe)
+        .args(&cleaned)
+        .spawn()
+        .map_err(|e| format!("Failed to launch app with file: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn spring_load_window(hwnd: isize) -> bool {
+    activation::spring_load_window(hwnd)
+}
+
+#[tauri::command]
+pub fn system_power_action(action: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    match action.as_str() {
+        "lock" => {
+            std::process::Command::new("rundll32.exe")
+                .args(["user32.dll,LockWorkStation"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Lock failed: {e}"))?;
+            Ok(())
+        }
+        "sleep" => {
+            std::process::Command::new("rundll32.exe")
+                .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Sleep failed: {e}"))?;
+            Ok(())
+        }
+        "downloads" => open_file_path("downloads".to_string()),
+        _ => Err(format!("Unsupported power action: {action}")),
+    }
+}
+
+
+#[tauri::command]
+pub fn switch_virtual_desktop(action: String) -> Result<(), String> {
+    crate::widgets::system::switch_virtual_desktop(&action)
+}
+
+#[tauri::command]
+pub async fn get_power_status() -> Result<crate::widgets::power::PowerStatusSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::power::get_power_status)
+        .await
+        .map_err(|e| format!("Failed to read power status: {e}"))
+}
+
+#[tauri::command]
+pub async fn set_power_profile(
+    profile: String,
+    app: AppHandle,
+) -> Result<crate::widgets::power::PowerStatusSnapshot, String> {
+    use tauri::Emitter;
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::power::set_power_profile(&profile)
+    })
+    .await
+    .map_err(|e| format!("Power profile task failed: {e}"))??;
+    let _ = app.emit("dock://power-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn set_caffeine(
+    enabled: bool,
+    duration_minutes: Option<u32>,
+    app: AppHandle,
+) -> crate::widgets::power::PowerStatusSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::power::set_caffeine(enabled, duration_minutes);
+    let _ = app.emit("dock://power-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub async fn set_night_light(
+    enabled: bool,
+    kelvin: u32,
+    app: AppHandle,
+) -> Result<crate::widgets::power::PowerStatusSnapshot, String> {
+    use tauri::Emitter;
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::power::set_night_light(enabled, kelvin)
+    })
+    .await
+    .map_err(|e| format!("Night light task failed: {e}"))??;
+    let _ = app.emit("dock://power-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn set_charge_guard(
+    enabled: bool,
+    app: AppHandle,
+) -> crate::widgets::power::PowerStatusSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::power::set_charge_guard(enabled);
+    let _ = app.emit("dock://power-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub async fn get_global_theme_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::theme_sync::GlobalThemeStatus, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::theme_sync::get_global_theme_status(&dir)
+    })
+    .await
+    .map_err(|e| format!("Failed reading global theme status: {e}"))
+}
+
+#[tauri::command]
+pub async fn sync_global_themes(
+    preset_id: String,
+    options: crate::integrations::theme_sync::GlobalThemeSyncOptions,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::theme_sync::ThemeSyncReport, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::theme_sync::sync_global_themes(&preset_id, &options, &dir)
+    })
+    .await
+    .map_err(|e| format!("Global theme sync failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn restore_global_themes(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::theme_sync::ThemeSyncReport, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::theme_sync::restore_global_themes(&dir)
+    })
+    .await
+    .map_err(|e| format!("Global theme restore failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn kill_process_by_exe(
+    exe_name: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<u32, String> {
+    let exclude = state.exclude_pid;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::system::terminate_process_by_exe(&exe_name, exclude)
+    })
+    .await
+    .map_err(|e| format!("Terminate process failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn list_folder_entries(folder: String, limit: Option<usize>) -> Vec<DownloadEntry> {
+    let max_items = limit.unwrap_or(20).clamp(1, 50);
+    let trimmed = folder.trim();
+    let dir = if let Ok(profile) = std::env::var("USERPROFILE") {
+        let base = std::path::PathBuf::from(profile);
+        match trimmed.to_ascii_lowercase().as_str() {
+            "downloads" | "" => base.join("Downloads"),
+            "desktop" => base.join("Desktop"),
+            "documents" => base.join("Documents"),
+            "home" => base,
+            _ => std::path::PathBuf::from(trimmed),
+        }
+    } else {
+        std::path::PathBuf::from(trimmed)
+    };
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let path = item.path();
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.')
+            || name.eq_ignore_ascii_case("desktop.ini")
+            || name.eq_ignore_ascii_case("thumbs.db")
+            || name.ends_with(".crdownload")
+            || name.ends_with(".tmp")
+        {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let is_dir = meta.is_dir();
+        let ext = if is_dir {
+            "folder".to_string()
+        } else {
+            path.extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        entries.push(DownloadEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            ext,
+            size_bytes: if is_dir { 0 } else { meta.len() },
+            modified_ms,
+            is_dir,
+        });
+    }
+    entries.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    entries.truncate(max_items);
+    entries
+}
+
+#[tauri::command]
+pub fn reveal_file_in_explorer(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path".to_string());
+    }
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if std::path::Path::new(trimmed).is_dir() {
+        cmd.arg(trimmed);
+    } else {
+        cmd.arg(format!("/select,{trimmed}"));
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed to reveal in Explorer: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_clipboard_history() -> crate::widgets::clipboard::ClipboardSnapshot {
+    crate::widgets::clipboard::get_clipboard_history()
+}
+
+#[tauri::command]
+pub fn copy_clipboard_item(
+    id: String,
+    app: AppHandle,
+) -> Result<crate::widgets::clipboard::ClipboardSnapshot, String> {
+    use tauri::Emitter;
+    let snap = crate::widgets::clipboard::copy_clipboard_item(&id)?;
+    let _ = app.emit("dock://clipboard-updated", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn toggle_pin_clipboard_item(
+    id: String,
+    app: AppHandle,
+) -> crate::widgets::clipboard::ClipboardSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::clipboard::toggle_pin_clipboard_item(&id);
+    let _ = app.emit("dock://clipboard-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn delete_clipboard_item(
+    id: String,
+    app: AppHandle,
+) -> crate::widgets::clipboard::ClipboardSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::clipboard::delete_clipboard_item(&id);
+    let _ = app.emit("dock://clipboard-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn clear_clipboard_history(
+    include_pinned: Option<bool>,
+    app: AppHandle,
+) -> crate::widgets::clipboard::ClipboardSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::clipboard::clear_clipboard_history(include_pinned.unwrap_or(false));
+    let _ = app.emit("dock://clipboard-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn set_clipboard_paused(
+    paused: bool,
+    app: AppHandle,
+) -> crate::widgets::clipboard::ClipboardSnapshot {
+    use tauri::Emitter;
+    let snap = crate::widgets::clipboard::set_clipboard_paused(paused);
+    let _ = app.emit("dock://clipboard-updated", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn tile_active_window(mode: String, state: State<'_, Arc<AppState>>) -> bool {
+    activation::tile_last_user_window(&mode, state.exclude_pid)
+}
+
+#[tauri::command]
+pub fn trigger_screen_snip() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", "ms-screenclip:"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to launch screen snip: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_community_themes(
+    state: State<'_, Arc<AppState>>,
+) -> Vec<crate::integrations::community_themes::CommunityThemeManifest> {
+    crate::integrations::community_themes::list_community_themes(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn import_community_theme(
+    raw_json: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::integrations::community_themes::CommunityThemeManifest, String> {
+    crate::integrations::community_themes::import_community_theme_json(
+        &state.app_data_dir,
+        &raw_json,
+    )
+}
+
+#[tauri::command]
+pub fn delete_community_theme(
+    id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    crate::integrations::community_themes::delete_community_theme(&state.app_data_dir, &id)
+}
+
+#[tauri::command]
+pub fn open_themes_folder(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let dir = crate::integrations::community_themes::themes_dir(&state.app_data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    std::process::Command::new("explorer.exe")
+        .arg(dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open themes folder: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_debloat_status(
+    state: State<'_, Arc<AppState>>,
+) -> crate::widgets::debloat::DebloatSnapshot {
+    crate::widgets::debloat::get_debloat_status(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn set_debloat_tweak(
+    id: String,
+    enabled: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::widgets::debloat::DebloatSnapshot, String> {
+    crate::widgets::debloat::set_debloat_tweak(&state.app_data_dir, &id, enabled)
+}
+
+#[tauri::command]
+pub fn apply_dev_debloat_profile(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::widgets::debloat::DebloatSnapshot, String> {
+    crate::widgets::debloat::apply_dev_debloat_profile(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn restore_all_debloat_defaults(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::widgets::debloat::DebloatSnapshot, String> {
+    crate::widgets::debloat::restore_all_debloat_defaults(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn list_directory_detailed(
+    path: Option<String>,
+    show_hidden: Option<bool>,
+) -> Result<crate::widgets::files::DirectoryListing, String> {
+    crate::widgets::files::list_directory_detailed(path, show_hidden.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn read_file_preview(path: String) -> Result<crate::widgets::files::FilePreviewResult, String> {
+    crate::widgets::files::read_file_preview(&path)
+}
+
+#[tauri::command]
+pub fn create_directory_at(parent: String, name: String) -> Result<String, String> {
+    crate::widgets::files::create_directory_at(&parent, &name)
+}
+
+#[tauri::command]
+pub fn open_path_default(path: String) -> Result<(), String> {
+    crate::widgets::files::open_path_default(&path)
+}
+
+#[tauri::command]
+pub fn open_path_in_tool(path: String, tool: String) -> Result<(), String> {
+    crate::widgets::files::open_path_in_tool(&path, &tool)
+}
+
+#[tauri::command]
+pub fn list_installed_apps() -> Vec<crate::widgets::os_shell::InstalledAppEntry> {
+    crate::widgets::os_shell::list_installed_apps()
+}
+
+#[tauri::command]
+pub fn launch_installed_app(path: String) -> Result<(), String> {
+    crate::widgets::os_shell::launch_installed_app(&path)
+}
+
+#[tauri::command]
+pub fn run_power_action(action: String) -> Result<(), String> {
+    crate::widgets::os_shell::run_power_action(&action)
+}
+
+#[tauri::command]
+pub async fn activate_veliq_os_mode(
+    theme_id: Option<String>,
+    hide_desktop_icons: Option<bool>,
+    apply_debloat: Option<bool>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DockSettings, String> {
+    let chosen = theme_id
+        .unwrap_or_else(|| "tokyo-night".to_string())
+        .trim()
+        .to_string();
+    let hide_icons = hide_desktop_icons.unwrap_or(true);
+    let do_debloat = apply_debloat.unwrap_or(true);
+    let app_data_dir = state.app_data_dir.clone();
+
+    let is_community = crate::integrations::community_themes::find_community_theme(
+        &app_data_dir,
+        &chosen,
+    );
+
+    let updated = {
+        let mut guard = state
+            .settings
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.veliq_os_mode = true;
+        guard.show_desktop_hud = true;
+        guard.show_top_bar = true;
+        guard.mode = "replacement".to_string();
+        guard.studio_surface = "nocturne".to_string();
+        guard.sync_windows_accent = true;
+        guard.sync_wallpaper_theme = true;
+        guard.sync_terminal_theme = true;
+        guard.sync_editor_theme = true;
+        guard.auto_sync_global_theme = true;
+        guard.global_tiling_hotkeys = true;
+        guard.intercept_win_key = true;
+        guard.intercept_win_e = true;
+        guard.sync_windhawk_bridge = true;
+        if let Some(ref cm) = is_community {
+            guard.theme = "dark-glass".to_string();
+            guard.active_community_theme = Some(cm.id.clone());
+            guard.accent_color = Some(cm.accent_hex.clone());
+        } else {
+            guard.active_community_theme = None;
+            guard.theme = if chosen == "quarz-obsidian" {
+                "dark-glass".to_string()
+            } else {
+                chosen.clone()
+            };
+        }
+        guard.clone()
+    };
+
+    let _ = crate::settings::save_settings(&state.app_data_dir, &updated);
+    crate::windows::shell_hooks::set_shell_intercept_flags(
+        updated.intercept_win_key,
+        updated.intercept_win_e,
+    );
+    {
+        use tauri::Emitter;
+        let _ = app.emit("dock://settings-updated", &updated);
+    }
+    state.sync_dock_window(&app);
+
+    let opts = crate::integrations::theme_sync::GlobalThemeSyncOptions {
+        windows_accent: true,
+        wallpaper: true,
+        terminal: true,
+        editors: true,
+        windhawk_bridge: updated.sync_windhawk_bridge,
+    };
+
+    let preset_clone = chosen.clone();
+    let dir_clone = app_data_dir.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = crate::integrations::theme_sync::sync_global_themes(
+            &preset_clone,
+            &opts,
+            &dir_clone,
+        );
+        if do_debloat {
+            let _ = crate::widgets::debloat::apply_dev_debloat_profile(&dir_clone);
+        }
+        if hide_icons {
+            let _ = crate::widgets::debloat::set_debloat_tweak(
+                &dir_clone,
+                "hide_desktop_icons",
+                true,
+            );
+        }
+    })
+    .await;
+
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn restore_windows_mode(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DockSettings, String> {
+    let dir_clone = state.app_data_dir.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = crate::integrations::theme_sync::restore_global_themes(&dir_clone);
+        let _ = crate::widgets::debloat::restore_all_debloat_defaults(&dir_clone);
+    })
+    .await;
+
+    let updated = {
+        let mut guard = state
+            .settings
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.veliq_os_mode = false;
+        guard.show_desktop_hud = false;
+        guard.mode = "standard".to_string();
+        guard.intercept_win_key = false;
+        guard.intercept_win_e = false;
+        guard.active_community_theme = None;
+        guard.theme = "dark-glass".to_string();
+        guard.clone()
+    };
+
+    let _ = crate::settings::save_settings(&state.app_data_dir, &updated);
+    crate::windows::shell_hooks::set_shell_intercept_flags(
+        updated.intercept_win_key,
+        updated.intercept_win_e,
+    );
+    {
+        use tauri::Emitter;
+        let _ = app.emit("dock://settings-updated", &updated);
+    }
+    state.sync_dock_window(&app);
+    Ok(updated)
+}
+
+pub fn toggle_os_launcher_from_hook(app: &AppHandle, state: &Arc<AppState>) {
+    use tauri::Emitter;
+    let next_panel = {
+        let mut ds = state
+            .dock_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let next = if ds.panel_state.kind == "os-launcher" {
+            PanelState {
+                kind: "none".to_string(),
+                popover_id: None,
+                context_app_key: None,
+                source_label: "topbar".to_string(),
+            }
+        } else {
+            PanelState {
+                kind: "os-launcher".to_string(),
+                popover_id: None,
+                context_app_key: None,
+                source_label: "topbar".to_string(),
+            }
+        };
+        ds.panel_state = next.clone();
+        ds.panel_opened_at = if next.kind != "none" {
+            Some(std::time::Instant::now())
+        } else {
+            None
+        };
+        next
+    };
+    let _ = app.emit("dock://panel-changed", &next_panel);
+    state.sync_dock_window(app);
+}
+
+pub fn open_veliq_files_window_from_hook(app: &AppHandle, _state: &Arc<AppState>) {
+    spawn_or_focus_veliq_files(app.clone(), None);
+}
+
+fn spawn_or_focus_veliq_files(app: AppHandle, initial_path: Option<String>) {
+    use tauri::{Emitter, WebviewUrl, WebviewWindowBuilder};
+    if let Some(existing) = app.get_webview_window("veliq-files") {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        if let Some(p) = initial_path {
+            let _ = existing.emit("veliq-files://navigate", p);
+        }
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &app,
+            "veliq-files",
+            WebviewUrl::App("index.html?panel=veliq-files".into()),
+        )
+        .title("VELIQ Files")
+        .decorations(false)
+        .transparent(true)
+        .resizable(true)
+        .always_on_top(false)
+        .skip_taskbar(false)
+        .inner_size(1060.0, 680.0)
+        .min_inner_size(740.0, 480.0)
+        .center()
+        .build()
+        {
+            if let Some(p) = initial_path {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let _ = win.emit("veliq-files://navigate", p);
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn open_veliq_files_window(path: Option<String>, app: AppHandle) -> Result<(), String> {
+    spawn_or_focus_veliq_files(app, path);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_entry(path: String, new_name: String) -> Result<String, String> {
+    crate::widgets::files::rename_entry(&path, &new_name)
+}
+
+#[tauri::command]
+pub fn delete_to_trash(path: String) -> Result<(), String> {
+    crate::widgets::files::delete_to_trash(&path)
+}
+
+#[tauri::command]
+pub fn copy_or_move_entry(
+    src_path: String,
+    dest_dir: String,
+    is_move: bool,
+) -> Result<String, String> {
+    crate::widgets::files::copy_or_move_entry(&src_path, &dest_dir, is_move)
+}
+
+#[tauri::command]
+pub fn get_windhawk_status(
+    state: State<'_, Arc<AppState>>,
+) -> crate::integrations::windhawk_engine::WindhawkEngineStatus {
+    crate::integrations::windhawk_engine::get_windhawk_status(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn install_windhawk() -> Result<(), String> {
+    crate::integrations::windhawk_engine::launch_windhawk_winget_install()
+}
+
+#[tauri::command]
+pub fn open_windhawk_mods() -> Result<(), String> {
+    crate::integrations::windhawk_engine::open_windhawk_mod_pages()
+}
+
+#[tauri::command]
+pub fn apply_windhawk_live_theme(
+    preset_id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let reg_path = crate::integrations::theme_sync::write_windhawk_bundle_for_preset(
+        &preset_id,
+        &state.app_data_dir,
+    )?;
+    crate::integrations::windhawk_engine::apply_windhawk_registry_elevated(&reg_path)?;
+    Ok(format!(
+        "Applied live Windhawk XAML theme for '{}' (Explorer + Start + Notification Center).",
+        preset_id
+    ))
 }

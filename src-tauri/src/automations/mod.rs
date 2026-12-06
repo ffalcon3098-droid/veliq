@@ -948,6 +948,7 @@ where
                     kind: "todo".to_string(),
                     created_at: now_u64,
                     layout_id: String::new(),
+                    due_date: None,
                 },
             );
             notes_changed = true;
@@ -1435,6 +1436,7 @@ mod tests {
             kind: "todo".into(),
             created_at: 1,
             layout_id: String::new(),
+            due_date: None,
         };
         save_notes(&tmp, &[seed_note]).unwrap();
 

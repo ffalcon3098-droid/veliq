@@ -22,11 +22,12 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{SetWindowRgn, HRGN};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, SetWindowLongW, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, HTTRANSPARENT, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
-    WS_EX_DLGMODALFRAME, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
+    GetClientRect, GetCursorPos, GetWindow, GetWindowLongW, GetWindowRect, SetWindowLongW,
+    SetWindowPos, ShowWindow, GWL_EXSTYLE, GW_CHILD, GW_HWNDNEXT, HTTRANSPARENT, HWND_BOTTOM,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_NCDESTROY, WM_NCHITTEST,
+    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
 };
 
 const DWMWA_COLOR_NONE_VALUE: u32 = 0xFFFFFFFE;
@@ -36,9 +37,11 @@ const HOVER_OVERFLOW_LOGICAL: f64 = 6.0;
 const DOCK_HOVER_SUBCLASS_ID: usize = 0x5645_4C51; // "VELQ"
 
 static CREATING_DOCK_WINDOWS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static CREATING_TOPBAR_WINDOWS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static AGENT_CENTER_CREATING: AtomicBool = AtomicBool::new(false);
 static LAYOUT_ORBIT_CREATING: AtomicBool = AtomicBool::new(false);
 static PANEL_CREATING: AtomicBool = AtomicBool::new(false);
+static DESKTOP_HUD_CREATING: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn dock_hover_subclass(
     hwnd: HWND,
@@ -386,9 +389,269 @@ impl MainThreadDockRuntime {
             }
         }
 
+        self.sync_topbar_windows(app, input, &monitors, multi_monitor, panel_open);
         self.sync_panel_window(app, input, &monitors);
         self.sync_agent_center_window(app, input, &monitors);
         self.sync_layout_orbit_window(app, input, &monitors);
+        self.sync_desktop_hud_window(app, input, &monitors);
+    }
+
+    fn sync_desktop_hud_window(
+        &mut self,
+        app: &AppHandle,
+        input: &DockSyncInput,
+        monitors: &[MonitorInfo],
+    ) {
+        if !input.settings.show_desktop_hud {
+            if let Some(win) = app.get_webview_window("desktop-hud") {
+                if let Ok(hwnd) = win.hwnd() {
+                    self.configured_dwm_hwnds.remove(&(hwnd.0 as isize));
+                }
+                let _ = win.close();
+                self.last_geometries.remove("desktop-hud");
+            }
+            return;
+        }
+        let Some(monitor) = monitors.first() else {
+            return;
+        };
+        let hud_win = match app.get_webview_window("desktop-hud") {
+            Some(existing) => existing,
+            None => {
+                if DESKTOP_HUD_CREATING
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    let app_handle = app.clone();
+                    let mon = monitor.clone();
+                    std::thread::spawn(move || {
+                        let created = create_desktop_hud_window(&app_handle, &mon).is_some();
+                        let app_back = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            DESKTOP_HUD_CREATING.store(false, Ordering::SeqCst);
+                            if !created {
+                                return;
+                            }
+                            if let Some(st) = app_back
+                                .try_state::<std::sync::Arc<crate::commands::AppState>>()
+                            {
+                                st.sync_dock_window(&app_back);
+                            }
+                        });
+                    });
+                }
+                return;
+            }
+        };
+
+        self.ensure_dwm_clean(&hud_win);
+        let scale = monitor.scale_factor.max(1.0);
+        let phys_w = (336.0 * scale).round() as u32;
+        let phys_h = (324.0 * scale).round() as u32;
+        let target_x = monitor.work_x + monitor.work_width - phys_w as i32 - (24.0 * scale).round() as i32;
+        let top_pad = if input.settings.veliq_os_mode { 18.0 } else { 58.0 };
+        let target_y = monitor.work_y + (top_pad * scale).round() as i32;
+        let next_geom = (target_x, target_y, phys_w, phys_h);
+
+        if let Ok(raw) = hud_win.hwnd() {
+            let hwnd = HWND(raw.0 as *mut _);
+            if self.last_geometries.get("desktop-hud") != Some(&next_geom) {
+                set_webview_bounds_clean(
+                    &hud_win,
+                    raw.0 as isize,
+                    target_x,
+                    target_y,
+                    phys_w,
+                    phys_h,
+                );
+                self.last_geometries.insert("desktop-hud".to_string(), next_geom);
+            }
+            unsafe {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                let next_ex = (ex | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as i32)
+                    & !((WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0) as i32);
+                if next_ex != ex {
+                    let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex);
+                }
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_BOTTOM,
+                    target_x,
+                    target_y,
+                    phys_w as i32,
+                    phys_h as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+    }
+
+    fn close_topbar_windows(&mut self, app: &AppHandle, start_idx: usize) {
+        if start_idx == 0 {
+            if let Some(win) = app.get_webview_window("topbar") {
+                if let Ok(hwnd) = win.hwnd() {
+                    let hv = hwnd.0 as isize;
+                    self.taskbar.unregister_appbar_hwnd(hv);
+                    self.configured_dwm_hwnds.remove(&hv);
+                }
+                let _ = win.close();
+                self.last_geometries.remove("topbar");
+                self.geom_drift_retries.remove("topbar");
+            }
+        }
+        for idx in start_idx.max(1)..8 {
+            let label = format!("topbar-{idx}");
+            if let Some(win) = app.get_webview_window(&label) {
+                if let Ok(hwnd) = win.hwnd() {
+                    let hv = hwnd.0 as isize;
+                    self.taskbar.unregister_appbar_hwnd(hv);
+                    self.configured_dwm_hwnds.remove(&hv);
+                }
+                let _ = win.close();
+                self.last_geometries.remove(&label);
+                self.geom_drift_retries.remove(&label);
+            }
+        }
+    }
+
+    fn sync_topbar_windows(
+        &mut self,
+        app: &AppHandle,
+        input: &DockSyncInput,
+        monitors: &[MonitorInfo],
+        multi_monitor: bool,
+        panel_open: bool,
+    ) {
+        if !input.settings.show_top_bar || input.settings.position == "top" {
+            self.close_topbar_windows(app, 0);
+            return;
+        }
+
+        if multi_monitor {
+            if let Some(win) = app.get_webview_window("topbar") {
+                self.sync_single_topbar(&win, "topbar", &monitors[0], input, panel_open);
+            } else {
+                spawn_create_topbar_window(app, "topbar", &monitors[0], input);
+            }
+            for (idx, monitor) in monitors.iter().enumerate().skip(1) {
+                let label = format!("topbar-{idx}");
+                if let Some(win) = app.get_webview_window(&label) {
+                    self.sync_single_topbar(&win, &label, monitor, input, panel_open);
+                } else {
+                    spawn_create_topbar_window(app, &label, monitor, input);
+                }
+            }
+            self.close_topbar_windows(app, monitors.len());
+        } else {
+            self.close_topbar_windows(app, 1);
+            if let Some(monitor) = monitor_for_index(monitors, input.settings.monitor_index) {
+                if let Some(win) = app.get_webview_window("topbar") {
+                    self.sync_single_topbar(&win, "topbar", &monitor, input, panel_open);
+                } else {
+                    spawn_create_topbar_window(app, "topbar", &monitor, input);
+                }
+            }
+        }
+    }
+
+    fn sync_single_topbar(
+        &mut self,
+        window: &WebviewWindow,
+        label: &str,
+        monitor: &MonitorInfo,
+        input: &DockSyncInput,
+        panel_open: bool,
+    ) {
+        self.ensure_dwm_clean(window);
+        let fullscreen = if input.settings.hide_on_fullscreen && !panel_open {
+            is_fullscreen_window_on_monitor(monitor, input.exclude_pid)
+        } else {
+            false
+        };
+
+        if input.manually_hidden || fullscreen {
+            if let Ok(raw) = window.hwnd() {
+                self.taskbar.unregister_appbar_hwnd(raw.0 as isize);
+                unsafe {
+                    let _ = ShowWindow(HWND(raw.0 as *mut _), SW_HIDE);
+                }
+            }
+            if window.is_visible().unwrap_or(false) {
+                let _ = window.hide();
+            }
+            return;
+        }
+
+        let scale = monitor.scale_factor.max(1.0);
+        let (target_x, target_y, phys_width, phys_height) =
+            topbar_phys_geometry(input, monitor, label, scale);
+        let next_geom = (target_x, target_y, phys_width, phys_height);
+
+        if let Ok(hwnd) = window.hwnd() {
+            if input.settings.veliq_os_mode {
+                let reserve_px = (44.0 * scale).round() as i32;
+                self.taskbar
+                    .ensure_appbar_reserved(hwnd.0 as isize, monitor, reserve_px, "top");
+            } else {
+                self.taskbar.unregister_appbar_hwnd(hwnd.0 as isize);
+            }
+            let band_px = (4.0 * scale).round() as i32;
+            install_hover_hitband(hwnd.0 as isize, "top", band_px);
+            let mut cur_wr = RECT::default();
+            let actual_geom = unsafe {
+                if GetWindowRect(HWND(hwnd.0 as *mut _), &mut cur_wr).is_ok() {
+                    Some((
+                        cur_wr.left,
+                        cur_wr.top,
+                        (cur_wr.right - cur_wr.left).max(0) as u32,
+                        (cur_wr.bottom - cur_wr.top).max(0) as u32,
+                    ))
+                } else {
+                    None
+                }
+            };
+            let geom_drifted = actual_geom
+                .map(|a| {
+                    (a.0 - next_geom.0).abs() > 2
+                        || (a.1 - next_geom.1).abs() > 2
+                        || a.2.abs_diff(next_geom.2) > 2
+                        || a.3.abs_diff(next_geom.3) > 2
+                })
+                .unwrap_or(true);
+            if self.last_geometries.get(label) != Some(&next_geom) || geom_drifted {
+                set_webview_bounds_clean(
+                    window,
+                    hwnd.0 as isize,
+                    target_x,
+                    target_y,
+                    phys_width,
+                    phys_height,
+                );
+                self.last_geometries.insert(label.to_string(), next_geom);
+            }
+        }
+
+        if !window.is_visible().unwrap_or(false) {
+            if let Ok(raw) = window.hwnd() {
+                let hwnd = HWND(raw.0 as *mut _);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                    );
+                }
+            } else {
+                let _ = window.show();
+            }
+            self.ensure_dwm_clean(window);
+        }
     }
 
     fn close_extra_dock_windows(&mut self, app: &AppHandle, active_count: usize) {
@@ -641,19 +904,33 @@ impl MainThreadDockRuntime {
         let max_panel = (logical_screen - 32.0).max(360.0);
         let logical_screen_h = monitor.height as f64 / scale;
         let pos = input.settings.position.as_str();
-        let is_top = pos == "top";
-        let is_left = pos == "left";
-        let is_right = pos == "right";
-        let is_vertical = is_left || is_right;
         let source = if input.panel_state.source_label.is_empty() {
             "dock"
         } else {
             input.panel_state.source_label.as_str()
         };
-        let dock_bar_thickness = reported_bar_thickness_px(input, source, scale, is_vertical);
+        let from_topbar = source == "topbar" || source.starts_with("topbar-");
+        let is_top = pos == "top" || from_topbar;
+        let is_left = !from_topbar && pos == "left";
+        let is_right = !from_topbar && pos == "right";
+        let is_vertical = is_left || is_right;
+        let dock_bar_thickness = if from_topbar {
+            let topbar_h = input
+                .content_logical_heights
+                .get(source)
+                .copied()
+                .filter(|&h| (28..=72).contains(&h))
+                .map(|h| h as f64)
+                .unwrap_or(36.0);
+            ((topbar_h + 8.0) * scale).round() as i32
+        } else {
+            reported_bar_thickness_px(input, source, scale, is_vertical)
+        };
         let phys_margin = dock_phys_margin(input, scale);
-        let gap = if input.panel_state.kind == "app-preview" {
-            (2.0 * scale).round() as i32
+        let gap = if input.panel_state.kind == "app-preview"
+            || input.panel_state.kind == "app-tooltip"
+        {
+            (4.0 * scale).round() as i32
         } else {
             (10.0 * scale).round() as i32
         };
@@ -666,17 +943,23 @@ impl MainThreadDockRuntime {
         let is_settings = input.panel_state.kind == "settings";
         let is_centered_modal = matches!(
             input.panel_state.kind.as_str(),
-            "settings" | "command-palette" | "cheat-sheet"
+            "settings" | "command-palette" | "cheat-sheet" | "os-launcher" | "veliq-files"
         );
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (max_panel.min(860.0), max_panel_h.min(620.0)),
+            "os-launcher" => (max_panel.min(780.0), max_panel_h.min(560.0)),
+            "veliq-files" => (max_panel.min(980.0), max_panel_h.min(660.0)),
             "command-palette" => (max_panel.min(580.0), max_panel_h.min(460.0)),
             "cheat-sheet" => (max_panel.min(720.0), max_panel_h.min(470.0)),
+            "popover" if input.panel_state.popover_id.as_deref() == Some("os_themes") => {
+                (386.0, max_panel_h.min(520.0))
+            }
             "start" if input.panel_state.popover_id.as_deref() == Some("search") => {
                 (max_panel.min(540.0), 388.0)
             }
             "start" => (max_panel.min(700.0), max_panel_h.min(500.0)),
             "context" => (320.0, 400.0),
+            "app-tooltip" => (260.0, 44.0),
             "app-preview" => {
                 let count = input
                     .panel_state
@@ -693,11 +976,26 @@ impl MainThreadDockRuntime {
             "popover" if input.panel_state.popover_id.as_deref() == Some("notes") => {
                 (372.0, max_panel_h.min(480.0))
             }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("downloads") => {
+                (344.0, max_panel_h.min(436.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("clipboard") => {
+                (360.0, max_panel_h.min(472.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("workspaces") => {
+                (348.0, max_panel_h.min(458.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("system") => {
+                (372.0, max_panel_h.min(524.0))
+            }
             "popover" if input.panel_state.popover_id.as_deref() == Some("calendar") => {
-                (348.0, max_panel_h.min(448.0))
+                (352.0, max_panel_h.min(510.0))
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("controls") => {
-                (356.0, max_panel_h.min(504.0))
+                (356.0, max_panel_h.min(548.0))
+            }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("power") => {
+                (356.0, max_panel_h.min(492.0))
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("media") => {
                 (344.0, max_panel_h.min(316.0))
@@ -732,12 +1030,29 @@ impl MainThreadDockRuntime {
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
 
-        let is_hover_card = input.panel_state.kind == "app-preview"
+        let is_tooltip = input.panel_state.kind == "app-tooltip";
+        let is_hover_card = is_tooltip
+            || input.panel_state.kind == "app-preview"
             || (input.panel_state.kind == "popover"
                 && matches!(
                     input.panel_state.popover_id.as_deref(),
                     Some("sys_hover_cpu" | "sys_hover_ram")
                 ));
+        // Click-through ONLY for passive floating tooltips; interactive panels clear WS_EX_TRANSPARENT.
+        if let Ok(hwnd) = panel_win.hwnd() {
+            let raw = HWND(hwnd.0 as *mut _);
+            unsafe {
+                let cur_ex = GetWindowLongW(raw, GWL_EXSTYLE) as u32;
+                let desired_ex = if is_tooltip {
+                    cur_ex | WS_EX_TRANSPARENT.0
+                } else {
+                    cur_ex & !WS_EX_TRANSPARENT.0
+                };
+                if desired_ex != cur_ex {
+                    SetWindowLongW(raw, GWL_EXSTYLE, desired_ex as i32);
+                }
+            }
+        }
         let tray = input.panel_state.kind == "popover"
             && input.panel_state.popover_id.as_deref() == Some("calendar");
         let cursor_anchored = is_hover_card
@@ -951,19 +1266,21 @@ impl MainThreadDockRuntime {
         let scale = monitor.scale_factor.max(1.0);
         let mon_logical_w = (monitor.width as f64 / scale).floor();
         let mon_logical_h = (monitor.height as f64 / scale).floor();
-        let logical_w = 432.0f64.min((mon_logical_w - 28.0).max(340.0));
+        let logical_w = 448.0f64.min((mon_logical_w - 28.0).max(360.0));
+        let top_clearance = if input.settings.show_top_bar { 56.0 } else { 12.0 };
         let dock_clearance = if input.settings.auto_hide {
-            24.0
+            20.0
         } else {
             (input.settings.icon_size as f64 + 24.0).max(68.0)
                 + input.settings.bottom_margin as f64
-                + 24.0
+                + 20.0
         };
-        let logical_h = (mon_logical_h - dock_clearance - 20.0).clamp(380.0, 920.0);
+        let logical_h = (mon_logical_h - dock_clearance - top_clearance - 8.0).clamp(380.0, 920.0);
 
         let phys_w = (logical_w * scale).round() as u32;
         let phys_h = (logical_h * scale).round() as u32;
         let pad = (12.0 * scale).round() as i32;
+        let top_pad = (top_clearance * scale).round() as i32;
 
         let target_x = if input.settings.edge_panel_side == "left" {
             monitor.x + pad
@@ -973,7 +1290,7 @@ impl MainThreadDockRuntime {
         let target_y = if input.settings.position == "top" {
             (monitor.y + (dock_clearance * scale).round() as i32).min(monitor.y + monitor.height - phys_h as i32 - pad)
         } else {
-            monitor.y + pad
+            monitor.y + top_pad
         };
 
         let next_geom = (target_x, target_y, phys_w, phys_h);
@@ -1491,6 +1808,34 @@ fn create_panel_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<Webview
     }
 }
 
+fn create_desktop_hud_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<WebviewWindow> {
+    info!(x = monitor.x, y = monitor.y, "Creating desktop-hud Omarchy widget window");
+    match WebviewWindowBuilder::new(
+        app,
+        "desktop-hud",
+        WebviewUrl::App("index.html?panel=desktop-hud".into()),
+    )
+    .title("VELIQ OS HUD")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(false)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(false)
+    .visible(false)
+    .position(monitor.work_x as f64, monitor.work_y as f64)
+    .inner_size(336.0, 324.0)
+    .build()
+    {
+        Ok(w) => Some(w),
+        Err(err) => {
+            warn!(error = %err, "Failed to create desktop-hud window");
+            None
+        }
+    }
+}
+
 fn orbit_anchor_px(
     runtime: &MainThreadDockRuntime,
     input: &DockSyncInput,
@@ -1588,7 +1933,7 @@ fn create_agent_center_window(
     .focused(false)
     .visible(false)
     .position(monitor.x as f64, monitor.y as f64)
-    .inner_size(408.0, 680.0)
+    .inner_size(448.0, 680.0)
     .build()
     {
         Ok(w) => Some(w),
@@ -1644,11 +1989,14 @@ fn model_slot_count(input: &DockSyncInput) -> u32 {
 
 fn model_logical_width(input: &DockSyncInput) -> u32 {
     let icon = input.settings.icon_size;
-    let mut width = 44u32;
+    let mut width = 32u32;
     if input.settings.show_start_button {
-        width += icon + 28;
+        width += icon + 20;
     }
-    width += model_slot_count(input) * (icon + 18);
+    width += model_slot_count(input) * (icon + 14);
+    if input.settings.show_top_bar && input.settings.position != "top" {
+        return width + 24;
+    }
     for widget in &input.settings.enabled_widgets {
         width += match widget.as_str() {
             "agents" => 152,
@@ -1892,12 +2240,143 @@ fn reserved_height_px_for_dock(input: &DockSyncInput, _label: &str, scale: f64) 
     (bar_logical_thickness(input) * scale.max(1.0)).round() as i32
 }
 
+fn topbar_phys_geometry(
+    input: &DockSyncInput,
+    monitor: &MonitorInfo,
+    label: &str,
+    scale: f64,
+) -> (i32, i32, u32, u32) {
+    if input.settings.veliq_os_mode {
+        let margin_x = (6.0 * scale).round() as i32;
+        let top_margin = (4.0 * scale).round() as i32;
+        let phys_w = (monitor.width - margin_x * 2).max(320) as u32;
+        let phys_h = (36.0 * scale).round() as u32;
+        return (monitor.x + margin_x, monitor.y + top_margin, phys_w, phys_h);
+    }
+
+    let screen_w = (monitor.width as f64 / scale).floor().max(320.0);
+    let logical_w = input
+        .content_logical_widths
+        .get(label)
+        .copied()
+        .filter(|&w| w >= 180)
+        .map(|w| (w as f64).clamp(200.0, screen_w - 32.0))
+        .unwrap_or_else(|| 440.0_f64.min(screen_w - 32.0));
+    let logical_h = input
+        .content_logical_heights
+        .get(label)
+        .copied()
+        .filter(|&h| (28..=72).contains(&h))
+        .map(|h| h as f64 + 4.0)
+        .unwrap_or(42.0);
+    let phys_w = ((logical_w * scale).round() as u32).min(monitor.width.max(1) as u32);
+    let phys_h = ((logical_h * scale).round() as u32).min(monitor.height.max(1) as u32);
+    let top_margin = (8.0 * scale).round() as i32;
+    let max_x = monitor.x + (monitor.width - phys_w as i32).max(0);
+    let target_x = (monitor.x + (monitor.width - phys_w as i32) / 2).clamp(monitor.x, max_x);
+    let target_y = monitor.y + top_margin;
+    (target_x, target_y, phys_w, phys_h)
+}
+
+fn spawn_create_topbar_window(
+    app: &AppHandle,
+    label: &str,
+    monitor: &MonitorInfo,
+    input: &DockSyncInput,
+) {
+    let mut guard = CREATING_TOPBAR_WINDOWS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if !set.insert(label.to_string()) {
+        return;
+    }
+    drop(guard);
+
+    let app_handle = app.clone();
+    let label_owned = label.to_string();
+    let monitor_owned = monitor.clone();
+    let input_owned = input.clone();
+    std::thread::spawn(move || {
+        let created =
+            create_topbar_window(&app_handle, &label_owned, &monitor_owned, &input_owned).is_some();
+        let app_back = app_handle.clone();
+        let label_back = label_owned.clone();
+        let _ = app_handle.run_on_main_thread(move || {
+            let mut guard = CREATING_TOPBAR_WINDOWS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(set) = guard.as_mut() {
+                set.remove(&label_back);
+            }
+            drop(guard);
+            if created {
+                if let Some(st) =
+                    app_back.try_state::<std::sync::Arc<crate::commands::AppState>>()
+                {
+                    st.sync_dock_window(&app_back);
+                }
+            }
+        });
+    });
+}
+
+fn create_topbar_window(
+    app: &AppHandle,
+    label: &str,
+    monitor: &MonitorInfo,
+    input: &DockSyncInput,
+) -> Option<WebviewWindow> {
+    let scale = monitor.scale_factor.max(1.0);
+    let (init_x, init_y, init_phys_w, init_phys_h) =
+        topbar_phys_geometry(input, monitor, label, scale);
+    let init_logical_w = (init_phys_w as f64 / scale).max(200.0);
+    let init_logical_h = (init_phys_h as f64 / scale).max(36.0);
+    info!(
+        label,
+        init_x,
+        init_y,
+        init_logical_w,
+        init_logical_h,
+        scale,
+        "Creating topbar window"
+    );
+    match WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App("index.html?panel=topbar".into()),
+    )
+    .title("veliq")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(false)
+    .visible(false)
+    .position(init_x as f64, init_y as f64)
+    .inner_size(init_logical_w, init_logical_h)
+    .build()
+    {
+        Ok(win) => {
+            let _ = win.set_position(Position::Physical(PhysicalPosition::new(init_x, init_y)));
+            let _ = win.set_size(Size::Physical(PhysicalSize::new(init_phys_w, init_phys_h)));
+            Some(win)
+        }
+        Err(err) => {
+            warn!(label, error = %err, "Failed to create topbar window");
+            None
+        }
+    }
+}
+
 fn monitor_for_label(
     monitors: &[MonitorInfo],
     settings: &DockSettings,
     label: &str,
 ) -> MonitorInfo {
-    if let Some(rest) = label.strip_prefix("dock-") {
+    if let Some(rest) = label.strip_prefix("dock-").or_else(|| label.strip_prefix("topbar-")) {
         if let Ok(idx) = rest.parse::<usize>() {
             if let Some(m) = monitors.get(idx) {
                 return m.clone();
@@ -2049,7 +2528,29 @@ fn set_webview_bounds_clean_ex(
         }
     };
 
-    // 2) Sync WebView2 controller bounds to the exact final physical client rect.
+    // 2) Resize wry's direct child host HWND(s) to match the parent client rect so WebView2's
+    //    rendering is never clipped to the initial window creation width after growing.
+    unsafe {
+        if let Ok(mut child) = GetWindow(hwnd, GW_CHILD) {
+            while !child.0.is_null() {
+                let _ = SetWindowPos(
+                    child,
+                    HWND(std::ptr::null_mut()),
+                    0,
+                    0,
+                    cli_w,
+                    cli_h,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+                match GetWindow(child, GW_HWNDNEXT) {
+                    Ok(next) => child = next,
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
+    // 3) Sync WebView2 controller bounds to the exact final physical client rect.
     let _ = window.with_webview(move |wv| {
         // SAFETY: `wv.controller()` is valid on the main thread.
         unsafe {

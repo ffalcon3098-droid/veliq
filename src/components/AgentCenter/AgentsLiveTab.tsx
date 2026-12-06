@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Copy,
   ExternalLink,
   FolderGit2,
   FolderOpen,
@@ -15,7 +14,7 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
-  TerminalSquare,
+  Timer,
   Volume2,
   X,
 } from "lucide-react";
@@ -26,7 +25,6 @@ import type {
   AgentCenterSnapshot,
   AgentStatus,
   DockSettings,
-  PromptSnippet,
   ProviderHookStatus,
   WidgetTelemetrySnapshot,
 } from "../../types/dock";
@@ -80,14 +78,10 @@ function providerLabel(provider: string): string {
   }
 }
 
-function providerInitial(provider: string): string {
-  return providerLabel(provider).charAt(0).toUpperCase();
-}
-
 function statusLabel(status: AgentStatus): string {
   switch (status) {
     case "needs_approval":
-      return "Needs approval";
+      return "Approval";
     case "working":
       return "Working";
     case "done":
@@ -97,7 +91,7 @@ function statusLabel(status: AgentStatus): string {
     case "idle":
       return "Idle";
     default:
-      return "Disconnected";
+      return "Offline";
   }
 }
 
@@ -107,8 +101,6 @@ interface AgentsLiveTabProps {
   selectedProjectId: string;
   settings: DockSettings;
   telemetry: WidgetTelemetrySnapshot;
-  snippets: PromptSnippet[];
-  mcpConfigJson: string;
   vibeActive: boolean;
   vibePaused: boolean;
   vibeTotalSeconds: number;
@@ -120,6 +112,10 @@ interface AgentsLiveTabProps {
   vibeMinimizedCount: number;
   vibeDebrief: VibeDebrief | null;
   ageTick: number;
+  hooksOpen: boolean;
+  onToggleHooksOpen: () => void;
+  onInstallHook: (provider: string) => Promise<void> | void;
+  onUninstallHook: (provider: string) => Promise<void> | void;
   onDecideApproval: (id: string, approved: boolean) => void;
   onFocusWorkspace: (workspacePath: string | null | undefined, provider: string) => void;
   onDismissSession: (sessionId: string) => void;
@@ -134,7 +130,6 @@ interface AgentsLiveTabProps {
   onDismissVibeDebrief: () => void;
   onTriggerGitCheckpoint: (workspacePath: string, mode: "stash" | "commit") => void;
   onCopyText: (txt: string, label: string) => void;
-  onOpenConnectTab: () => void;
 }
 
 export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
@@ -143,8 +138,6 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
   selectedProjectId,
   settings,
   telemetry,
-  snippets,
-  mcpConfigJson,
   vibeActive,
   vibePaused,
   vibeTotalSeconds,
@@ -156,6 +149,10 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
   vibeMinimizedCount,
   vibeDebrief,
   ageTick: _ageTick,
+  hooksOpen,
+  onToggleHooksOpen,
+  onInstallHook,
+  onUninstallHook,
   onDecideApproval,
   onFocusWorkspace,
   onDismissSession,
@@ -170,10 +167,10 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
   onDismissVibeDebrief,
   onTriggerGitCheckpoint,
   onCopyText,
-  onOpenConnectTab,
 }) => {
   const [statusFilter, setStatusFilter] = useState<"all" | AgentStatus>("all");
   const [vibeExpanded, setVibeExpanded] = useState(false);
+  const [busyHook, setBusyHook] = useState<string | null>(null);
 
   const { sessions, analytics } = agentSnapshot;
   const pendingApprovals = agentSnapshot.pendingApprovals ?? [];
@@ -208,54 +205,53 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
     return projectSessions.filter((s) => s.status === statusFilter);
   }, [projectSessions, statusFilter]);
 
-  const hasUninstalledHooks = useMemo(
-    () => hookStatuses.some((h) => !h.installed),
+  const installedHookCount = useMemo(
+    () => hookStatuses.filter((h) => h.installed).length,
     [hookStatuses]
   );
 
   const showVibePanel = vibeActive || vibeExpanded || Boolean(vibeDebrief);
 
   return (
-    <div className="agent-edge-section">
-      {/* 1. Urgent Pending Approvals — Always First */}
+    <div className="q-agents-wrap">
+      {/* 1. Urgent Pending Approvals */}
       {pendingApprovals.map((apr) => (
-        <div key={apr.id} className="agent-session-card status-needs_approval">
-          <div className="agent-session-top">
-            <span className="agent-provider-name">
-              <ShieldAlert size={13} className="widget-accent-amber" />
-              {providerLabel(apr.provider)} · {apr.toolName}
-            </span>
-            <span className="agent-status-pill status-needs_approval">Needs You</span>
+        <div key={apr.id} className="q-card is-approval">
+          <div className="q-card-top">
+            <div className="q-provider-head">
+              <ShieldAlert size={13} className="q-tone-amber" />
+              <strong>{providerLabel(apr.provider)}</strong>
+              <span className="q-muted">· {apr.toolName}</span>
+            </div>
+            <span className="q-pill is-amber">Needs you</span>
           </div>
-          <div className="agent-session-task is-multiline">{apr.summary}</div>
+          <p className="q-task-text">{apr.summary}</p>
           {apr.canRemoteDecide ? (
-            <div className="agent-action-btns">
+            <div className="q-row-actions">
               <button
                 type="button"
-                className="settings-btn is-selected"
+                className="q-btn is-primary"
                 onClick={() => onDecideApproval(apr.id, true)}
               >
                 <Check size={11} /> Allow
               </button>
               <button
                 type="button"
-                className="settings-btn is-danger-subtle"
+                className="q-btn is-danger"
                 onClick={() => onDecideApproval(apr.id, false)}
               >
                 <X size={11} /> Deny
               </button>
             </div>
           ) : (
-            <span className="settings-hint">
-              Confirm directly in your IDE / terminal.
-            </span>
+            <span className="q-hint">Confirm directly in your IDE or terminal.</span>
           )}
         </div>
       ))}
 
-      {/* 2. Filter Bar (when > 1 session) */}
+      {/* 2. Status Filter Pills */}
       {projectSessions.length > 1 && (
-        <div className="agent-filter-row">
+        <div className="q-filter-strip">
           {(
             [
               ["all", "All", statusCounts.all],
@@ -267,134 +263,121 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
             <button
               key={id}
               type="button"
-              className={`agent-filter-chip ${statusFilter === id ? "is-selected" : ""}`}
+              className={`q-filter-pill ${statusFilter === id ? "is-active" : ""}`}
               onClick={() => setStatusFilter(id)}
             >
-              {label} <span>{count}</span>
+              <span>{label}</span>
+              <em>{count}</em>
             </button>
           ))}
         </div>
       )}
 
-      {/* 3. Live Agent Sessions — Immediately Above the Fold */}
+      {/* 3. Live Agent Sessions */}
       {filteredSessions.length === 0 ? (
-        <div className="agent-empty">
-          <Sparkles size={18} className="widget-accent-cyan" />
-          <span>Quiet workspace — ready for your AI agents.</span>
-          <span className="settings-hint">
-            Start Claude Code, Cursor, Codex, Gemini CLI, or Antigravity to track live sessions here.
-          </span>
-          {hasUninstalledHooks && (
-            <button
-              type="button"
-              className="settings-btn is-selected"
-              onClick={onOpenConnectTab}
-            >
-              <Plug size={11} /> Connect AI CLI Hooks
-            </button>
-          )}
+        <div className="q-empty-card">
+          <Sparkles size={16} className="q-muted" />
+          <strong>No active agent sessions</strong>
+          <p>
+            Start Claude Code, Cursor, Codex, Gemini CLI, or Antigravity to monitor live work and approve actions here.
+          </p>
         </div>
       ) : (
-        filteredSessions.map((s) => (
-          <div
-            key={s.id}
-            className={`agent-session-card status-${s.status} ${
-              s.status === "working" ? "is-working" : ""
-            }`}
-          >
-            <div className="agent-session-top">
-              <div className="agent-provider-row">
-                <span className={`agent-provider-orb provider-${s.provider.toLowerCase()}`}>
-                  {providerInitial(s.provider)}
-                </span>
-                <div className="agent-provider-meta">
-                  <span className="agent-provider-name">{providerLabel(s.provider)}</span>
-                  <span className="agent-project-sub">
-                    <FolderGit2 size={10} /> {s.projectName ?? "Workspace"}
-                  </span>
+        <div className="q-session-list">
+          {filteredSessions.map((s) => (
+            <div key={s.id} className={`q-card is-status-${s.status}`}>
+              <div className="q-card-top">
+                <div className="q-provider-head">
+                  <span className={`q-status-dot is-${s.status}`} aria-hidden="true" />
+                  <div className="q-provider-titles">
+                    <strong>{providerLabel(s.provider)}</strong>
+                    <span className="q-sub-meta">
+                      <FolderGit2 size={10} />
+                      {s.projectName ?? "Workspace"}
+                    </span>
+                  </div>
                 </div>
+                <span className={`q-pill is-${s.status}`}>
+                  {s.status === "needs_approval" && <ShieldAlert size={10} />}
+                  {s.status === "done" && <CheckCircle2 size={10} />}
+                  {s.status === "error" && <AlertCircle size={10} />}
+                  {statusLabel(s.status)}
+                </span>
               </div>
-              <span className={`agent-status-pill status-${s.status}`}>
-                {s.status === "needs_approval" && <ShieldAlert size={11} />}
-                {s.status === "done" && <CheckCircle2 size={11} />}
-                {s.status === "error" && <AlertCircle size={11} />}
-                {statusLabel(s.status)}
-              </span>
-            </div>
 
-            {s.currentTask && (
-              <div className="agent-session-task is-multiline" title={s.currentTask}>
-                {s.currentTask}
-              </div>
-            )}
+              {s.currentTask && (
+                <p className="q-task-text" title={s.currentTask}>
+                  {s.currentTask}
+                </p>
+              )}
 
-            <div className="agent-session-actions">
-              <span className="agent-confidence-tag">{formatAge(s.lastEventAt)} ago</span>
-              <div className="agent-action-btns">
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => onFocusWorkspace(s.workspacePath, s.provider)}
-                >
-                  <ExternalLink size={11} /> Open IDE
-                </button>
-                {s.workspacePath && (
+              <div className="q-card-foot">
+                <span className="q-age">{formatAge(s.lastEventAt)} ago</span>
+                <div className="q-row-actions">
                   <button
                     type="button"
-                    className="settings-icon-btn"
-                    title="Open Folder"
-                    onClick={() =>
-                      dockBridge
-                        .revealWorkspace(s.workspacePath!)
-                        .catch((err) =>
-                          onCopyText(
-                            "",
-                            err instanceof Error ? err.message : "Could not open folder"
-                          )
-                        )
-                    }
+                    className="q-btn"
+                    onClick={() => onFocusWorkspace(s.workspacePath, s.provider)}
                   >
-                    <FolderOpen size={12} />
+                    <ExternalLink size={11} /> Focus
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="settings-icon-btn"
-                  onClick={() => onDismissSession(s.id)}
-                  title="Dismiss"
-                >
-                  <X size={12} />
-                </button>
+                  {s.workspacePath && (
+                    <button
+                      type="button"
+                      className="q-icon-mini"
+                      title="Open Folder"
+                      onClick={() =>
+                        dockBridge
+                          .revealWorkspace(s.workspacePath!)
+                          .catch((err) =>
+                            onCopyText(
+                              "",
+                              err instanceof Error ? err.message : "Could not open folder"
+                            )
+                          )
+                      }
+                    >
+                      <FolderOpen size={12} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="q-icon-mini"
+                    onClick={() => onDismissSession(s.id)}
+                    title="Dismiss"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        ))
+          ))}
+        </div>
       )}
 
-      {/* 4. Sleek Collapsible Deep Vibe Strip */}
-      <div className={`vibe-hero-strip ${vibeActive ? "is-flowing" : "is-compact"}`}>
-        <div className="vibe-strip-top">
+      {/* 4. Collapsible Deep Vibe Focus */}
+      <section className={`q-card q-collapsible ${vibeActive ? "is-flowing" : ""}`}>
+        <div className="q-collapse-head">
           <button
             type="button"
-            className="vibe-compact-toggle"
+            className="q-collapse-trigger"
             onClick={() => setVibeExpanded((v) => !v)}
-            title="Expand or collapse Deep Vibe controls"
           >
-            <Sparkles size={13} className="widget-accent-amber" />
-            <span>
+            <Timer size={13} className={vibeActive ? "q-tone-emerald" : "q-muted"} />
+            <strong>
               {vibeActive
-                ? `${vibePaused ? "Paused" : "Flowing"} · ${formatClock(vibeSeconds)}`
+                ? `${vibePaused ? "Paused" : "Deep Vibe"} · ${formatClock(vibeSeconds)}`
                 : `Deep Vibe · ${settings.vibePresetMinutes}m`}
-            </span>
+            </strong>
             {showVibePanel ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
 
-          <div className="agent-action-btns">
+          <div className="q-row-actions">
             {vibeActive && (
               <>
                 <button
                   type="button"
-                  className="settings-btn"
+                  className="q-icon-mini"
                   onClick={onPauseResumeVibe}
                   title={vibePaused ? "Resume" : "Pause"}
                 >
@@ -402,7 +385,7 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
                 </button>
                 <button
                   type="button"
-                  className="settings-btn"
+                  className="q-btn"
                   onClick={() => onExtendVibeMinutes(5)}
                   title="Add 5m"
                 >
@@ -412,18 +395,18 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
             )}
             <button
               type="button"
-              className={`settings-btn ${vibeActive ? "is-danger-subtle" : "is-selected"}`}
+              className={`q-btn ${vibeActive ? "is-danger" : "is-primary"}`}
               onClick={() => onToggleDeepVibe(settings.vibePresetMinutes)}
             >
-              {vibeActive ? <Square size={10} /> : <Play size={11} />}
+              {vibeActive ? <Square size={9} /> : <Play size={10} />}
               <span>{vibeActive ? "Stop" : "Focus"}</span>
             </button>
           </div>
         </div>
 
         {showVibePanel && (
-          <>
-            <div className="vibe-progress-track" aria-hidden="true">
+          <div className="q-vibe-body">
+            <div className="q-vibe-track" aria-hidden="true">
               <span
                 style={{
                   width: `${
@@ -443,14 +426,14 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
               />
             </div>
 
-            <div className="vibe-strip-row">
-              <div className="agent-action-btns">
+            <div className="q-vibe-meta-row">
+              <div className="q-row-actions">
                 {[25, 50, 90].map((mins) => (
                   <button
                     key={mins}
                     type="button"
-                    className={`settings-btn ${
-                      settings.vibePresetMinutes === mins ? "is-selected" : ""
+                    className={`q-chip-btn ${
+                      settings.vibePresetMinutes === mins ? "is-active" : ""
                     }`}
                     onClick={() => onSelectVibePreset(mins)}
                   >
@@ -458,22 +441,21 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
                   </button>
                 ))}
               </div>
-              <span className="agent-confidence-tag">
-                You {formatDurationMinutes(analytics.userFocusSecondsToday)} · AI{" "}
-                {formatDurationMinutes(analytics.agentWorkSecondsToday)}
+              <span className="q-age">
+                Focus {formatDurationMinutes(analytics.userFocusSecondsToday)}
               </span>
             </div>
 
             <input
               type="text"
-              className="vibe-intention-input"
+              className="q-input"
               value={vibeIntention}
               onChange={(e) => onSetVibeIntention(e.target.value)}
-              placeholder="Focus goal (e.g. Ship Vibe Mixer 2.0)"
+              placeholder="Current focus goal..."
               maxLength={60}
             />
 
-            <div className="vibe-ambient-chips">
+            <div className="q-ambient-row">
               {(
                 [
                   ["lofi", "Lo-Fi"],
@@ -488,7 +470,7 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
                   <button
                     key={id}
                     type="button"
-                    className={`agent-proj-chip ${active ? "is-selected" : ""}`}
+                    className={`q-chip-btn ${active ? "is-active" : ""}`}
                     onClick={() => onToggleAmbientLayer(id)}
                   >
                     {label}
@@ -497,10 +479,10 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
               })}
               <button
                 type="button"
-                className={`agent-proj-chip ${
+                className={`q-chip-btn ${
                   ambientPreset === "off" &&
                   !Object.values(ambientMix).some((v) => typeof v === "number" && v > 0.01)
-                    ? "is-selected"
+                    ? "is-active"
                     : ""
                 }`}
                 onClick={() => onUpdateAmbient("off", ambientVolume)}
@@ -509,49 +491,47 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
               </button>
             </div>
 
-            <div className="vibe-volume-row">
-              <Volume2 size={12} />
+            <div className="q-vol-row">
+              <Volume2 size={12} className="q-muted" />
               <input
                 type="range"
                 min={0}
                 max={100}
                 value={Math.round(ambientVolume * 100)}
                 aria-label="Ambient volume"
-                className="vibe-volume-slider"
+                className="q-slider"
                 onChange={(e) =>
                   onUpdateAmbient(ambientPreset, Number(e.target.value) / 100)
                 }
               />
-              <span className="agent-confidence-tag">
-                {Math.round(ambientVolume * 100)}%
-              </span>
+              <span className="q-age">{Math.round(ambientVolume * 100)}%</span>
             </div>
 
             {vibeDebrief && !vibeActive && (
-              <div className="vibe-debrief-card">
-                <div className="vibe-debrief-head">
+              <div className="q-debrief">
+                <div className="q-card-top">
                   <strong>
-                    {vibeDebrief.completed ? "Sprint Complete" : "Sprint Wrapped"} ·{" "}
+                    {vibeDebrief.completed ? "Session complete" : "Session ended"} ·{" "}
                     {Math.max(1, Math.round(vibeDebrief.elapsedSeconds / 60))}m
                   </strong>
                   <button
                     type="button"
-                    className="settings-icon-btn"
+                    className="q-icon-mini"
                     onClick={onDismissVibeDebrief}
                     title="Dismiss"
                   >
                     <X size={11} />
                   </button>
                 </div>
-                <span className="agent-confidence-tag">
+                <span className="q-hint">
                   {vibeDebrief.intention ? `${vibeDebrief.intention} · ` : ""}
-                  {vibeDebrief.dirtyFiles} dirty file(s) · {vibeDebrief.agentsDone} done
+                  {vibeDebrief.dirtyFiles} modified · {vibeDebrief.agentsDone} done
                 </span>
-                <div className="vibe-debrief-actions">
+                <div className="q-row-actions">
                   {telemetry.git?.isGitRepo && (
                     <button
                       type="button"
-                      className="settings-btn is-selected"
+                      className="q-btn is-primary"
                       onClick={() =>
                         onTriggerGitCheckpoint(telemetry.git!.workspacePath, "commit")
                       }
@@ -562,7 +542,7 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
                   {vibeMinimizedCount > 0 && (
                     <button
                       type="button"
-                      className="settings-btn"
+                      className="q-btn"
                       onClick={onRestoreVibeDistractions}
                     >
                       Restore Apps ({vibeMinimizedCount})
@@ -571,42 +551,67 @@ export const AgentsLiveTab: React.FC<AgentsLiveTabProps> = React.memo(({
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
-      </div>
+      </section>
 
-      {/* 5. Quick Prompt Snippets */}
-      {snippets.length > 0 && (
-        <div className="agent-dev-card">
-          <div className="agent-session-top">
-            <span className="agent-provider-name">
-              <TerminalSquare size={12} className="widget-accent-purple" /> 1-Click Prompts
+      {/* 5. Collapsible AI CLI Hooks (replaces entire Link tab cleanly) */}
+      <section className="q-card q-collapsible">
+        <div className="q-collapse-head">
+          <button
+            type="button"
+            className="q-collapse-trigger"
+            onClick={onToggleHooksOpen}
+          >
+            <Plug size={12} className="q-muted" />
+            <strong>AI CLI Hooks</strong>
+            <span className="q-age">
+              {installedHookCount}/{hookStatuses.length} connected
             </span>
-            {mcpConfigJson && (
-              <button
-                type="button"
-                className="settings-btn"
-                onClick={() => onCopyText(mcpConfigJson, "Copied MCP JSON")}
-              >
-                <Copy size={11} /> MCP
-              </button>
-            )}
-          </div>
-          <div className="agent-project-chips">
-            {snippets.slice(0, 6).map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className="agent-proj-chip"
-                onClick={() => onCopyText(s.body, `Copied: ${s.title}`)}
-                title={s.body}
-              >
-                {s.title}
-              </button>
-            ))}
-          </div>
+            {hooksOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
         </div>
-      )}
+
+        {hooksOpen && (
+          <div className="q-hooks-list">
+            {hookStatuses.map((h) => (
+              <div key={h.provider} className="q-hook-row">
+                <div className="q-hook-info">
+                  <strong>{h.displayName}</strong>
+                  <span>{h.notes}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyHook === h.provider}
+                  className={`q-btn ${h.installed ? "is-danger" : "is-primary"}`}
+                  onClick={async () => {
+                    setBusyHook(h.provider);
+                    try {
+                      if (h.installed) await onUninstallHook(h.provider);
+                      else await onInstallHook(h.provider);
+                    } finally {
+                      setBusyHook(null);
+                    }
+                  }}
+                >
+                  {busyHook === h.provider
+                    ? "..."
+                    : h.installed
+                    ? "Disconnect"
+                    : "Connect"}
+                </button>
+              </div>
+            ))}
+            <div className="q-hook-row is-auto">
+              <div className="q-hook-info">
+                <strong>PicoCode &amp; PicoStudio</strong>
+                <span>Auto-connected over local VELIQ pipe</span>
+              </div>
+              <span className="q-pill is-done">Auto</span>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 });

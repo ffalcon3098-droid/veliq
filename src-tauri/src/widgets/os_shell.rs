@@ -1,0 +1,241 @@
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledAppEntry {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub category: String, // "dev" | "browser" | "media" | "system" | "app"
+}
+
+fn categorize_app(name: &str) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if n.contains("code")
+        || n.contains("cursor")
+        || n.contains("windsurf")
+        || n.contains("zed")
+        || n.contains("terminal")
+        || n.contains("powershell")
+        || n.contains("git")
+        || n.contains("docker")
+        || n.contains("postman")
+        || n.contains("studio")
+        || n.contains("intellij")
+        || n.contains("pycharm")
+        || n.contains("webstorm")
+        || n.contains("sublime")
+        || n.contains("wsl")
+        || n.contains("node")
+        || n.contains("python")
+        || n.contains("claude")
+    {
+        "dev"
+    } else if n.contains("chrome")
+        || n.contains("edge")
+        || n.contains("firefox")
+        || n.contains("brave")
+        || n.contains("arc")
+        || n.contains("opera")
+        || n.contains("zen")
+    {
+        "browser"
+    } else if n.contains("spotify")
+        || n.contains("vlc")
+        || n.contains("obs")
+        || n.contains("discord")
+        || n.contains("steam")
+        || n.contains("figma")
+        || n.contains("blender")
+        || n.contains("photoshop")
+    {
+        "media"
+    } else if n.contains("task manager")
+        || n.contains("settings")
+        || n.contains("control panel")
+        || n.contains("registry")
+        || n.contains("command prompt")
+        || n.contains("notepad")
+        || n.contains("calculator")
+    {
+        "system"
+    } else {
+        "app"
+    }
+}
+
+fn is_noise_shortcut(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("uninstall")
+        || n.contains("readme")
+        || n.contains("documentation")
+        || n.contains("manual")
+        || n.contains("help")
+        || n.contains("license")
+        || n.contains("website")
+        || n.contains("release notes")
+        || n.contains("kaldır")
+        || n.contains("kaldir")
+}
+
+fn scan_start_menu_dir(dir: &Path, depth: usize, seen: &mut HashSet<String>, out: &mut Vec<InstalledAppEntry>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            scan_start_menu_dir(&p, depth + 1, seen, out);
+            continue;
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != "lnk" && ext != "exe" && ext != "url" {
+            continue;
+        }
+        if ext == "url" {
+            continue;
+        }
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let name = stem.trim().to_string();
+        if name.is_empty() || is_noise_shortcut(&name) {
+            continue;
+        }
+        let key = name.to_ascii_lowercase();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        out.push(InstalledAppEntry {
+            id: key,
+            category: categorize_app(&name).to_string(),
+            name,
+            path: p.to_string_lossy().to_string(),
+        });
+    }
+}
+
+pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    // Essential Windows dev/system built-ins
+    let builtins = [
+        ("Windows Terminal", "wt.exe", "dev"),
+        ("PowerShell", "powershell.exe", "dev"),
+        ("Task Manager", "taskmgr.exe", "system"),
+        ("Windows Settings", "ms-settings:", "system"),
+        ("Calculator", "calc.exe", "system"),
+        ("Notepad", "notepad.exe", "app"),
+    ];
+    for (name, path, cat) in builtins {
+        let key = name.to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            out.push(InstalledAppEntry {
+                id: key,
+                name: name.to_string(),
+                path: path.to_string(),
+                category: cat.to_string(),
+            });
+        }
+    }
+
+    if let Ok(prog_data) = std::env::var("ProgramData") {
+        let common_start = PathBuf::from(prog_data)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_start_menu_dir(&common_start, 0, &mut seen, &mut out);
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let user_start = PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_start_menu_dir(&user_start, 0, &mut seen, &mut out);
+    }
+
+    out.sort_by(|a, b| {
+        let rank = |c: &str| match c {
+            "dev" => 0,
+            "browser" => 1,
+            "media" => 2,
+            "app" => 3,
+            _ => 4,
+        };
+        rank(&a.category)
+            .cmp(&rank(&b.category))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+
+    out
+}
+
+pub fn launch_installed_app(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("Empty launch path".into());
+        }
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Launch failed: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn run_power_action(action: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        match action {
+            "lock" => {
+                std::process::Command::new("rundll32.exe")
+                    .args(["user32.dll,LockWorkStation"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("Lock failed: {e}"))?;
+            }
+            "sleep" => {
+                std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("Sleep failed: {e}"))?;
+            }
+            "restart" => {
+                std::process::Command::new("shutdown.exe")
+                    .args(["/r", "/t", "2"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("Restart failed: {e}"))?;
+            }
+            "shutdown" => {
+                std::process::Command::new("shutdown.exe")
+                    .args(["/s", "/t", "2"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("Shutdown failed: {e}"))?;
+            }
+            _ => return Err(format!("Unknown power action: {action}")),
+        }
+    }
+    Ok(())
+}

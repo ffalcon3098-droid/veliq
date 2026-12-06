@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the dock window",
-  "windows": ["dock", "dock-*", "dock-panel", "agent-center", "layout-orbit"],
+  "windows": ["dock", "dock-*", "topbar", "topbar-*", "dock-panel", "agent-center", "layout-orbit", "desktop-hud", "veliq-files"],
   "permissions": [
     "core:default",
     "core:event:default",
@@ -11,6 +11,9 @@
     "core:window:allow-set-position",
     "core:window:allow-show",
     "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
     "core:window:allow-set-always-on-top",
     "core:window:allow-start-dragging",
     "updater:default",

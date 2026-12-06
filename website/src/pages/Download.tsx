@@ -36,13 +36,13 @@ export function Download() {
           for <span>Windows.</span>
         </h1>
         <p>
-          Version {DOWNLOAD_ARTIFACTS.version} ({DOWNLOAD_ARTIFACTS.edition}) is ready for Windows 10 &amp; 11 (x64). Includes 4 dock architectures, 3-zone Edit Dock, orbital Macro Ring, persistent Pico AI chat, 7 AI Connect providers, 15 widgets, centered 5-tab Settings, and LAN Companion.
+          VELIQ · {DOWNLOAD_ARTIFACTS.edition} (v{DOWNLOAD_ARTIFACTS.version}) is ready for Windows 10 &amp; 11 (x64). Includes the Centered Floating Top Bar, Pure Bottom App Dock, Live Workspaces &amp; Virtual Desktops, Dynamic CPU/RAM/GPU Activity Monitor, Spotlight (Alt+Space), Full Calendar &amp; Notes, Downloads Stack, and inline AI Agent approvals.
         </p>
 
         <div className="release-card">
           <div className="release-top">
             <span className="beta-pill is-live">
-              <i /> v{DOWNLOAD_ARTIFACTS.version} · READY FOR WINDOWS
+              <i /> {DOWNLOAD_ARTIFACTS.edition.toUpperCase()} · v{DOWNLOAD_ARTIFACTS.version}
             </span>
             <div className="release-top-right">
               <LiveDownloadCounter variant="pill" />

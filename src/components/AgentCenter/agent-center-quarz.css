@@ -1,0 +1,1834 @@
+/* ============================================================================
+   VELIQ · Quarz v4 — Agent Center & Pico AI Luxury Monochrome Obsidian System
+   Zero horizontal clipping · Borderless editorial chat · Unified 3-tab shell
+   ============================================================================ */
+
+.agent-edge-shell.is-quarz,
+.agent-edge-shell.is-quarz * {
+  box-sizing: border-box;
+}
+
+.agent-edge-shell.is-quarz {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(16, 17, 21, 0.97) 0%, rgba(11, 12, 15, 0.99) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 50px rgba(0, 0, 0, 0.58) !important;
+  color: #eceef2 !important;
+  font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  backdrop-filter: none !important;
+}
+
+/* --- Minimal 34px Window Header ------------------------------------------- */
+.q-ac-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  flex-shrink: 0;
+  cursor: grab;
+  user-select: none;
+  min-width: 0;
+}
+
+.q-ac-header:active {
+  cursor: grabbing;
+}
+
+.q-ac-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.q-ac-grip {
+  color: rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+}
+
+.q-ac-wordmark {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #f4f5f7;
+}
+
+.q-ac-sep {
+  color: rgba(255, 255, 255, 0.24);
+  font-size: 12px;
+}
+
+.q-ac-edition {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.48);
+  letter-spacing: 0.01em;
+}
+
+.q-ac-win-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.q-ac-icon-btn,
+.q-icon-mini {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.q-ac-icon-btn:hover,
+.q-icon-mini:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f4f5f7;
+}
+
+.q-ac-icon-btn.is-on,
+.q-icon-mini.is-active {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+/* --- Clean 3-Tab Segmented Bar -------------------------------------------- */
+.q-ac-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.q-ac-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.q-ac-tab:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.q-ac-tab.is-active {
+  background: rgba(255, 255, 255, 0.095);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.q-ac-badge {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.q-ac-badge.is-amber {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.q-ac-toast {
+  font-size: 11px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e4e7ed;
+  flex-shrink: 0;
+}
+
+.q-ac-project-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.q-ac-proj-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.q-ac-proj-pill.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.q-ac-main {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.q-ac-main.is-full-pane {
+  overflow: hidden;
+}
+
+.q-ac-pico-host {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   PICO AI — QUARZ v4 EDITORIAL COPILOT
+   ============================================================================ */
+
+.pico-q-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  gap: 8px;
+}
+
+.pico-q-dropzone {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: 12px;
+  background: rgba(12, 13, 17, 0.92);
+  border: 1.5px dashed rgba(255, 255, 255, 0.32);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #f4f5f7;
+  pointer-events: none;
+}
+
+.pico-q-dropzone strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pico-q-dropzone span {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* --- Unified Single-Row 34px Toolbar -------------------------------------- */
+.pico-q-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 34px;
+  flex-shrink: 0;
+  min-width: 0;
+  width: 100%;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pico-q-tb-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.pico-q-tb-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pico-q-mode-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.pico-q-thread-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: #eceef2;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.pico-q-thread-btn:hover,
+.pico-q-thread-btn.is-open {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.pico-q-thread-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.pico-q-thread-num {
+  font-style: normal;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.45);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pico-q-pin {
+  color: rgba(255, 255, 255, 0.6);
+  flex-shrink: 0;
+}
+
+.pico-q-chev {
+  color: rgba(255, 255, 255, 0.42);
+  flex-shrink: 0;
+}
+
+.pico-q-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.pico-q-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pico-q-seg-btn em {
+  font-style: normal;
+  font-size: 9.5px;
+  opacity: 0.7;
+}
+
+.pico-q-seg-btn.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.pico-q-engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pico-q-engine-pill:hover,
+.pico-q-engine-pill.is-active {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.pico-q-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.pico-q-status-dot.is-on {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.45);
+}
+
+.pico-q-more-wrap,
+.pico-q-ctx-wrap {
+  position: relative;
+}
+
+.pico-q-popover-menu {
+  position: absolute;
+  z-index: 35;
+  min-width: 168px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #17191f;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pico-q-popover-menu.is-right {
+  top: calc(100% + 5px);
+  right: 0;
+}
+
+.pico-q-popover-menu.is-up {
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.pico-q-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pico-q-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.pico-q-menu-item.is-on {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.pico-q-menu-item.is-danger {
+  color: #f87171;
+}
+
+.pico-q-menu-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.pico-q-check {
+  margin-left: auto;
+  color: #34d399;
+}
+
+.pico-q-menu-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.07);
+  margin: 3px 4px;
+}
+
+/* --- Chat Container & Collapsible History Drawer -------------------------- */
+.pico-q-chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.pico-q-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  padding: 8px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.pico-q-history-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.pico-q-history-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #f2f4f8;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.pico-q-clear-x {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+}
+
+.pico-q-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.pico-q-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.pico-q-history-row:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.pico-q-history-row.is-active {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.pico-q-history-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pico-q-history-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pico-q-history-top strong {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: #eef0f4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-history-time {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.36);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.pico-q-history-prev {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.44);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-rename {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.pico-q-history-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* --- Borderless Editorial Message Stream ---------------------------------- */
+.pico-q-stream {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 2px 10px;
+}
+
+.pico-q-empty {
+  margin: auto 0;
+  padding: 18px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.pico-q-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f4f5f7;
+}
+
+.pico-q-empty h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+  color: #f4f5f7;
+}
+
+.pico-q-empty p {
+  margin: 0;
+  max-width: 310px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.pico-q-empty code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 10.5px;
+}
+
+.pico-q-starters {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.pico-q-starter {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.028);
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.pico-q-starter:hover {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+.pico-q-starter span {
+  font-size: 12px;
+  font-weight: 550;
+  color: #eceef2;
+}
+
+.pico-q-starter small {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+
+.pico-q-recents {
+  width: 100%;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.pico-q-recents-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.42);
+  padding: 0 2px;
+}
+
+.pico-q-recents-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pico-q-recents-head button {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.pico-q-recent-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  text-align: left;
+}
+
+.pico-q-recent-row:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.pico-q-recent-row > div {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pico-q-recent-row strong {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: #e4e7ed;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-recent-row span {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.42);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-recent-row small {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.34);
+  flex-shrink: 0;
+}
+
+/* --- Messages (ZERO right-edge clipping!) --------------------------------- */
+.pico-q-msg {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pico-q-msg.is-user {
+  justify-content: flex-end;
+}
+
+.pico-q-user-pill {
+  max-width: 82%;
+  min-width: 0;
+  padding: 9px 12px 7px;
+  border-radius: 14px 14px 4px 14px;
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #f4f5f7;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pico-q-user-text {
+  font-size: 12.8px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+}
+
+.pico-q-user-meta {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.4);
+  min-width: 0;
+}
+
+.pico-q-ctx-tag {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+/* Borderless AI Response */
+.pico-q-ai-body {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pico-q-prose {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: #e4e7ee;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pico-q-prose p {
+  margin: 0 0 8px;
+}
+
+.pico-q-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.pico-q-prose strong {
+  color: #ffffff;
+  font-weight: 620;
+}
+
+.pico-q-prose ul,
+.pico-q-prose ol {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.pico-q-prose li {
+  margin-bottom: 3px;
+}
+
+.pico-q-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pico-q-prose code {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.pico-q-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.56);
+  padding: 4px 0;
+}
+
+.pico-q-interrupted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.pico-q-ai-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.pico-q-time {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.pico-q-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.25;
+  transition: opacity 150ms ease;
+}
+
+.pico-q-msg.is-assistant:hover .pico-q-actions,
+.pico-q-msg.is-assistant.is-latest .pico-q-actions {
+  opacity: 1;
+}
+
+.pico-q-act {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.pico-q-act:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.pico-q-act.is-on {
+  color: #ffffff;
+}
+
+.pico-q-act.is-danger:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
+.pico-q-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  display: inline-block;
+  animation: q-pulse 1.3s ease-in-out infinite;
+}
+
+.pico-q-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.72);
+  vertical-align: -2px;
+  animation: q-pulse 0.9s steps(2, start) infinite;
+}
+
+@keyframes q-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+/* --- Custom 34px Quarz Audio Pill (Replaces native <audio controls>) ------ */
+.pico-q-audio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.pico-q-audio-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: #f4f5f7;
+  color: #0d0e11;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.pico-q-audio-ico {
+  color: rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.pico-q-audio-track {
+  flex: 1;
+  min-width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.pico-q-audio-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #f4f5f7;
+  transition: width 120ms linear;
+}
+
+.pico-q-audio-time {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.56);
+  flex-shrink: 0;
+}
+
+.pico-q-audio-speed {
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pico-q-audio-close {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.pico-q-audio-close:hover {
+  color: #ffffff;
+}
+
+/* --- Unified Raycast/Cursor-Style Composer -------------------------------- */
+.pico-q-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px 8px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+  min-width: 0;
+  width: 100%;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.pico-q-composer:focus-within {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.052);
+}
+
+.pico-q-suggest {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 35;
+  padding: 4px;
+  border-radius: 11px;
+  background: #17191f;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pico-q-suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #eceef2;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.pico-q-suggest-item:hover,
+.pico-q-suggest-item.is-on {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pico-q-suggest-item code {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.pico-q-suggest-item strong {
+  font-weight: 550;
+  flex-shrink: 0;
+}
+
+.pico-q-suggest-item span {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.42);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pico-q-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #eceef2;
+  font-size: 10.5px;
+}
+
+.pico-q-chip-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pico-q-chip em {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: #34d399;
+}
+
+.pico-q-chip button {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+}
+
+.pico-q-chip button:hover {
+  color: #ffffff;
+}
+
+.pico-q-input {
+  width: 100%;
+  min-width: 0;
+  max-height: 120px;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: #f4f5f7;
+  font-family: inherit;
+  font-size: 12.8px;
+  line-height: 1.48;
+  outline: none;
+  padding: 0 2px;
+}
+
+.pico-q-input::placeholder {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.pico-q-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.pico-q-composer-left,
+.pico-q-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pico-q-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pico-q-tool-btn:hover,
+.pico-q-tool-btn.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.pico-q-tool-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.pico-q-tool-icon:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.pico-q-tool-icon.is-recording {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #f87171;
+}
+
+.pico-q-send {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: #f4f5f7;
+  color: #0c0d10;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: opacity 140ms ease, transform 120ms ease;
+}
+
+.pico-q-send:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.pico-q-send:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.pico-q-send.is-stop {
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.pico-q-drawer-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.pico-q-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.48);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.pico-q-job {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+}
+
+.pico-q-feedback {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+   AGENTS TAB — QUARZ v4 MONOCHROME CARDS + CLI HOOKS
+   ============================================================================ */
+
+.q-agents-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding-bottom: 6px;
+}
+
+.q-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  min-width: 0;
+  width: 100%;
+}
+
+.q-card.is-approval {
+  border-color: rgba(245, 158, 11, 0.34);
+  background: rgba(245, 158, 11, 0.055);
+}
+
+.q-card.is-flowing {
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.q-card-top,
+.q-card-foot,
+.q-collapse-head,
+.q-vibe-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.q-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.q-provider-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.q-provider-titles strong,
+.q-provider-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f4f5f7;
+}
+
+.q-sub-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.q-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.3);
+  flex-shrink: 0;
+}
+
+.q-status-dot.is-working {
+  background: #ffffff;
+  box-shadow: 0 0 7px rgba(255, 255, 255, 0.55);
+  animation: q-pulse 1.5s ease-in-out infinite;
+}
+
+.q-status-dot.is-needs_approval,
+.q-status-dot.is-waiting {
+  background: #f59e0b;
+}
+
+.q-status-dot.is-done {
+  background: #34d399;
+}
+
+.q-status-dot.is-error {
+  background: #ef4444;
+}
+
+.q-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
+}
+
+.q-pill.is-amber,
+.q-pill.is-needs_approval {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.q-pill.is-done {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.q-pill.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.q-pill.is-working {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.q-task-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: rgba(255, 255, 255, 0.76);
+  overflow-wrap: anywhere;
+}
+
+.q-age,
+.q-muted,
+.q-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.44);
+}
+
+.q-tone-amber {
+  color: #f59e0b;
+}
+
+.q-tone-emerald {
+  color: #34d399;
+}
+
+.q-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.q-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #eceef2;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.q-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+
+.q-btn.is-primary {
+  background: #f4f5f7;
+  border-color: #f4f5f7;
+  color: #0c0d10;
+}
+
+.q-btn.is-primary:hover {
+  background: #ffffff;
+}
+
+.q-btn.is-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.q-btn.is-danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+.q-filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.q-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.q-filter-pill em {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.q-filter-pill.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.q-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.q-empty-card {
+  padding: 24px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.q-empty-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #eceef2;
+}
+
+.q-empty-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.44);
+  max-width: 300px;
+}
+
+.q-collapse-trigger {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: #eceef2;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
+.q-collapse-trigger strong {
+  font-weight: 600;
+}
+
+.q-vibe-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.q-vibe-track {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.q-vibe-track span {
+  display: block;
+  height: 100%;
+  background: #f4f5f7;
+  transition: width 300ms linear;
+}
+
+.q-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.3);
+  color: #f4f5f7;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.q-input:focus {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.q-ambient-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.q-chip-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.q-chip-btn.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.q-vol-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.q-slider {
+  flex: 1;
+  accent-color: #f4f5f7;
+  height: 3px;
+}
+
+.q-debrief {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.q-hooks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.q-hook-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.q-hook-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.q-hook-info strong {
+  font-size: 11.8px;
+  font-weight: 550;
+  color: #eceef2;
+}
+
+.q-hook-info span {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.42);
+  line-height: 1.35;
+}

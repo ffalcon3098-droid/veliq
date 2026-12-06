@@ -222,6 +222,8 @@ pub struct DockSettings {
     #[serde(default = "default_true")]
     pub show_start_button: bool,
     #[serde(default = "default_true")]
+    pub show_top_bar: bool,
+    #[serde(default = "default_true")]
     pub show_on_all_monitors: bool,
     #[serde(default = "default_true")]
     pub reserve_workspace: bool,
@@ -295,6 +297,30 @@ pub struct DockSettings {
     pub watched_game_exes: Vec<String>,
     #[serde(default)]
     pub clips_folder: String,
+    #[serde(default)]
+    pub sync_windows_accent: bool,
+    #[serde(default)]
+    pub sync_wallpaper_theme: bool,
+    #[serde(default)]
+    pub sync_terminal_theme: bool,
+    #[serde(default)]
+    pub sync_editor_theme: bool,
+    #[serde(default)]
+    pub sync_windhawk_bridge: bool,
+    #[serde(default)]
+    pub auto_sync_global_theme: bool,
+    #[serde(default)]
+    pub active_community_theme: Option<String>,
+    #[serde(default = "default_true")]
+    pub global_tiling_hotkeys: bool,
+    #[serde(default)]
+    pub show_desktop_hud: bool,
+    #[serde(default)]
+    pub veliq_os_mode: bool,
+    #[serde(default)]
+    pub intercept_win_key: bool,
+    #[serde(default)]
+    pub intercept_win_e: bool,
 }
 
 fn default_companion_port() -> u16 {
@@ -316,11 +342,12 @@ fn default_weather_city() -> String {
 fn default_enabled_widgets() -> Vec<String> {
     vec![
         "agents".to_string(),
-        "pico_ai".to_string(),
         "media".to_string(),
         "system".to_string(),
         "controls".to_string(),
         "notes".to_string(),
+        "weather".to_string(),
+        "vibe".to_string(),
     ]
 }
 
@@ -366,6 +393,7 @@ impl Default for DockSettings {
             position: default_position(),
             layout_style: default_layout_style(),
             show_start_button: true,
+            show_top_bar: true,
             show_on_all_monitors: true,
             reserve_workspace: true,
             theme: default_theme(),
@@ -403,6 +431,18 @@ impl Default for DockSettings {
             auto_game_kit_switch: false,
             watched_game_exes: Vec::new(),
             clips_folder: String::new(),
+            sync_windows_accent: false,
+            sync_wallpaper_theme: false,
+            sync_terminal_theme: false,
+            sync_editor_theme: false,
+            sync_windhawk_bridge: false,
+            auto_sync_global_theme: false,
+            active_community_theme: None,
+            global_tiling_hotkeys: true,
+            show_desktop_hud: false,
+            veliq_os_mode: false,
+            intercept_win_key: false,
+            intercept_win_e: false,
         }
     }
 }
@@ -414,7 +454,14 @@ impl DockSettings {
         self.bottom_margin = self.bottom_margin.clamp(0, 80);
         if !matches!(
             self.theme.as_str(),
-            "pastel-chalk"
+            "pixel-arcade"
+                | "dot-matrix"
+                | "nixie-tube"
+                | "pastel-cloud"
+                | "paper-craft"
+                | "liquid-prism"
+                | "mecha-hud"
+                | "pastel-chalk"
                 | "pixel-bit"
                 | "split-islands"
                 | "monolith-hud"

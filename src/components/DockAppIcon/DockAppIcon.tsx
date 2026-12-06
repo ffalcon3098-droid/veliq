@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AppWindow } from "lucide-react";
+import { dockBridge } from "../../bridge/dockBridge";
 import type { AgentSession, AppGroup } from "../../types/dock";
 import { DockTooltip } from "../DockTooltip/DockTooltip";
 
@@ -10,6 +11,7 @@ interface DockAppIconProps {
   iconSize: number;
   hoverScale: number;
   isDragging?: boolean;
+  isFileDropTarget?: boolean;
   draggedApp?: AppGroup | null;
   dropIntent?: AppDropIntent | null;
   livePort?: number | null;
@@ -46,6 +48,7 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
   iconSize,
   hoverScale,
   isDragging = false,
+  isFileDropTarget = false,
   draggedApp = null,
   dropIntent = null,
   livePort = null,
@@ -58,9 +61,18 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
   onPointerStart,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [bouncing, setBouncing] = useState(false);
   useEffect(() => {
     setImgError(false);
   }, [group.iconDataUrl]);
+
+  const triggerBounce = () => {
+    setBouncing(false);
+    window.requestAnimationFrame(() => {
+      setBouncing(true);
+      window.setTimeout(() => setBouncing(false), 480);
+    });
+  };
 
   const isRunning = group.windows.length > 0;
   const windowCount = group.windows.length;
@@ -85,6 +97,8 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
     <div
       ref={registerRef}
       className={`dock-item-wrap ${isDragging ? "is-dragging" : ""} ${
+        isFileDropTarget ? "is-file-drop-target" : ""
+      } ${
         dropIntent === "before" ? "is-drop-before" : ""
       } ${dropIntent === "after" ? "is-drop-after" : ""} ${
         isMergePreview ? "is-drop-merge" : ""
@@ -94,7 +108,7 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
         type="button"
         className={`dock-item ${group.isActive ? "is-active" : ""} ${
           isRunning ? "is-running" : "is-pinned-idle"
-        } ${agentStatus ? "has-agent-dot" : ""} ${vibeDimmed ? "is-vibe-dimmed" : ""}`}
+        } ${bouncing ? "is-launching" : ""} ${agentStatus ? "has-agent-dot" : ""} ${vibeDimmed ? "is-vibe-dimmed" : ""}`}
         style={{
           width: `${slotSize}px`,
           height: `${slotSize}px`,
@@ -102,7 +116,26 @@ export const DockAppIcon: React.FC<DockAppIconProps> = React.memo(({
         onPointerDown={(e) => onPointerStart?.(e, group)}
         onMouseEnter={() => onHover(group.appKey)}
         onMouseLeave={() => onHover(null)}
-        onClick={() => onActivate(group)}
+        onClick={(e) => {
+          if (e.shiftKey && group.exePath) {
+            e.preventDefault();
+            triggerBounce();
+            void dockBridge.launchApp(group.exePath);
+            return;
+          }
+          if (!isRunning) {
+            triggerBounce();
+          }
+          onActivate(group);
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1 && group.exePath) {
+            e.preventDefault();
+            e.stopPropagation();
+            triggerBounce();
+            void dockBridge.launchApp(group.exePath);
+          }
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();

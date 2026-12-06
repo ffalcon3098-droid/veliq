@@ -17,6 +17,7 @@ import { INTEGRATION_LOGOS, SHOWCASE_TABS } from '../data/productData';
 import { ApprovalRibbonDemo } from '../components/ApprovalRibbonDemo';
 import { ArchitectureShowcase } from '../components/ArchitectureShowcase';
 import { BentoWidgets } from '../components/BentoWidgets';
+import { DualSurfaceHeroPreview } from '../components/DualSurfaceHeroPreview';
 import { Shell, SkyTopbar } from '../components/LayoutShell';
 import { LiveDownloadCounter } from '../components/LiveDownloadCounter';
 import { ScrollReveal } from '../components/ScrollReveal';
@@ -45,7 +46,7 @@ export function Home() {
               <i style={{ background: '#b38961' }} />
             </span>
             <span className="sky-proof-sep" aria-hidden="true" />
-            <span>v0.3.7 · Free &amp; Local-First for Windows 10 &amp; 11</span>
+            <span>Quarz v4.5 (0.4.5) · Free &amp; Local-First for Windows 10 &amp; 11</span>
             <span className="sky-proof-sep" aria-hidden="true" />
             <LiveDownloadCounter variant="inline" suffix=" users" />
           </div>
@@ -53,13 +54,13 @@ export function Home() {
         </div>
 
         <h1>
-          Your Windows Dock &amp;
+          Calm Dual-Surface
           <br />
-          Local AI <span>Command Center</span>
+          Desktop <span>for Windows</span>
         </h1>
 
         <p className="sky-masthead-sub">
-          Replace the default taskbar with a fast native dock. Chat with local LLMs in Pico AI, approve tool calls from 7 coding agents inline, and run 15 developer widgets—100% free with zero cloud account.
+          A floating centered Top Bar for Workspaces, live CPU/RAM/GPU telemetry, Calendar, Notes, Spotlight &amp; AI Agents—paired with a pure macOS-grade App Dock below. Free, native, and 100% local-first.
         </p>
 
         <div className="sky-masthead-actions">
@@ -67,20 +68,20 @@ export function Home() {
             Download Free for Windows <ArrowRight size={15} aria-hidden="true" />
           </SiteLink>
           <a href="#workspace-showcase" className="sky-ghost-link">
-            Try interactive dock <ArrowUpRight size={14} aria-hidden="true" />
+            Explore Dual-Surface UX <ArrowUpRight size={14} aria-hidden="true" />
           </a>
         </div>
 
         <div className="hero-trust-strip">
           <LiveDownloadCounter variant="hero" suffix="users on Windows" />
           <span>
-            <CheckCircle2 size={13} aria-hidden="true" /> 10.4 MB installer
+            <CheckCircle2 size={13} aria-hidden="true" /> 10.4 MB native Rust/Tauri
+          </span>
+          <span>
+            <CheckCircle2 size={13} aria-hidden="true" /> Zero-latency fullscreen hide
           </span>
           <span>
             <CheckCircle2 size={13} aria-hidden="true" /> No login or subscription
-          </span>
-          <span>
-            <CheckCircle2 size={13} aria-hidden="true" /> Crash-safe taskbar recovery
           </span>
         </div>
 
@@ -91,20 +92,13 @@ export function Home() {
               <i />
               <i />
             </div>
-            <span>VELIQ v0.3.7 · Native Windows AppBar Dock + Agent Center</span>
+            <span>VELIQ · Centered Floating Top Bar + Pure App Dock</span>
             <a href="#workspace-showcase" className="hero-stage-try">
-              Interactive demo <ArrowUpRight size={12} aria-hidden="true" />
+              Click top bar pills to preview <ArrowUpRight size={12} aria-hidden="true" />
             </a>
           </div>
           <div className="hero-product-media">
-            <img
-              src="/veliq-dock-capture.png"
-              alt="VELIQ native Windows dock with live developer widgets, AI approval ribbon, and Agent Center"
-              width="1200"
-              height="630"
-              decoding="async"
-              {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>)}
-            />
+            <DualSurfaceHeroPreview />
           </div>
         </div>
       </section>

@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
+  Camera,
+  ClipboardList,
+  Coffee,
+  Columns2,
   Command,
   Cpu,
   FileText,
   Flame,
+  FolderOpen,
   Keyboard,
   LayoutGrid,
+  Moon,
   Palette,
   Power,
   Search,
@@ -21,10 +27,94 @@ import {
   applyThemePresetToSettings,
   detectActiveThemePreset,
 } from "../../themes/themePresets";
-import type { DockSettings, WorkLayout } from "../../types/dock";
+import type { AppGroup, DockSettings, WorkLayout } from "../../types/dock";
+
+function evaluateSafeMath(expr: string): string | null {
+  const cleaned = expr.trim().replace(/,/g, ".");
+  if (!cleaned || !/^[0-9+\-*/().%\s]+$/.test(cleaned)) return null;
+  if (!/[+\-*/%]/.test(cleaned)) return null;
+  try {
+    // Tokenized safe recursive-descent arithmetic evaluator (no eval/Function)
+    let pos = 0;
+    const skipWs = () => {
+      while (pos < cleaned.length && cleaned[pos] === " ") pos++;
+    };
+    const parseExpr = (): number => {
+      let val = parseTerm();
+      while (true) {
+        skipWs();
+        const ch = cleaned[pos];
+        if (ch === "+") {
+          pos++;
+          val += parseTerm();
+        } else if (ch === "-") {
+          pos++;
+          val -= parseTerm();
+        } else {
+          break;
+        }
+      }
+      return val;
+    };
+    const parseTerm = (): number => {
+      let val = parseFactor();
+      while (true) {
+        skipWs();
+        const ch = cleaned[pos];
+        if (ch === "*") {
+          pos++;
+          val *= parseFactor();
+        } else if (ch === "/") {
+          pos++;
+          val /= parseFactor();
+        } else if (ch === "%") {
+          pos++;
+          val %= parseFactor();
+        } else {
+          break;
+        }
+      }
+      return val;
+    };
+    const parseFactor = (): number => {
+      skipWs();
+      if (cleaned[pos] === "(") {
+        pos++;
+        const v = parseExpr();
+        skipWs();
+        if (cleaned[pos] !== ")") throw new Error("unclosed");
+        pos++;
+        return v;
+      }
+      if (cleaned[pos] === "-") {
+        pos++;
+        return -parseFactor();
+      }
+      if (cleaned[pos] === "+") {
+        pos++;
+        return parseFactor();
+      }
+      const start = pos;
+      while (pos < cleaned.length && /[0-9.]/.test(cleaned[pos])) pos++;
+      if (start === pos) throw new Error("nan");
+      const n = Number(cleaned.slice(start, pos));
+      if (!Number.isFinite(n)) throw new Error("nan");
+      return n;
+    };
+    const result = parseExpr();
+    skipWs();
+    if (pos !== cleaned.length || !Number.isFinite(result)) return null;
+    return Number.isInteger(result) ? String(result) : String(Number(result.toFixed(6)));
+  } catch {
+    return null;
+  }
+}
 
 interface OmniCommandPaletteProps {
   settings: DockSettings;
+  apps?: AppGroup[];
+  onActivateApp?: (group: AppGroup) => void;
+  onAddNote?: (text: string, body?: string, kind?: "todo" | "note") => void;
   onUpdateSettings: (next: DockSettings) => void;
   onToggleVibe: () => void;
   onOpenSettings: (category?: string) => void;
@@ -46,6 +136,9 @@ interface PaletteItem {
 
 export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
   settings,
+  apps = [],
+  onActivateApp,
+  onAddNote,
   onUpdateSettings,
   onToggleVibe,
   onOpenSettings,
@@ -72,6 +165,73 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];
 
+    // 0. Quick Apps (Running & Pinned)
+    for (const app of apps) {
+      const running = app.windows.length > 0;
+      list.push({
+        id: `app:${app.appKey}`,
+        group: isTr ? "Uygulamalar" : "Applications",
+        title: app.appName,
+        subtitle: running
+          ? isTr
+            ? `${app.windows.length} açık pencere — odaklan`
+            : `${app.windows.length} open window(s) — focus`
+          : isTr
+          ? "Başlat"
+          : "Launch",
+        keywords: `app uygulama ${app.appName} ${app.appKey}`,
+        icon: <Command size={14} />,
+        run: () => {
+          if (onActivateApp) {
+            onActivateApp(app);
+          } else if (app.exePath) {
+            void dockBridge.launchApp(app.exePath);
+          }
+          onClose();
+        },
+      });
+    }
+
+    // 0.5 System Actions
+    list.push(
+      {
+        id: "sys-lock",
+        group: isTr ? "Sistem" : "System",
+        title: isTr ? "Ekranı Kilitle" : "Lock Screen",
+        subtitle: isTr ? "Windows oturumunu hemen kilitle" : "Lock Windows workstation",
+        keywords: "lock kilit screen ekran",
+        icon: <Power size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.systemPowerAction("lock").catch(() => {});
+        },
+      },
+      {
+        id: "sys-sleep",
+        group: isTr ? "Sistem" : "System",
+        title: isTr ? "Uyku Modu" : "Sleep",
+        subtitle: isTr ? "Bilgisayarı uyku moduna al" : "Put PC to sleep",
+        keywords: "sleep uyku suspend",
+        icon: <Power size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.systemPowerAction("sleep").catch(() => {});
+        },
+      },
+      {
+        id: "sys-downloads",
+        group: isTr ? "Sistem" : "System",
+        title: isTr ? "İndirilenler Klasörünü Aç" : "Open Downloads Folder",
+        subtitle: isTr ? "Son indirilen dosyaları görüntüle" : "Reveal Downloads in Explorer",
+        keywords: "downloads indirilenler files klasör",
+        icon: <FileText size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.systemPowerAction("downloads").catch(() => {});
+        },
+      }
+    );
+
     // 1. Themes (1-Click)
     for (const preset of THEME_PRESETS) {
       const isActive = activePresetId === preset.id;
@@ -84,28 +244,55 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
         swatches: preset.swatches,
         icon: <Palette size={14} />,
         run: () => {
-          onUpdateSettings(applyThemePresetToSettings(settings, preset.id));
+          const next = applyThemePresetToSettings(settings, preset.id);
+          onUpdateSettings(next);
+          if (
+            next.autoSyncGlobalTheme &&
+            (next.syncWindowsAccent ||
+              next.syncWallpaperTheme ||
+              next.syncTerminalTheme ||
+              next.syncEditorTheme)
+          ) {
+            void dockBridge
+              .syncGlobalThemes(preset.id, {
+                windowsAccent: Boolean(next.syncWindowsAccent),
+                wallpaper: Boolean(next.syncWallpaperTheme),
+                terminal: Boolean(next.syncTerminalTheme),
+                editors: Boolean(next.syncEditorTheme),
+              })
+              .catch(() => {});
+          }
           onClose();
         },
       });
     }
 
-    // Terminal Sync
+    // Optional Global Theme Sync
     list.push({
       id: "sync-terminal",
       group: isTr ? "Temalar (Tek Tık)" : "Themes (1-Click)",
       title: isTr
-        ? "Windows Terminal Temasını Senkronize Et"
-        : "Sync Active Theme to Windows Terminal",
+        ? "Global Tema Senkronu (Windows · Duvar Kağıdı · Terminal · Editör)"
+        : "Global Theme Sync (Windows · Wallpaper · Terminal · Editors)",
       subtitle: isTr
-        ? "Aktif VELIQ renk paletini Windows Terminal settings.json içine güvenli yedekle uygular"
-        : "Applies matching VELIQ color palette to Windows Terminal settings.json (auto-backup)",
-      keywords: "sync terminal theme color scheme omarchy windows terminal",
+        ? "Aktif Quarz temasını seçili dış hedeflere yedekli uygular"
+        : "Applies active Quarz palette to enabled external targets (with backup)",
+      keywords: "sync global theme wallpaper terminal vscode cursor zed alacritty windows dwm omarchy",
       icon: <Terminal size={14} />,
       run: async () => {
         try {
-          const targetPreset = activePresetId ?? "pastel-chalk";
-          const report = await dockBridge.syncExternalThemes(targetPreset);
+          const targetPreset = activePresetId ?? "quarz-obsidian";
+          const hasAny =
+            settings.syncWindowsAccent ||
+            settings.syncWallpaperTheme ||
+            settings.syncTerminalTheme ||
+            settings.syncEditorTheme;
+          const report = await dockBridge.syncGlobalThemes(targetPreset, {
+            windowsAccent: hasAny ? Boolean(settings.syncWindowsAccent) : true,
+            wallpaper: hasAny ? Boolean(settings.syncWallpaperTheme) : false,
+            terminal: hasAny ? Boolean(settings.syncTerminalTheme) : true,
+            editors: hasAny ? Boolean(settings.syncEditorTheme) : false,
+          });
           setStatusNotice(report.message);
         } catch (err) {
           setStatusNotice(String(err));
@@ -247,6 +434,156 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
         },
       },
       {
+        id: "open-clipboard-history",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Pano Geçmişi (RAM-Only)" : "Open Clipboard History (RAM-Only)",
+        subtitle: isTr
+          ? "Son kopyalanan metinler, URL'ler, renk kodları ve sabitleme"
+          : "Recent copied text, URLs, color codes & pinned snippets",
+        keywords: "clipboard history pano kopya paste snippet",
+        icon: <ClipboardList size={14} />,
+        run: async () => {
+          await dockBridge.openPanel("popover", "clipboard").catch(() => {});
+        },
+      },
+      {
+        id: "open-quick-folders",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Hızlı Klasörler (İndirilenler · Masaüstü · Belgeler)" : "Open Quick Folders",
+        subtitle: isTr
+          ? "Temalı dosya tarayıcısı ve Explorer'da gösterme"
+          : "Themed quick file browser for Downloads, Desktop & Documents",
+        keywords: "folder klasor downloads desktop documents files explorer",
+        icon: <FolderOpen size={14} />,
+        run: async () => {
+          await dockBridge.openPanel("popover", "downloads").catch(() => {});
+        },
+      },
+      {
+        id: "screen-snip",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Ekran Alıntısı Al (Bölge Seç)" : "Capture Screen Region (Snip)",
+        subtitle: isTr
+          ? "Windows ekran kırpma aracını anında başlat"
+          : "Launch instant Windows region screenshot capture",
+        keywords: "screenshot snip ekran goruntusu capture hyprshot",
+        icon: <Camera size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.triggerScreenSnip().catch(() => {});
+        },
+      },
+      {
+        id: "tile-left",
+        group: isTr ? "Pencere Hizalama (Tiling)" : "Window Tiling",
+        title: isTr ? "Aktif Pencereyi Sola Yasla (1/2)" : "Tile Active Window Left (1/2)",
+        subtitle: isTr ? "6px boşluklu sol yarım ekran hizalama" : "Snap active window to left half with 6px gap",
+        keywords: "tile snap left window sol pencere hyprland",
+        icon: <Columns2 size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.tileActiveWindow("left").catch(() => {});
+        },
+      },
+      {
+        id: "tile-right",
+        group: isTr ? "Pencere Hizalama (Tiling)" : "Window Tiling",
+        title: isTr ? "Aktif Pencereyi Sağa Yasla (1/2)" : "Tile Active Window Right (1/2)",
+        subtitle: isTr ? "6px boşluklu sağ yarım ekran hizalama" : "Snap active window to right half with 6px gap",
+        keywords: "tile snap right window sag pencere hyprland",
+        icon: <Columns2 size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.tileActiveWindow("right").catch(() => {});
+        },
+      },
+      {
+        id: "tile-center",
+        group: isTr ? "Pencere Hizalama (Tiling)" : "Window Tiling",
+        title: isTr ? "Aktif Pencereyi Ortala (Odak %72)" : "Center Active Window (Focus 72%)",
+        subtitle: isTr ? "Kodlama ve okuma için dengeli orta çerçeve" : "Balanced centered frame for reading & coding",
+        keywords: "tile center focus window orta pencere",
+        icon: <Columns2 size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.tileActiveWindow("center").catch(() => {});
+        },
+      },
+      {
+        id: "tile-next-monitor",
+        group: isTr ? "Pencere Hizalama (Tiling)" : "Window Tiling",
+        title: isTr ? "Aktif Pencereyi Diğer Monitöre Taşı" : "Move Active Window to Next Monitor",
+        subtitle: isTr ? "Çoklu monitörde tek tıkla ekran değiştir" : "Send active window cleanly to the next display",
+        keywords: "monitor screen next display pencere tasi ekran",
+        icon: <Columns2 size={14} />,
+        run: async () => {
+          onClose();
+          await dockBridge.tileActiveWindow("next_monitor").catch(() => {});
+        },
+      },
+      {
+        id: "open-power-battery",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Güç, Batarya Sağlığı & Profiller" : "Power, Battery Health & Profiles",
+        subtitle: isTr
+          ? "Batarya sağlığı, güç planı, Kafein ve Gece Işığı"
+          : "Battery health, power profiles, Caffeine & Night Light",
+        keywords: "power battery health profile saver performance caffeine night light",
+        icon: <Zap size={14} />,
+        run: async () => {
+          await dockBridge.openPanel("popover", "power").catch(() => {});
+        },
+      },
+      {
+        id: "toggle-caffeine",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Kafein (Ekranı Uyanık Tut) Aç/Kapat" : "Toggle Caffeine (Keep Awake)",
+        subtitle: isTr
+          ? "Bilgisayarın ve ekranın uyku moduna geçmesini engelle"
+          : "Prevent display dimming and system sleep",
+        keywords: "caffeine keep awake sleep display screen",
+        icon: <Coffee size={14} />,
+        run: async () => {
+          const cur = await dockBridge.getPowerStatus().catch(() => null);
+          const next = !(cur?.caffeineActive ?? false);
+          await dockBridge.setCaffeine(next, null).catch(() => {});
+          setStatusNotice(
+            next
+              ? isTr
+                ? "Kafein açıldı (Uyanık Tut)"
+                : "Caffeine enabled (Keep Awake)"
+              : isTr
+                ? "Kafein kapatıldı"
+                : "Caffeine disabled"
+          );
+        },
+      },
+      {
+        id: "toggle-night-light",
+        group: isTr ? "Workspace & Sistem" : "Workspace & System",
+        title: isTr ? "Gece Işığı (Renk Sıcaklığı) Aç/Kapat" : "Toggle Night Light (Color Warmth)",
+        subtitle: isTr
+          ? "Tüm monitörlerde mavi ışığı azalt / normale döndür"
+          : "Warm or restore color temperature across all monitors",
+        keywords: "night light warmth kelvin blue light redshift gamma",
+        icon: <Moon size={14} />,
+        run: async () => {
+          const cur = await dockBridge.getPowerStatus().catch(() => null);
+          const next = !(cur?.nightLightEnabled ?? false);
+          const k = cur?.nightLightKelvin ?? 3800;
+          await dockBridge.setNightLight(next, k).catch(() => {});
+          setStatusNotice(
+            next
+              ? isTr
+                ? `Gece Işığı açıldı (${k}K)`
+                : `Night Light enabled (${k}K)`
+              : isTr
+                ? "Gece Işığı kapatıldı (6500K)"
+                : "Night Light disabled (6500K)"
+          );
+        },
+      },
+      {
         id: "toggle-vibe",
         group: isTr ? "Workspace & Sistem" : "Workspace & System",
         title: isTr ? "Deep Vibe Odak Modu" : "Toggle Deep Vibe Flow Mode",
@@ -331,17 +668,46 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
     layouts,
   ]);
 
-  const filtered = useMemo(() => {
+  const calcResult = useMemo(() => evaluateSafeMath(query), [query]);
+
+  const quickCapture = useMemo(() => {
+    const raw = query.trim();
+    const taskMatch = raw.match(/^(?:t|todo|görev|gorev):\s*(.+)$/i);
+    if (taskMatch) return { kind: "todo" as const, text: taskMatch[1].trim() };
+    const noteMatch = raw.match(/^(?:n|note|not):\s*(.+)$/i);
+    if (noteMatch) return { kind: "note" as const, text: noteMatch[1].trim() };
+    return null;
+  }, [query]);
+
+  const filtered = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
-    return items.filter(
+    const base = items.filter(
       (it) =>
         it.title.toLowerCase().includes(q) ||
         it.subtitle.toLowerCase().includes(q) ||
         it.keywords.toLowerCase().includes(q) ||
         it.group.toLowerCase().includes(q)
     );
-  }, [items, query]);
+    if (quickCapture && onAddNote) {
+      return [
+        {
+          id: "quick-capture",
+          group: isTr ? "Hızlı Ekle" : "Quick Capture",
+          title: `${quickCapture.kind === "todo" ? (isTr ? "Görev ekle:" : "Add task:") : (isTr ? "Not ekle:" : "Add note:")} ${quickCapture.text}`,
+          subtitle: isTr ? "Enter ile hemen kaydet" : "Press Enter to save immediately",
+          keywords: q,
+          icon: <FileText size={14} />,
+          run: () => {
+            onAddNote(quickCapture.text, "", quickCapture.kind);
+            onClose();
+          },
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }, [items, query, quickCapture, onAddNote, isTr, onClose]);
 
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -367,6 +733,12 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
       );
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (calcResult && !quickCapture) {
+        void navigator.clipboard?.writeText(calcResult);
+        setStatusNotice(isTr ? `Kopyalandı: ${calcResult}` : `Copied: ${calcResult}`);
+        window.setTimeout(() => onClose(), 450);
+        return;
+      }
       const target = filtered[selectedIdx];
       if (target) void target.run();
     } else if (e.key === "Escape") {
@@ -400,6 +772,13 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
       </div>
 
       {statusNotice && <div className="omni-palette-notice">{statusNotice}</div>}
+
+      {calcResult && (
+        <div className="omni-calc-banner">
+          <span className="omni-calc-expr">{query.trim()} =</span>
+          <span className="omni-calc-val">{calcResult}</span>
+        </div>
+      )}
 
       <div className="omni-palette-list" ref={listRef}>
         {filtered.length === 0 ? (

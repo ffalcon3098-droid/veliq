@@ -33,6 +33,13 @@ export interface DockFolder {
 }
 
 export type DockTheme =
+  | "pixel-arcade"
+  | "dot-matrix"
+  | "nixie-tube"
+  | "pastel-cloud"
+  | "paper-craft"
+  | "liquid-prism"
+  | "mecha-hud"
   | "pastel-chalk"
   | "pixel-bit"
   | "split-islands"
@@ -128,6 +135,7 @@ export interface DockSettings {
   position: DockPosition;
   layoutStyle: DockLayoutStyle;
   showStartButton: boolean;
+  showTopBar?: boolean;
   showOnAllMonitors: boolean;
   reserveWorkspace: boolean;
   theme: DockTheme;
@@ -165,6 +173,18 @@ export interface DockSettings {
   autoGameKitSwitch?: boolean;
   watchedGameExes?: string[];
   clipsFolder?: string;
+  syncWindowsAccent?: boolean;
+  syncWallpaperTheme?: boolean;
+  syncTerminalTheme?: boolean;
+  syncEditorTheme?: boolean;
+  syncWindhawkBridge?: boolean;
+  autoSyncGlobalTheme?: boolean;
+  activeCommunityTheme?: string | null;
+  globalTilingHotkeys?: boolean;
+  showDesktopHud?: boolean;
+  veliqOsMode?: boolean;
+  interceptWinKey?: boolean;
+  interceptWinE?: boolean;
 }
 
 export type WorkspaceKitId = "builder" | "industrial" | "gaming" | "hybrid";
@@ -385,6 +405,10 @@ export interface SystemMetrics {
   ramUsedGb: number;
   ramTotalGb: number;
   ramPercent: number;
+  gpuPercent?: number | null;
+  gpuVramUsedGb?: number | null;
+  gpuVramTotalGb?: number | null;
+  gpuName?: string | null;
   batteryPercent: number | null;
   isCharging: boolean;
   isLaptop: boolean;
@@ -456,10 +480,12 @@ export interface BluetoothDetailsSnapshot {
 
 export interface TopProcessUsage {
   name: string;
+  exeName?: string;
   pidCount: number;
   cpuPercent: number;
   ramMb: number;
   ramPercent: number;
+  killable?: boolean;
 }
 
 export interface SystemProcessDetails {
@@ -505,6 +531,16 @@ export interface QuickNote {
   kind?: "todo" | "note";
   createdAt: number;
   layoutId?: string;
+  dueDate?: string;
+}
+
+export interface DownloadEntry {
+  name: string;
+  path: string;
+  ext: string;
+  sizeBytes: number;
+  modifiedMs: number;
+  isDir: boolean;
 }
 
 export interface WorkLayoutNotice {
@@ -650,6 +686,10 @@ export type ActivePopover =
   | "docker"
   | "hub"
   | "controls"
+  | "power"
+  | "clipboard"
+  | "downloads"
+  | "workspaces"
   | "media"
   | "system"
   | "sys_hover_cpu"
@@ -662,6 +702,7 @@ export type ActivePopover =
   | "ind_net"
   | "ind_calc"
   | "mmo_events"
+  | "os_themes"
   | null;
 
 export type AgentStatus =
@@ -872,8 +913,11 @@ export interface PanelState {
     | "settings"
     | "command-palette"
     | "cheat-sheet"
+    | "os-launcher"
+    | "veliq-files"
     | "popover"
     | "context"
+    | "app-tooltip"
     | "app-preview"
     | "start"
     | "dock-menu"
@@ -889,4 +933,186 @@ export interface ActivationResult {
   restored: boolean;
   foregroundGranted: boolean;
   message: string;
+}
+
+export type PowerProfileId = "power_saver" | "balanced" | "high_performance";
+
+export interface PowerStatusSnapshot {
+  hasBattery: boolean;
+  percent: number | null;
+  isCharging: boolean;
+  acOnline: boolean;
+  remainingMinutes: number | null;
+  designedCapacityMwh: number | null;
+  fullChargedCapacityMwh: number | null;
+  healthPercent: number | null;
+  cycleCount: number | null;
+  powerRateMw: number | null;
+  voltageMv: number | null;
+  powerProfile: PowerProfileId | string;
+  caffeineActive: boolean;
+  caffeineMode: "off" | "indefinite" | "timed" | string;
+  caffeineRemainingSecs: number | null;
+  nightLightEnabled: boolean;
+  nightLightKelvin: number;
+  chargeGuard80: boolean;
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  preview: string;
+  charCount: number;
+  lineCount: number;
+  pinned: boolean;
+  capturedAtMs: number;
+  kind: "url" | "color" | "code" | "text" | string;
+}
+
+export interface ClipboardSnapshot {
+  items: ClipboardEntry[];
+  paused: boolean;
+}
+
+export type WindowTileMode =
+  | "left"
+  | "right"
+  | "top"
+  | "bottom"
+  | "top_left"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_right"
+  | "center"
+  | "maximize"
+  | "next_monitor";
+
+export interface GlobalThemeStatus {
+  windowsDwmAvailable: boolean;
+  wallpaperAvailable: boolean;
+  windhawkDetected?: boolean;
+  detectedTerminals: string[];
+  detectedEditors: string[];
+  hasBackup: boolean;
+  lastSyncedPreset: string | null;
+  lastSyncedTargets: string[];
+}
+
+export interface CommunityThemeTokens {
+  barBg: string;
+  surfaceBg: string;
+  surfaceElevated: string;
+  border: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  clockColor: string;
+  barRadius: number;
+  surfaceRadius: number;
+  topbarRadius: number;
+}
+
+export interface CommunityThemeManifest {
+  id: string;
+  name: string;
+  author: string;
+  version: string;
+  badge: string;
+  tagline: string;
+  builtIn: boolean;
+  swatches: [string, string, string];
+  dwmRgb: [number, number, number];
+  tokens: CommunityThemeTokens;
+  bgHex: string;
+  bgElevatedHex: string;
+  borderHex: string;
+  fgHex: string;
+  accentHex: string;
+  accentFgHex: string;
+}
+
+export interface DebloatTweakItem {
+  id: string;
+  title: string;
+  trTitle: string;
+  description: string;
+  trDescription: string;
+  category: string;
+  enabled: boolean;
+}
+
+export interface DebloatSnapshot {
+  tweaks: DebloatTweakItem[];
+  hasBackup: boolean;
+  appliedCount: number;
+  totalCount: number;
+  message: string | null;
+}
+
+export interface QuickPlace {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export interface DriveInfo {
+  letter: string;
+  path: string;
+  freeGb: number;
+  totalGb: number;
+}
+
+export interface BreadcrumbPart {
+  label: string;
+  path: string;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  sizeBytes: number;
+  modifiedMs: number;
+  ext: string;
+  hidden: boolean;
+}
+
+export interface DirectoryListing {
+  currentPath: string;
+  parentPath: string | null;
+  breadcrumbs: BreadcrumbPart[];
+  quickPlaces: QuickPlace[];
+  drives: DriveInfo[];
+  entries: FileEntry[];
+  totalDirs: number;
+  totalFiles: number;
+}
+
+export interface FilePreviewResult {
+  path: string;
+  name: string;
+  kind: "text" | "image" | "binary" | "dir" | string;
+  sizeBytes: number;
+  ext: string;
+  textContent: string | null;
+  imageDataUrl: string | null;
+  truncated: boolean;
+}
+
+export interface InstalledAppEntry {
+  id: string;
+  name: string;
+  path: string;
+  category: "dev" | "browser" | "media" | "system" | "app" | string;
+}
+
+export interface WindhawkEngineStatus {
+  installed: boolean;
+  running: boolean;
+  wingetAvailable: boolean;
+  explorerStylerInstalled: boolean;
+  startStylerInstalled: boolean;
+  notifStylerInstalled: boolean;
+  lastRegPath: string | null;
+  exportDir: string;
 }

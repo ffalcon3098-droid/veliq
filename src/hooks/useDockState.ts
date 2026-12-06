@@ -19,6 +19,7 @@ export interface VibeDebrief {
 import { dockBridge } from "../bridge/dockBridge";
 import {
   applyAtelierRuntimeTokens,
+  applyCommunityThemeTokens,
   DEFAULT_ELEMENT_APPEARANCE,
 } from "../utils/atelierTheme";
 import type {
@@ -75,6 +76,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   position: "bottom",
   layoutStyle: "pill",
   showStartButton: true,
+  showTopBar: true,
   showOnAllMonitors: true,
   reserveWorkspace: true,
   theme: "dark-glass",
@@ -95,7 +97,7 @@ export const DEFAULT_SETTINGS: DockSettings = {
   companionMdnsEnabled: true,
   companionAllowRemoteApprovals: false,
   companionOffload: false,
-  enabledWidgets: ["agents", "pico_ai", "media", "system", "controls", "notes"],
+  enabledWidgets: ["agents", "media", "system", "controls", "notes", "weather", "vibe"],
   pinnedApps: [],
   appFolders: [],
   dockLayout: {
@@ -109,6 +111,13 @@ export const DEFAULT_SETTINGS: DockSettings = {
   reducedMotion: false,
   elementAppearance: DEFAULT_ELEMENT_APPEARANCE,
   activeKit: "builder",
+  syncWindhawkBridge: false,
+  activeCommunityTheme: null,
+  globalTilingHotkeys: true,
+  showDesktopHud: false,
+  veliqOsMode: false,
+  interceptWinKey: false,
+  interceptWinE: false,
 };
 
 const DEFAULT_PANEL: PanelState = {
@@ -172,7 +181,9 @@ export const DEFAULT_TELEMETRY: WidgetTelemetrySnapshot = {
     },
   };
 
-export function useDockState() {
+export type DockStateScope = "dock" | "topbar" | "panel" | "agent-center" | "all";
+
+export function useDockState(scope: DockStateScope = "all") {
   const [snapshot, setSnapshot] = useState<DockSnapshot>({
     apps: [],
     activeHwnd: null,
@@ -300,6 +311,31 @@ export function useDockState() {
     settings.language,
   ]);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const activeId = settings.activeCommunityTheme?.trim() || null;
+    if (!activeId) {
+      applyCommunityThemeTokens(document.documentElement, null);
+      return;
+    }
+    let cancelled = false;
+    dockBridge
+      .listCommunityThemes()
+      .then((themes) => {
+        if (cancelled) return;
+        const match = themes.find((t) => t.id === activeId) ?? null;
+        applyCommunityThemeTokens(document.documentElement, match);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          applyCommunityThemeTokens(document.documentElement, null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.activeCommunityTheme]);
+
   const prevPendingApprovalCountRef = useRef(0);
 
   useEffect(() => {
@@ -417,6 +453,13 @@ export function useDockState() {
 
     async function init() {
       try {
+        const needWindows = scope === "dock" || scope === "panel" || scope === "all";
+        const needTelemetry = scope !== "dock";
+        const needNotes = scope !== "dock";
+        const needHooks = scope === "agent-center" || scope === "panel" || scope === "all";
+        const needMonitorMeta = scope === "panel" || scope === "all";
+        const needLegacyMeta = scope === "all";
+
         const [
           initialSnap,
           initialSettings,
@@ -435,27 +478,45 @@ export function useDockState() {
           initialAudit,
           initialMacros,
         ] = await Promise.all([
-          dockBridge.getSnapshot(),
+          needWindows
+            ? dockBridge.getSnapshot()
+            : Promise.resolve({
+                apps: [],
+                activeHwnd: null,
+                compositionEnabled: true,
+                isFullscreenHidden: false,
+              }),
           dockBridge.getSettings(),
-          dockBridge.getMonitors(),
-          dockBridge.getTaskbarState(),
-          dockBridge.getWidgetTelemetry(),
-          dockBridge.getNotes(),
+          needMonitorMeta ? dockBridge.getMonitors() : Promise.resolve([]),
+          needMonitorMeta
+            ? dockBridge.getTaskbarState()
+            : Promise.resolve({ windowsTaskbarAutoHide: false, appbarRegistered: false }),
+          needTelemetry ? dockBridge.getWidgetTelemetry() : Promise.resolve(DEFAULT_TELEMETRY),
+          needNotes ? dockBridge.getNotes() : Promise.resolve([]),
           dockBridge.getPanelState(),
           dockBridge.getAgentCenterSnapshot().catch(() => EMPTY_AGENTS),
-          dockBridge.getAgentHooksStatus().catch(() => []),
-          dockBridge.getSnippets().catch(() => []),
-          dockBridge.getDockctlMcpConfig().catch(() => ""),
-          dockBridge.getCompanionStatus().catch(() => ({
-            enabled: false,
-            running: false,
-            port: 47832,
-            mdnsActive: false,
-          })),
-          dockBridge.listCompanionDevices().catch(() => []),
-          dockBridge.listCompanionPendingPairs().catch(() => []),
-          dockBridge.getAuditLogs().catch(() => []),
-          dockBridge.getMacros().catch(() => []),
+          needHooks ? dockBridge.getAgentHooksStatus().catch(() => []) : Promise.resolve([]),
+          needLegacyMeta ? dockBridge.getSnippets().catch(() => []) : Promise.resolve([]),
+          needLegacyMeta ? dockBridge.getDockctlMcpConfig().catch(() => "") : Promise.resolve(""),
+          needLegacyMeta
+            ? dockBridge.getCompanionStatus().catch(() => ({
+                enabled: false,
+                running: false,
+                port: 47832,
+                mdnsActive: false,
+              }))
+            : Promise.resolve({
+                enabled: false,
+                running: false,
+                port: 47832,
+                mdnsActive: false,
+              }),
+          needLegacyMeta ? dockBridge.listCompanionDevices().catch(() => []) : Promise.resolve([]),
+          needLegacyMeta
+            ? dockBridge.listCompanionPendingPairs().catch(() => [])
+            : Promise.resolve([]),
+          needLegacyMeta ? dockBridge.getAuditLogs().catch(() => []) : Promise.resolve([]),
+          needLegacyMeta ? dockBridge.getMacros().catch(() => []) : Promise.resolve([]),
         ]);
 
         if (!mounted) return;
@@ -479,29 +540,37 @@ export function useDockState() {
         setVibeTotalSeconds(initialSettings.vibePresetMinutes * 60);
 
         const register = async (promise: Promise<() => void>) => {
-          const fn = await promise;
-          if (!mounted) {
-            fn();
-            return;
+          try {
+            const fn = await promise;
+            if (!mounted) {
+              fn();
+              return;
+            }
+            unlistenFns.push(fn);
+          } catch {
+            // Isolate listener errors so one event failure never blocks other live subscriptions
           }
-          unlistenFns.push(fn);
         };
 
-        await register(
-          dockBridge.onWindowsUpdated((next) => {
-            if (mounted) setSnapshot(next);
-          })
-        );
+        if (needWindows) {
+          await register(
+            dockBridge.onWindowsUpdated((next) => {
+              if (mounted) setSnapshot(next);
+            })
+          );
+        }
         await register(
           dockBridge.onSettingsUpdated((next) => {
             if (mounted) setSettings(next);
           })
         );
-        await register(
-          dockBridge.onWidgetsUpdated((next) => {
-            if (mounted) setTelemetry(next);
-          })
-        );
+        if (needTelemetry) {
+          await register(
+            dockBridge.onWidgetsUpdated((next) => {
+              if (mounted) setTelemetry(next);
+            })
+          );
+        }
         await register(
           dockBridge.onPanelChanged((next) => {
             if (mounted) setPanelState(next);
@@ -512,21 +581,27 @@ export function useDockState() {
             if (mounted) setAgentSnapshot(next);
           })
         );
-        await register(
-          dockBridge.onNotesUpdated((next) => {
-            if (mounted) setNotes(next);
-          })
-        );
-        await register(
-          dockBridge.onSnippetsUpdated((next) => {
-            if (mounted) setSnippets(next);
-          })
-        );
-        await register(
-          dockBridge.onHooksUpdated((next) => {
-            if (mounted) setHookStatuses(next);
-          })
-        );
+        if (needNotes) {
+          await register(
+            dockBridge.onNotesUpdated((next) => {
+              if (mounted) setNotes(next);
+            })
+          );
+        }
+        if (needLegacyMeta) {
+          await register(
+            dockBridge.onSnippetsUpdated((next) => {
+              if (mounted) setSnippets(next);
+            })
+          );
+        }
+        if (needHooks) {
+          await register(
+            dockBridge.onHooksUpdated((next) => {
+              if (mounted) setHookStatuses(next);
+            })
+          );
+        }
         await register(
           listen<{
             active: boolean;
@@ -730,7 +805,20 @@ export function useDockState() {
 
   const activateAppGroup = useCallback(
     async (group: AppGroup) => {
+      const isExplorer =
+        group.appKey.trim().toLowerCase() === "explorer" ||
+        group.exePath.trim().toLowerCase().endsWith("\\explorer.exe");
       if (group.windows.length === 0) {
+        if (isExplorer && settingsRef.current.veliqOsMode) {
+          try {
+            await dockBridge.openVeliqFilesWindow();
+          } catch (err) {
+            showTransientStatus(
+              err instanceof Error ? err.message : "Failed to open VELIQ Files"
+            );
+          }
+          return;
+        }
         if (group.exePath) {
           await launchAppWithCooldown(group.exePath);
         }
@@ -991,7 +1079,7 @@ export function useDockState() {
     [showTransientStatus]
   );
 
-  const addNote = useCallback(async (text: string, body = "", kind: "todo" | "note" = "todo") => {
+  const addNote = useCallback(async (text: string, body = "", kind: "todo" | "note" = "todo", dueDate?: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     const next: QuickNote[] = [
@@ -1004,6 +1092,7 @@ export function useDockState() {
         kind,
         layoutId: workLayoutRef.current.activeId,
         createdAt: Date.now(),
+        ...(dueDate ? { dueDate } : {}),
       },
       ...notesRef.current,
     ];

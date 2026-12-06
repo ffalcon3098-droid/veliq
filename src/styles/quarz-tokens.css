@@ -1,0 +1,137 @@
+/* ============================================================================
+   VELIQ · Quarz v4 — Unified Design Token Foundation
+   Single source of truth for Top Bar, Bottom Dock, Floating Tooltip,
+   Popovers, Quarz Settings, and Agent Center.
+   ============================================================================ */
+
+:root {
+  --q-font-ui: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --q-font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  /* Default: Quarz Obsidian */
+  --q-bar-bg: linear-gradient(180deg, rgba(22, 24, 30, 0.94) 0%, rgba(12, 13, 17, 0.97) 100%);
+  --q-bar-bg-size: 100% 100%;
+  --q-bar-border: 1px solid rgba(255, 255, 255, 0.11);
+  --q-bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 14px 36px rgba(0, 0, 0, 0.56);
+  --q-bar-radius: 18px;
+  --q-topbar-radius: 999px;
+
+  --q-surface-bg: linear-gradient(180deg, rgba(19, 20, 25, 0.97) 0%, rgba(12, 13, 17, 0.99) 100%);
+  --q-surface-bg-size: 100% 100%;
+  --q-surface-elevated: rgba(255, 255, 255, 0.045);
+  --q-surface-border: 1px solid rgba(255, 255, 255, 0.095);
+  --q-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 22px 54px rgba(0, 0, 0, 0.6);
+  --q-surface-radius: 16px;
+
+  --q-text: #f3f4f6;
+  --q-text-muted: rgba(243, 244, 246, 0.62);
+  --q-text-dim: rgba(243, 244, 246, 0.4);
+  --q-hover-bg: rgba(255, 255, 255, 0.08);
+  --q-active-bg: rgba(255, 255, 255, 0.13);
+  --q-sep: rgba(255, 255, 255, 0.1);
+
+  --q-clock-color: #ffffff;
+  --q-clock-tracking: -0.015em;
+  --q-clock-glow: none;
+  --q-accent: #f3f4f6;
+
+  --q-indicator-running: rgba(255, 255, 255, 0.48);
+  --q-indicator-active: #ffffff;
+  --q-indicator-glow: 0 0 8px rgba(255, 255, 255, 0.42);
+  --q-indicator-radius: 999px;
+}
+
+/* --- Top Bar bound directly to tokens ------------------------------------- */
+.topbar-viewport[data-dock-theme] .topbar-pill {
+  background: var(--q-bar-bg) !important;
+  background-size: var(--q-bar-bg-size) !important;
+  border: var(--q-bar-border) !important;
+  border-radius: var(--q-topbar-radius) !important;
+  box-shadow: var(--q-bar-shadow) !important;
+  color: var(--q-text) !important;
+  font-family: var(--q-font-ui) !important;
+}
+
+.topbar-viewport[data-dock-theme] .topbar-clock-time {
+  color: var(--q-clock-color) !important;
+  letter-spacing: var(--q-clock-tracking) !important;
+  text-shadow: var(--q-clock-glow) !important;
+}
+
+.topbar-viewport[data-dock-theme] .topbar-clock-date,
+.topbar-viewport[data-dock-theme] .topbar-sys-lbl {
+  color: var(--q-text-muted) !important;
+}
+
+.topbar-viewport[data-dock-theme] .topbar-sep {
+  background: var(--q-sep) !important;
+}
+
+.topbar-viewport[data-dock-theme] .topbar-item:hover,
+.topbar-viewport[data-dock-theme] .topbar-clock:hover,
+.topbar-viewport[data-dock-theme] .topbar-control-trigger:hover,
+.topbar-viewport[data-dock-theme] .topbar-icon-btn:hover {
+  background: var(--q-hover-bg) !important;
+  color: var(--q-text) !important;
+}
+
+/* --- Bottom App Dock bound directly to tokens ----------------------------- */
+.dock-viewport[data-dock-theme] .dock-bar.is-pure-app-dock,
+.dock-viewport[data-dock-theme] .dock-bar {
+  background: var(--q-bar-bg) !important;
+  background-size: var(--q-bar-bg-size) !important;
+  border: var(--q-bar-border) !important;
+  border-radius: var(--q-bar-radius) !important;
+  box-shadow: var(--q-bar-shadow) !important;
+  color: var(--q-text) !important;
+  font-family: var(--q-font-ui) !important;
+}
+
+.dock-viewport[data-dock-theme] .dock-bar.is-pure-app-dock .dock-apps-split-sep,
+.dock-viewport[data-dock-theme] .dock-divider {
+  background: var(--q-sep) !important;
+}
+
+.dock-viewport[data-dock-theme] .dock-bar.is-pure-app-dock .dock-indicator.running {
+  background: var(--q-indicator-running) !important;
+  border-radius: var(--q-indicator-radius) !important;
+}
+
+.dock-viewport[data-dock-theme] .dock-bar.is-pure-app-dock .dock-indicator.active {
+  background: var(--q-indicator-active) !important;
+  border-radius: var(--q-indicator-radius) !important;
+  box-shadow: var(--q-indicator-glow) !important;
+}
+
+/* --- Floating Tooltips, Popovers, Settings & Agent Center bound to tokens - */
+.panel-host-viewport[data-dock-theme] .dock-floating-tooltip,
+.panel-host-viewport[data-dock-theme] .widget-popover:not([data-popover="calendar"]):not([data-popover="downloads"]):not([data-popover="workspaces"]):not([data-popover="system"]):not([data-popover="power"]):not([data-popover="clipboard"]),
+.panel-host-viewport[data-dock-theme] .dock-context-menu,
+.panel-host-viewport[data-dock-theme] .dock-bar-menu,
+.panel-host-viewport[data-dock-theme] .dock-folder-popover,
+.panel-host-viewport[data-dock-theme] .dock-preview-card,
+.panel-host-viewport[data-dock-theme] .omni-palette-shell,
+.panel-host-viewport[data-dock-theme] .dl-stack,
+.panel-host-viewport[data-dock-theme] .dl-stack-shell,
+.panel-host-viewport[data-dock-theme] .ws-pop,
+.panel-host-viewport[data-dock-theme] .ws-shell,
+.panel-host-viewport[data-dock-theme] .sys-pop,
+.panel-host-viewport[data-dock-theme] .sm-shell,
+.panel-host-viewport[data-dock-theme] .pwr-shell,
+.panel-host-viewport[data-dock-theme] .cb-shell,
+.panel-host-viewport[data-dock-theme] .notes-board,
+.panel-host-viewport[data-dock-theme] .tray-calendar-card,
+.panel-host-viewport[data-dock-theme] .q-settings-shell,
+.agent-edge-shell.is-quarz[data-dock-theme] {
+  background: var(--q-surface-bg) !important;
+  background-size: var(--q-surface-bg-size) !important;
+  border: var(--q-surface-border) !important;
+  border-radius: var(--q-surface-radius) !important;
+  box-shadow: var(--q-surface-shadow) !important;
+  color: var(--q-text) !important;
+  font-family: var(--q-font-ui) !important;
+}
+
+.panel-host-viewport[data-dock-theme] .dock-floating-tooltip {
+  border-radius: 9px !important;
+}

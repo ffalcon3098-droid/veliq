@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyCommunityThemeTokens,
   computeAccentTokens,
   normalizeHexColor,
   resolveEffectiveSurface,
@@ -29,5 +30,58 @@ describe("atelierTheme helpers", () => {
     expect(parchmentTokens?.accentInk).toBe("#FDFCFF");
     expect(nocturneTokens?.accent).not.toBe("#1A1822");
     expect(nocturneTokens?.accentInk).toBe("#1C1A26");
+  });
+
+  it("applies and cleanly removes community theme CSS variables", () => {
+    const props = new Map<string, string>();
+    const fakeRoot = {
+      dataset: {} as Record<string, string | undefined>,
+      style: {
+        setProperty: (k: string, v: string) => props.set(k, v),
+        removeProperty: (k: string) => {
+          props.delete(k);
+          return "";
+        },
+      },
+    } as unknown as HTMLElement;
+
+    applyCommunityThemeTokens(fakeRoot, {
+      id: "tokyo-night",
+      name: "Tokyo Night",
+      author: "VELIQ Community",
+      version: "1.0.0",
+      badge: "OMARCHY",
+      tagline: "Deep midnight navy",
+      builtIn: true,
+      swatches: ["#1A1B26", "#7AA2F7", "#7DCFFF"],
+      dwmRgb: [98, 138, 224],
+      tokens: {
+        barBg: "#1A1B26",
+        surfaceBg: "#16161E",
+        surfaceElevated: "rgba(122, 162, 247, 0.06)",
+        border: "1px solid rgba(122, 162, 247, 0.22)",
+        text: "#C0CAF5",
+        textMuted: "rgba(192, 202, 245, 0.62)",
+        accent: "#7AA2F7",
+        clockColor: "#7DCFFF",
+        barRadius: 14,
+        surfaceRadius: 14,
+        topbarRadius: 999,
+      },
+      bgHex: "#16161E",
+      bgElevatedHex: "#1A1B26",
+      borderHex: "#292E42",
+      fgHex: "#C0CAF5",
+      accentHex: "#7AA2F7",
+      accentFgHex: "#15161E",
+    });
+
+    expect(fakeRoot.dataset.communityTheme).toBe("tokyo-night");
+    expect(props.get("--q-accent")).toBe("#7AA2F7");
+    expect(props.get("--q-bar-radius")).toBe("14px");
+
+    applyCommunityThemeTokens(fakeRoot, null);
+    expect(fakeRoot.dataset.communityTheme).toBeUndefined();
+    expect(props.size).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  CommunityThemeManifest,
   DockSettings,
   ElementAppearanceConfig,
   StudioSurface,
@@ -178,4 +179,59 @@ export function applyAtelierRuntimeTokens(
   root.style.setProperty("--veliq-widget-shadow", (widgets.shadow / 100).toFixed(2));
 
   return resolved;
+}
+
+const COMMUNITY_TOKEN_VARS = [
+  "--q-bar-bg",
+  "--q-bar-bg-size",
+  "--q-bar-border",
+  "--q-bar-radius",
+  "--q-topbar-radius",
+  "--q-surface-bg",
+  "--q-surface-bg-size",
+  "--q-surface-elevated",
+  "--q-surface-border",
+  "--q-surface-radius",
+  "--q-text",
+  "--q-text-muted",
+  "--q-accent",
+  "--q-clock-color",
+  "--q-indicator-active",
+  "--q-indicator-glow",
+] as const;
+
+export function applyCommunityThemeTokens(
+  root: HTMLElement,
+  manifest: CommunityThemeManifest | null
+): void {
+  if (!manifest) {
+    delete root.dataset.communityTheme;
+    for (const key of COMMUNITY_TOKEN_VARS) {
+      root.style.removeProperty(key);
+    }
+    return;
+  }
+
+  const t = manifest.tokens;
+  root.dataset.communityTheme = manifest.id;
+  root.style.setProperty("--q-bar-bg", t.barBg);
+  root.style.setProperty("--q-bar-bg-size", "100% 100%");
+  root.style.setProperty("--q-bar-border", t.border);
+  root.style.setProperty("--q-bar-radius", `${t.barRadius}px`);
+  root.style.setProperty("--q-topbar-radius", `${t.topbarRadius}px`);
+  root.style.setProperty("--q-surface-bg", t.surfaceBg);
+  root.style.setProperty("--q-surface-bg-size", "100% 100%");
+  root.style.setProperty("--q-surface-elevated", t.surfaceElevated);
+  root.style.setProperty("--q-surface-border", t.border);
+  root.style.setProperty("--q-surface-radius", `${t.surfaceRadius}px`);
+  root.style.setProperty("--q-text", t.text);
+  root.style.setProperty("--q-text-muted", t.textMuted);
+  root.style.setProperty("--q-accent", t.accent);
+  root.style.setProperty("--q-clock-color", t.clockColor);
+  root.style.setProperty("--q-indicator-active", t.accent);
+  const rgb = hexToRgb(manifest.accentHex);
+  root.style.setProperty(
+    "--q-indicator-glow",
+    rgb ? `0 0 8px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.55)` : "0 0 8px rgba(255, 255, 255, 0.42)"
+  );
 }

@@ -2,8 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/dock.css";
-import "./styles/atelier-surfaces.css";
-import "./styles/macro-ring.css";
+import "./styles/luxury-unity.css";
+import "./styles/quarz-tokens.css";
+import "./styles/quarz-themes.css";
 
 document.addEventListener("contextmenu", (event) => {
   const target = event.target as HTMLElement | null;

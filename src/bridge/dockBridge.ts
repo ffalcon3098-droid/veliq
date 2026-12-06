@@ -24,6 +24,7 @@ import type {
   PickedColor,
   PinInput,
   PinnedApp,
+  PowerStatusSnapshot,
   PromptSnippet,
   ProviderHookStatus,
   QuickNote,
@@ -801,6 +802,34 @@ export const dockBridge = {
     return invoke<void>("quit_app");
   },
 
+  listRecentDownloads(limit = 6): Promise<import("../types/dock").DownloadEntry[]> {
+    return invoke<import("../types/dock").DownloadEntry[]>("list_recent_downloads", { limit });
+  },
+
+  openFilePath(path: string): Promise<void> {
+    return invoke<void>("open_file_path", { path });
+  },
+
+  openFileWithApp(exePath: string, filePath: string): Promise<void> {
+    return invoke<void>("open_file_with_app", { exePath, filePath });
+  },
+
+  openFilesWithApp(exePath: string, filePaths: string[]): Promise<void> {
+    return invoke<void>("open_files_with_app", { exePath, filePaths });
+  },
+
+  springLoadWindow(hwnd: number): Promise<boolean> {
+    return invoke<boolean>("spring_load_window", { hwnd });
+  },
+
+  systemPowerAction(action: "lock" | "sleep" | "downloads"): Promise<void> {
+    return invoke<void>("system_power_action", { action });
+  },
+
+  switchVirtualDesktop(action: "prev" | "next" | "new" | "overview"): Promise<void> {
+    return invoke<void>("switch_virtual_desktop", { action });
+  },
+
   onWindowsUpdated(
     handler: (snapshot: DockSnapshot) => void
   ): Promise<UnlistenFn> {
@@ -1405,5 +1434,326 @@ export const dockBridge = {
     return listen<WorkLayoutNotice>(EVENT_WORK_LAYOUT, (event) => {
       handler(event.payload);
     });
+  },
+
+  getPowerStatus(): Promise<PowerStatusSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        hasBattery: false,
+        percent: null,
+        isCharging: false,
+        acOnline: true,
+        remainingMinutes: null,
+        designedCapacityMwh: null,
+        fullChargedCapacityMwh: null,
+        healthPercent: null,
+        cycleCount: null,
+        powerRateMw: null,
+        voltageMv: null,
+        powerProfile: "balanced",
+        caffeineActive: false,
+        caffeineMode: "off",
+        caffeineRemainingSecs: null,
+        nightLightEnabled: false,
+        nightLightKelvin: 3800,
+        chargeGuard80: false,
+      });
+    }
+    return invoke<PowerStatusSnapshot>("get_power_status");
+  },
+
+  setPowerProfile(profile: "power_saver" | "balanced" | "high_performance"): Promise<PowerStatusSnapshot> {
+    return invoke<PowerStatusSnapshot>("set_power_profile", { profile });
+  },
+
+  setCaffeine(enabled: boolean, durationMinutes?: number | null): Promise<PowerStatusSnapshot> {
+    return invoke<PowerStatusSnapshot>("set_caffeine", {
+      enabled,
+      durationMinutes: durationMinutes ?? null,
+    });
+  },
+
+  setNightLight(enabled: boolean, kelvin: number): Promise<PowerStatusSnapshot> {
+    return invoke<PowerStatusSnapshot>("set_night_light", { enabled, kelvin });
+  },
+
+  setChargeGuard(enabled: boolean): Promise<PowerStatusSnapshot> {
+    return invoke<PowerStatusSnapshot>("set_charge_guard", { enabled });
+  },
+
+  onPowerUpdated(handler: (snapshot: PowerStatusSnapshot) => void): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
+    return listen<PowerStatusSnapshot>("dock://power-updated", (event) => {
+      handler(event.payload);
+    });
+  },
+
+  getGlobalThemeStatus(): Promise<import("../types/dock").GlobalThemeStatus> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        windowsDwmAvailable: false,
+        wallpaperAvailable: false,
+        windhawkDetected: false,
+        detectedTerminals: [],
+        detectedEditors: [],
+        hasBackup: false,
+        lastSyncedPreset: null,
+        lastSyncedTargets: [],
+      });
+    }
+    return invoke<import("../types/dock").GlobalThemeStatus>("get_global_theme_status");
+  },
+
+  syncGlobalThemes(
+    presetId: string,
+    options: {
+      windowsAccent: boolean;
+      wallpaper?: boolean;
+      terminal: boolean;
+      editors: boolean;
+      windhawkBridge?: boolean;
+    }
+  ): Promise<{ presetId: string; schemeName: string; syncedApps: string[]; message: string }> {
+    return invoke("sync_global_themes", {
+      presetId,
+      options: {
+        windowsAccent: options.windowsAccent,
+        wallpaper: Boolean(options.wallpaper),
+        terminal: options.terminal,
+        editors: options.editors,
+        windhawkBridge: Boolean(options.windhawkBridge),
+      },
+    });
+  },
+
+  restoreGlobalThemes(): Promise<{
+    presetId: string;
+    schemeName: string;
+    syncedApps: string[];
+    message: string;
+  }> {
+    return invoke("restore_global_themes");
+  },
+
+  killProcessByExe(exeName: string): Promise<number> {
+    return invoke<number>("kill_process_by_exe", { exeName });
+  },
+
+  listFolderEntries(
+    folder: "downloads" | "desktop" | "documents" | "home" | string,
+    limit = 20
+  ): Promise<import("../types/dock").DownloadEntry[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").DownloadEntry[]>("list_folder_entries", {
+      folder,
+      limit,
+    });
+  },
+
+  revealFileInExplorer(path: string): Promise<void> {
+    return invoke<void>("reveal_file_in_explorer", { path });
+  },
+
+  getClipboardHistory(): Promise<import("../types/dock").ClipboardSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({ items: [], paused: false });
+    }
+    return invoke<import("../types/dock").ClipboardSnapshot>("get_clipboard_history");
+  },
+
+  copyClipboardItem(id: string): Promise<import("../types/dock").ClipboardSnapshot> {
+    return invoke<import("../types/dock").ClipboardSnapshot>("copy_clipboard_item", { id });
+  },
+
+  togglePinClipboardItem(id: string): Promise<import("../types/dock").ClipboardSnapshot> {
+    return invoke<import("../types/dock").ClipboardSnapshot>("toggle_pin_clipboard_item", { id });
+  },
+
+  deleteClipboardItem(id: string): Promise<import("../types/dock").ClipboardSnapshot> {
+    return invoke<import("../types/dock").ClipboardSnapshot>("delete_clipboard_item", { id });
+  },
+
+  clearClipboardHistory(includePinned = false): Promise<import("../types/dock").ClipboardSnapshot> {
+    return invoke<import("../types/dock").ClipboardSnapshot>("clear_clipboard_history", {
+      includePinned,
+    });
+  },
+
+  setClipboardPaused(paused: boolean): Promise<import("../types/dock").ClipboardSnapshot> {
+    return invoke<import("../types/dock").ClipboardSnapshot>("set_clipboard_paused", { paused });
+  },
+
+  onClipboardUpdated(
+    handler: (snap: import("../types/dock").ClipboardSnapshot) => void
+  ): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
+    return listen<import("../types/dock").ClipboardSnapshot>(
+      "dock://clipboard-updated",
+      (event) => handler(event.payload)
+    );
+  },
+
+  tileActiveWindow(mode: import("../types/dock").WindowTileMode): Promise<boolean> {
+    return invoke<boolean>("tile_active_window", { mode });
+  },
+
+  triggerScreenSnip(): Promise<void> {
+    return invoke<void>("trigger_screen_snip");
+  },
+
+  listCommunityThemes(): Promise<import("../types/dock").CommunityThemeManifest[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").CommunityThemeManifest[]>("list_community_themes");
+  },
+
+  importCommunityTheme(rawJson: string): Promise<import("../types/dock").CommunityThemeManifest> {
+    return invoke<import("../types/dock").CommunityThemeManifest>("import_community_theme", {
+      rawJson,
+    });
+  },
+
+  deleteCommunityTheme(id: string): Promise<void> {
+    return invoke<void>("delete_community_theme", { id });
+  },
+
+  openThemesFolder(): Promise<void> {
+    return invoke<void>("open_themes_folder");
+  },
+
+  getDebloatStatus(): Promise<import("../types/dock").DebloatSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        tweaks: [],
+        hasBackup: false,
+        appliedCount: 0,
+        totalCount: 0,
+        message: null,
+      });
+    }
+    return invoke<import("../types/dock").DebloatSnapshot>("get_debloat_status");
+  },
+
+  setDebloatTweak(id: string, enabled: boolean): Promise<import("../types/dock").DebloatSnapshot> {
+    return invoke<import("../types/dock").DebloatSnapshot>("set_debloat_tweak", { id, enabled });
+  },
+
+  applyDevDebloatProfile(): Promise<import("../types/dock").DebloatSnapshot> {
+    return invoke<import("../types/dock").DebloatSnapshot>("apply_dev_debloat_profile");
+  },
+
+  restoreAllDebloatDefaults(): Promise<import("../types/dock").DebloatSnapshot> {
+    return invoke<import("../types/dock").DebloatSnapshot>("restore_all_debloat_defaults");
+  },
+
+  listDirectoryDetailed(
+    path?: string | null,
+    showHidden = false
+  ): Promise<import("../types/dock").DirectoryListing> {
+    return invoke<import("../types/dock").DirectoryListing>("list_directory_detailed", {
+      path: path ?? null,
+      showHidden,
+    });
+  },
+
+  readFilePreview(path: string): Promise<import("../types/dock").FilePreviewResult> {
+    return invoke<import("../types/dock").FilePreviewResult>("read_file_preview", { path });
+  },
+
+  createDirectoryAt(parent: string, name: string): Promise<string> {
+    return invoke<string>("create_directory_at", { parent, name });
+  },
+
+  openPathDefault(path: string): Promise<void> {
+    return invoke<void>("open_path_default", { path });
+  },
+
+  openPathInTool(
+    path: string,
+    tool: "terminal" | "code" | "cursor" | "explorer"
+  ): Promise<void> {
+    return invoke<void>("open_path_in_tool", { path, tool });
+  },
+
+  listInstalledApps(): Promise<import("../types/dock").InstalledAppEntry[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").InstalledAppEntry[]>("list_installed_apps");
+  },
+
+  launchInstalledApp(path: string): Promise<void> {
+    return invoke<void>("launch_installed_app", { path });
+  },
+
+  runPowerAction(action: "lock" | "sleep" | "restart" | "shutdown"): Promise<void> {
+    return invoke<void>("run_power_action", { action });
+  },
+
+  activateVeliqOsMode(options?: {
+    themeId?: string;
+    hideDesktopIcons?: boolean;
+    applyDebloat?: boolean;
+  }): Promise<DockSettings> {
+    return invoke<DockSettings>("activate_veliq_os_mode", {
+      themeId: options?.themeId ?? null,
+      hideDesktopIcons: options?.hideDesktopIcons ?? true,
+      applyDebloat: options?.applyDebloat ?? true,
+    });
+  },
+
+  restoreWindowsMode(): Promise<DockSettings> {
+    return invoke<DockSettings>("restore_windows_mode");
+  },
+
+  openVeliqFilesWindow(path?: string | null): Promise<void> {
+    return invoke<void>("open_veliq_files_window", { path: path ?? null });
+  },
+
+  renameEntry(path: string, newName: string): Promise<string> {
+    return invoke<string>("rename_entry", { path, newName });
+  },
+
+  deleteToTrash(path: string): Promise<void> {
+    return invoke<void>("delete_to_trash", { path });
+  },
+
+  copyOrMoveEntry(srcPath: string, destDir: string, isMove: boolean): Promise<string> {
+    return invoke<string>("copy_or_move_entry", { srcPath, destDir, isMove });
+  },
+
+  getWindhawkStatus(): Promise<import("../types/dock").WindhawkEngineStatus> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        installed: false,
+        running: false,
+        wingetAvailable: false,
+        explorerStylerInstalled: false,
+        startStylerInstalled: false,
+        notifStylerInstalled: false,
+        lastRegPath: null,
+        exportDir: "",
+      });
+    }
+    return invoke<import("../types/dock").WindhawkEngineStatus>("get_windhawk_status");
+  },
+
+  installWindhawk(): Promise<void> {
+    return invoke<void>("install_windhawk");
+  },
+
+  openWindhawkMods(): Promise<void> {
+    return invoke<void>("open_windhawk_mods");
+  },
+
+  applyWindhawkLiveTheme(presetId: string): Promise<string> {
+    return invoke<string>("apply_windhawk_live_theme", { presetId });
   },
 };
