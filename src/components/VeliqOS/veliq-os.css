@@ -178,7 +178,7 @@
 .vos-icon-btn.is-primary {
   background: var(--q-accent);
   border-color: var(--q-accent);
-  color: #0b0c10;
+  color: var(--q-accent-ink, var(--at-accent-ink, #0b0c10));
   font-weight: 700;
 }
 
@@ -693,7 +693,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr) 340px;
+  grid-template-columns: clamp(134px, 18vw, 176px) minmax(240px, 1fr) clamp(210px, 28vw, 340px);
 }
 
 .vfiles-sidebar {
@@ -1037,6 +1037,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 6px 12px;
   border-top: 1px solid var(--q-sep, rgba(255, 255, 255, 0.08));
   background: rgba(0, 0, 0, 0.22);
@@ -1044,6 +1045,13 @@
   font-size: 10.5px;
   color: var(--q-text-dim);
   flex-shrink: 0;
+}
+
+.vfiles-statusbar > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vfiles-standalone-root {
@@ -1061,6 +1069,12 @@
   border-bottom: 1px solid var(--q-sep, rgba(255, 255, 255, 0.08));
   background: rgba(0, 0, 0, 0.22);
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vfiles-tabstrip::-webkit-scrollbar {
+  display: none;
 }
 
 .vfiles-tab {
@@ -1081,6 +1095,7 @@
 
 .vfiles-tab.is-active {
   background: var(--q-surface-bg);
+  background-size: var(--q-surface-bg-size, auto);
   border-color: var(--q-sep, rgba(255, 255, 255, 0.12));
   color: var(--q-accent);
   font-weight: 650;
@@ -1136,6 +1151,8 @@
       transparent 65%
     ),
     var(--q-surface-bg);
+  background-size: 100% 100%, var(--q-surface-bg-size, auto);
+  overflow: hidden;
   border: var(--q-surface-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.09),
@@ -1324,7 +1341,7 @@
 
 .sm-table-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 54px 66px 38px;
+  grid-template-columns: minmax(0, 1fr) 54px 66px 54px;
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
@@ -1363,10 +1380,21 @@
 .sm-proc-row-pro {
   position: relative;
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 54px 66px 38px;
+  grid-template-columns: minmax(0, 1fr) 54px 66px 54px;
   align-items: center;
   gap: 6px;
+  padding: 6px 8px !important;
   overflow: hidden;
+}
+
+.sm-proc-row-pro .sm-proc-stat {
+  text-align: right;
+}
+
+.sm-proc-row-pro .sm-proc-kill:focus-visible {
+  opacity: 1 !important;
+  outline: 1.5px solid var(--q-accent);
+  outline-offset: 1px;
 }
 
 .sm-row-heat {

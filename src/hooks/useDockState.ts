@@ -386,38 +386,37 @@ export function useDockState(scope: DockStateScope = "all") {
   useEffect(() => {
     if (!vibeActive || vibePaused) return;
     const id = window.setInterval(() => {
-      setVibeSeconds((prev) => {
-        if (prev <= 1) {
-          setVibeActive(false);
-          setVibePaused(false);
-          if (isPrimaryDockHost) {
-            ambientEngine.playChime("complete");
-            const cur = vibeRef.current;
-            const mins = Math.max(1, Math.round(cur.totalSeconds / 60));
-            dockBridge
-              .recordFocusSession(null, mins, cur.totalSeconds, true)
-              .catch(() => {});
-            const debrief: VibeDebrief = {
-              completed: true,
-              elapsedSeconds: cur.totalSeconds,
-              intention: cur.intention,
-              dirtyFiles: telemetryRef.current.git?.dirtyCount ?? 0,
-              agentsDone: agentSnapshotRef.current.analytics.doneCount ?? 0,
-              minimizedCount: cur.minimizedCount,
-            };
-            setVibeDebrief(debrief);
-            emit("dock://vibe-sync", {
-              ...cur,
-              active: false,
-              paused: false,
-              seconds: 0,
-              debrief,
-            }).catch(() => {});
-          }
-          return 0;
+      const cur = vibeRef.current;
+      if (cur.seconds <= 1) {
+        setVibeSeconds(0);
+        setVibeActive(false);
+        setVibePaused(false);
+        if (isPrimaryDockHost) {
+          ambientEngine.playChime("complete");
+          const mins = Math.max(1, Math.round(cur.totalSeconds / 60));
+          dockBridge
+            .recordFocusSession(null, mins, cur.totalSeconds, true)
+            .catch(() => {});
+          const debrief: VibeDebrief = {
+            completed: true,
+            elapsedSeconds: cur.totalSeconds,
+            intention: cur.intention,
+            dirtyFiles: telemetryRef.current.git?.dirtyCount ?? 0,
+            agentsDone: agentSnapshotRef.current.analytics.doneCount ?? 0,
+            minimizedCount: cur.minimizedCount,
+          };
+          setVibeDebrief(debrief);
+          emit("dock://vibe-sync", {
+            ...cur,
+            active: false,
+            paused: false,
+            seconds: 0,
+            debrief,
+          }).catch(() => {});
         }
-        return prev - 1;
-      });
+        return;
+      }
+      setVibeSeconds((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(id);
   }, [vibeActive, vibePaused, isPrimaryDockHost]);
@@ -425,19 +424,19 @@ export function useDockState(scope: DockStateScope = "all") {
   useEffect(() => {
     if (!pomodoroRunning) return;
     const id = window.setInterval(() => {
-      setPomodoroSeconds((prev) => {
-        if (prev <= 1) {
-          setPomodoroRunning(false);
-          if (isPrimaryDockHost) {
-            const mins = pomoRef.current.presetMins;
-            dockBridge
-              .recordFocusSession(null, mins, mins * 60, true)
-              .catch(() => {});
-          }
-          return 0;
+      const cur = pomoRef.current;
+      if (cur.seconds <= 1) {
+        setPomodoroSeconds(0);
+        setPomodoroRunning(false);
+        if (isPrimaryDockHost) {
+          const mins = cur.presetMins;
+          dockBridge
+            .recordFocusSession(null, mins, mins * 60, true)
+            .catch(() => {});
         }
-        return prev - 1;
-      });
+        return;
+      }
+      setPomodoroSeconds((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(id);
   }, [pomodoroRunning, isPrimaryDockHost]);

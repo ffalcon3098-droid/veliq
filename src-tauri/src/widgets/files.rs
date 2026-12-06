@@ -151,18 +151,23 @@ fn build_breadcrumbs(path: &Path) -> Vec<BreadcrumbPart> {
     let mut accum = PathBuf::new();
     for comp in path.components() {
         accum.push(comp.as_os_str());
-        let label = comp.as_os_str().to_string_lossy().to_string();
-        if label == "\\" || label == "/" {
+        if matches!(comp, std::path::Component::RootDir) {
             continue;
         }
+        let label = comp.as_os_str().to_string_lossy().to_string();
         let clean_label = label.trim_end_matches('\\').to_string();
+        let crumb_path = if matches!(comp, std::path::Component::Prefix(_)) {
+            format!("{}\\", clean_label)
+        } else {
+            accum.to_string_lossy().to_string()
+        };
         parts.push(BreadcrumbPart {
             label: if clean_label.is_empty() {
                 label
             } else {
                 clean_label
             },
-            path: accum.to_string_lossy().to_string(),
+            path: crumb_path,
         });
     }
     parts
@@ -247,12 +252,12 @@ pub fn list_directory_detailed(
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
 
+    let total_dirs = entries.iter().filter(|e| e.is_dir).count();
+    let total_files = entries.len().saturating_sub(total_dirs);
+
     if entries.len() > 600 {
         entries.truncate(600);
     }
-
-    let total_dirs = entries.iter().filter(|e| e.is_dir).count();
-    let total_files = entries.len().saturating_sub(total_dirs);
     let parent_path = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -310,9 +315,11 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
         let mut subdirs = 0usize;
         let mut files = 0usize;
         let mut sample = Vec::new();
+        let mut dir_truncated = false;
         if let Ok(rd) = std::fs::read_dir(&p) {
             for (idx, ent) in rd.flatten().enumerate() {
                 if idx >= 240 {
+                    dir_truncated = true;
                     break;
                 }
                 let is_d = ent.file_type().map(|t| t.is_dir()).unwrap_or(false);
@@ -342,7 +349,7 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
             dir_subdirs: Some(subdirs),
             dir_files: Some(files),
             dir_sample: sample,
-            truncated: false,
+            truncated: dir_truncated,
         });
     }
 
@@ -524,28 +531,58 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
     })
 }
 
-pub fn create_directory_at(parent: &str, name: &str) -> Result<String, String> {
-    let clean = name.trim().replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "");
-    if clean.is_empty() {
-        return Err("Folder name cannot be empty.".into());
+fn validate_win_entry_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Name cannot be empty.".into());
     }
+    if trimmed == "." || trimmed == ".." {
+        return Err("Invalid relative name.".into());
+    }
+    if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+        return Err("Windows filenames cannot end with a dot or space.".into());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+    {
+        return Err("Name contains invalid Windows filename characters.".into());
+    }
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&stem.as_str()) {
+        return Err(format!("'{trimmed}' is a reserved Windows device name."));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn create_directory_at(parent: &str, name: &str) -> Result<String, String> {
+    let clean = validate_win_entry_name(name)?;
     let target = PathBuf::from(parent).join(&clean);
-    std::fs::create_dir_all(&target).map_err(|e| format!("Create folder failed: {e}"))?;
+    if target.exists() {
+        return Err(format!("'{clean}' already exists."));
+    }
+    std::fs::create_dir(&target).map_err(|e| format!("Create folder failed: {e}"))?;
     Ok(target.to_string_lossy().to_string())
 }
 
 pub fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
-    let clean = new_name
-        .trim()
-        .replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "");
-    if clean.is_empty() {
-        return Err("New name cannot be empty.".into());
-    }
+    let clean = validate_win_entry_name(new_name)?;
     let src = PathBuf::from(path);
     let Some(parent) = src.parent() else {
         return Err("Cannot determine parent folder.".into());
     };
     let dst = parent.join(&clean);
+    if dst.exists() && !src.to_string_lossy().eq_ignore_ascii_case(&dst.to_string_lossy()) {
+        return Err(format!("'{clean}' already exists."));
+    }
     std::fs::rename(&src, &dst).map_err(|e| format!("Rename failed: {e}"))?;
     Ok(dst.to_string_lossy().to_string())
 }
@@ -559,8 +596,18 @@ pub fn delete_to_trash(path: &str) -> Result<(), String> {
         SHFILEOPSTRUCTW,
     };
 
+    if path.contains('\0') || path.contains('*') || path.contains('?') {
+        return Err("Invalid path characters for Recycle Bin delete.".into());
+    }
+    let canon = std::fs::canonicalize(path)
+        .map_err(|e| format!("Target path not found: {e}"))?;
+    let clean_str = canon
+        .to_string_lossy()
+        .trim_start_matches("\\\\?\\")
+        .replace('/', "\\");
+
     // Double-null-terminated UTF-16 string required by SHFileOperationW
-    let mut wide: Vec<u16> = path.encode_utf16().collect();
+    let mut wide: Vec<u16> = clean_str.encode_utf16().collect();
     wide.push(0);
     wide.push(0);
 
@@ -578,6 +625,9 @@ pub fn delete_to_trash(path: &str) -> Result<(), String> {
     let code = unsafe { SHFileOperationW(&mut op) };
     if code != 0 {
         return Err(format!("Recycle Bin delete failed (code {code})."));
+    }
+    if op.fAnyOperationsAborted.as_bool() {
+        return Err("Recycle Bin operation was aborted.".into());
     }
     Ok(())
 }
@@ -597,6 +647,9 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            continue;
+        }
         let target = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_recursive(&entry.path(), &target)?;
@@ -607,20 +660,58 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn unique_copy_path(dest_dir: &Path, src: &Path) -> PathBuf {
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("copy");
+    let ext = src.extension().and_then(|s| s.to_str());
+    for n in 1..=999usize {
+        let suffix = if n == 1 {
+            " - copy".to_string()
+        } else {
+            format!(" - copy ({n})")
+        };
+        let candidate = match ext {
+            Some(e) if !e.is_empty() => dest_dir.join(format!("{stem}{suffix}.{e}")),
+            _ => dest_dir.join(format!("{stem}{suffix}")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dest_dir.join(format!("{stem} - copy-overflow"))
+}
+
 pub fn copy_or_move_entry(src_path: &str, dest_dir: &str, is_move: bool) -> Result<String, String> {
-    let src = PathBuf::from(src_path);
+    let src = std::fs::canonicalize(src_path).map_err(|e| format!("Source not found: {e}"))?;
+    let dest = std::fs::canonicalize(dest_dir).map_err(|e| format!("Destination not found: {e}"))?;
+    if !dest.is_dir() {
+        return Err("Destination must be a directory.".into());
+    }
+    if src.is_dir() && (dest == src || dest.starts_with(&src)) {
+        return Err("Cannot copy or move a folder into itself.".into());
+    }
+
     let Some(file_name) = src.file_name() else {
         return Err("Invalid source path.".into());
     };
-    let mut dst = PathBuf::from(dest_dir).join(file_name);
-    if dst == src {
-        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("copy");
-        let ext = src.extension().and_then(|s| s.to_str());
-        let copy_name = match ext {
-            Some(e) if !e.is_empty() => format!("{stem} - copy.{e}"),
-            _ => format!("{stem} - copy"),
-        };
-        dst = PathBuf::from(dest_dir).join(copy_name);
+    let mut dst = dest.join(file_name);
+    let same_target = dst.exists()
+        && std::fs::canonicalize(&dst)
+            .map(|c| c == src)
+            .unwrap_or(false);
+
+    if same_target {
+        if is_move {
+            return Ok(src.to_string_lossy().trim_start_matches("\\\\?\\").to_string());
+        }
+        dst = unique_copy_path(&dest, &src);
+    } else if dst.exists() {
+        if is_move {
+            return Err(format!(
+                "Destination '{}' already exists.",
+                file_name.to_string_lossy()
+            ));
+        }
+        dst = unique_copy_path(&dest, &src);
     }
 
     if is_move {
@@ -638,28 +729,72 @@ pub fn copy_or_move_entry(src_path: &str, dest_dir: &str, is_move: bool) -> Resu
     } else {
         std::fs::copy(&src, &dst).map_err(|e| format!("Copy file failed: {e}"))?;
     }
-    Ok(dst.to_string_lossy().to_string())
+    Ok(dst.to_string_lossy().trim_start_matches("\\\\?\\").to_string())
+}
+
+#[cfg(windows)]
+fn shell_execute_open(path: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Empty or invalid path.".into());
+    }
+    let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let target: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (res.0 as isize) <= 32 {
+        return Err(format!("ShellExecuteW failed (code {})", res.0 as isize));
+    }
+    Ok(())
 }
 
 pub fn open_path_default(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", path])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed opening path: {e}"))?;
+        shell_execute_open(path)?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn resolve_editor_exe(tool: &str) -> Option<PathBuf> {
+    let local = std::env::var("LOCALAPPDATA").ok();
+    let pf = std::env::var("ProgramFiles").ok();
+    let mut candidates = Vec::new();
+    match tool {
+        "code" => {
+            if let Some(ref l) = local {
+                candidates.push(PathBuf::from(l).join("Programs\\Microsoft VS Code\\Code.exe"));
+            }
+            if let Some(ref p) = pf {
+                candidates.push(PathBuf::from(p).join("Microsoft VS Code\\Code.exe"));
+            }
+        }
+        "cursor" => {
+            if let Some(ref l) = local {
+                candidates.push(PathBuf::from(l).join("Programs\\cursor\\Cursor.exe"));
+            }
+        }
+        _ => {}
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 pub fn open_path_in_tool(path: &str, tool: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let p = PathBuf::from(path);
         let dir = if p.is_dir() {
             p.clone()
@@ -679,19 +814,18 @@ pub fn open_path_in_tool(path: &str, tool: &str) -> Result<(), String> {
                         .map_err(|e| format!("Terminal launch failed: {e}"))?;
                 }
             }
-            "code" => {
-                std::process::Command::new("cmd")
-                    .args(["/C", "code", path])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
-                    .map_err(|e| format!("VS Code launch failed: {e}"))?;
-            }
-            "cursor" => {
-                std::process::Command::new("cmd")
-                    .args(["/C", "cursor", path])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
-                    .map_err(|e| format!("Cursor launch failed: {e}"))?;
+            "code" | "cursor" => {
+                if let Some(exe) = resolve_editor_exe(tool) {
+                    std::process::Command::new(exe)
+                        .arg(path)
+                        .spawn()
+                        .map_err(|e| format!("{tool} launch failed: {e}"))?;
+                } else {
+                    return Err(format!(
+                        "{} executable not found in standard install locations.",
+                        if tool == "code" { "VS Code" } else { "Cursor" }
+                    ));
+                }
             }
             _ => {
                 std::process::Command::new("explorer.exe")

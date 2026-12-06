@@ -335,6 +335,12 @@ fn set_desktop_icons_visible(should_be_visible: bool) {
     }
 
     unsafe extern "system" fn enum_workerw(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+        let mut cls = [0u16; 32];
+        let n = GetClassNameW(hwnd, &mut cls);
+        if n <= 0 || String::from_utf16_lossy(&cls[..n as usize]) != "WorkerW" {
+            return BOOL(1);
+        }
         let out = &mut *(lparam.0 as *mut HWND);
         let def_w = wide("SHELLDLL_DefView");
         if let Ok(dv) = FindWindowExW(hwnd, HWND::default(), PCWSTR(def_w.as_ptr()), PCWSTR::null()) {
@@ -456,8 +462,8 @@ pub fn get_debloat_status(app_data_dir: &Path) -> DebloatSnapshot {
         },
         DebloatTweakItem {
             id: "hide_desktop_icons".into(),
-            title: "Clean Omarchy Desktop (Hide Windows Desktop Icons)".into(),
-            tr_title: "Temiz Omarchy Masaüstü (Masaüstü İkonlarını Gizle)".into(),
+            title: "Clean Minimal Desktop (Hide Windows Desktop Icons)".into(),
+            tr_title: "Sade Masaüstü (Masaüstü İkonlarını Gizle)".into(),
             description: "Hides desktop shortcut clutter instantly for a pure calm canvas (1-click reversible).".into(),
             tr_description: "Masaüstü ikon karmaşasını anında gizler (tek tıkla geri alınabilir).".into(),
             category: "OS".into(),
@@ -519,6 +525,8 @@ pub fn restore_all_debloat_defaults(app_data_dir: &Path) -> Result<DebloatSnapsh
         let bak = load_backup(app_data_dir);
         #[cfg(windows)]
         {
+            let hide_icons_key = format!("{ADV_KEY}||HideIcons");
+            let orig_hide_icons = bak.dwords.get(&hide_icons_key).copied();
             for (compound, orig) in bak.dwords {
                 if let Some((subkey, name)) = compound.split_once("||") {
                     match orig {
@@ -534,7 +542,9 @@ pub fn restore_all_debloat_defaults(app_data_dir: &Path) -> Result<DebloatSnapsh
             if let Some(existed) = bak.classic_menu_existed {
                 let _ = set_classic_context_menu(existed);
             }
-            set_desktop_icons_visible(true);
+            if let Some(orig_val) = orig_hide_icons {
+                set_desktop_icons_visible(orig_val != Some(1));
+            }
         }
         let _ = std::fs::remove_file(&p);
     }

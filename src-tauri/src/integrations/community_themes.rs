@@ -110,7 +110,7 @@ fn default_accent_fg() -> String {
 
 fn parse_hex_tuple(hex: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
     let h = hex.trim().trim_start_matches('#');
-    if h.len() == 6 {
+    if h.is_ascii() && h.len() == 6 {
         if let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&h[0..2], 16),
             u8::from_str_radix(&h[2..4], 16),
@@ -120,6 +120,79 @@ fn parse_hex_tuple(hex: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
         }
     }
     fallback
+}
+
+fn sanitize_single_line(s: &str, max_len: usize) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0') && !c.is_control())
+        .take(max_len)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn sanitize_hex_color(raw: &str, fallback: &str) -> String {
+    let h = raw.trim().trim_start_matches('#');
+    if h.is_ascii() && h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+        format!("#{}", h.to_ascii_uppercase())
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn sanitize_wallpaper_image(raw: Option<String>) -> Option<String> {
+    let s = raw.map(|v| sanitize_single_line(&v, 400)).unwrap_or_default();
+    if s.is_empty() || s.starts_with("\\\\") || s.starts_with("//") {
+        return None;
+    }
+    let ext = Path::new(&s)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn sanitize_manifest_fields(m: &mut CommunityThemeManifest) {
+    m.name = sanitize_single_line(&m.name, 64);
+    m.author = sanitize_single_line(&m.author, 48);
+    m.version = sanitize_single_line(&m.version, 24);
+    m.badge = sanitize_single_line(&m.badge, 16).to_uppercase();
+    m.tagline = sanitize_single_line(&m.tagline, 140);
+    m.bg_hex = sanitize_hex_color(&m.bg_hex, "#161822");
+    m.bg_elevated_hex = sanitize_hex_color(&m.bg_elevated_hex, "#1E2130");
+    m.border_hex = sanitize_hex_color(&m.border_hex, "#2F3549");
+    m.fg_hex = sanitize_hex_color(&m.fg_hex, "#ECEFF6");
+    m.accent_hex = sanitize_hex_color(&m.accent_hex, "#7AA2F7");
+    m.accent_fg_hex = sanitize_hex_color(&m.accent_fg_hex, "#0B0C0E");
+    m.swatches = [
+        sanitize_hex_color(&m.swatches[0], &m.bg_elevated_hex),
+        sanitize_hex_color(&m.swatches[1], &m.accent_hex),
+        sanitize_hex_color(&m.swatches[2], &m.accent_hex),
+    ];
+    m.tokens.text = sanitize_single_line(&m.tokens.text, 64);
+    m.tokens.text_muted = sanitize_single_line(&m.tokens.text_muted, 64);
+    m.tokens.accent = sanitize_hex_color(&m.tokens.accent, &m.accent_hex);
+    m.tokens.clock_color = sanitize_hex_color(&m.tokens.clock_color, &m.accent_hex);
+    m.tokens.bar_bg = sanitize_single_line(&m.tokens.bar_bg, 220);
+    m.tokens.surface_bg = sanitize_single_line(&m.tokens.surface_bg, 220);
+    m.tokens.surface_elevated = sanitize_single_line(&m.tokens.surface_elevated, 120);
+    m.tokens.border = sanitize_single_line(&m.tokens.border, 120);
+    m.wallpaper_style = m
+        .wallpaper_style
+        .as_deref()
+        .map(|s| sanitize_single_line(s, 24).to_ascii_lowercase())
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "auto" | "ridges" | "aurora" | "waves" | "orbital" | "dunes" | "sakura" | "minimal"
+            )
+        });
+    m.wallpaper_image = sanitize_wallpaper_image(m.wallpaper_image.take());
 }
 
 fn fmt_hex(rgb: (u8, u8, u8)) -> String {
@@ -257,9 +330,9 @@ fn build_manifest_from_flexible(input: FlexibleThemeInput) -> Result<CommunityTh
         topbar_radius,
     });
 
-    Ok(CommunityThemeManifest {
+    let mut manifest = CommunityThemeManifest {
         id,
-        name: input.name.trim().to_string(),
+        name: sanitize_single_line(&input.name, 64),
         author: input.author.filter(|s| !s.trim().is_empty()).unwrap_or_else(default_author),
         version: input.version.filter(|s| !s.trim().is_empty()).unwrap_or_else(default_version),
         badge: input
@@ -282,7 +355,9 @@ fn build_manifest_from_flexible(input: FlexibleThemeInput) -> Result<CommunityTh
         accent_fg_hex,
         wallpaper_style: input.wallpaper_style.filter(|s| !s.trim().is_empty()),
         wallpaper_image: input.wallpaper_image.filter(|s| !s.trim().is_empty()),
-    })
+    };
+    sanitize_manifest_fields(&mut manifest);
+    Ok(manifest)
 }
 
 pub fn builtin_community_themes() -> Vec<CommunityThemeManifest> {
@@ -654,8 +729,18 @@ fn sanitize_theme_id(raw: &str) -> String {
         .to_ascii_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .take(64)
         .collect();
-    cleaned.trim_matches('-').to_string()
+    let trimmed = cleaned.trim_matches(['-', '_', '.']).to_string();
+    const RESERVED: &[&str] = &[
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    if RESERVED.contains(&trimmed.as_str()) {
+        format!("theme-{trimmed}")
+    } else {
+        trimmed
+    }
 }
 
 pub fn list_community_themes(app_data_dir: &Path) -> Vec<CommunityThemeManifest> {
@@ -682,6 +767,7 @@ pub fn list_community_themes(app_data_dir: &Path) -> Vec<CommunityThemeManifest>
                         continue;
                     }
                     manifest.built_in = false;
+                    sanitize_manifest_fields(&mut manifest);
                     custom.push(manifest);
                 }
             }
@@ -699,7 +785,10 @@ pub fn list_community_themes(app_data_dir: &Path) -> Vec<CommunityThemeManifest>
 }
 
 pub fn find_community_theme(app_data_dir: &Path, id: &str) -> Option<CommunityThemeManifest> {
-    let target = id.trim().to_ascii_lowercase();
+    let target = sanitize_theme_id(id);
+    if target.is_empty() {
+        return None;
+    }
     list_community_themes(app_data_dir)
         .into_iter()
         .find(|t| t.id == target)
@@ -712,6 +801,7 @@ pub fn import_community_theme_json(
     let manifest = match serde_json::from_str::<CommunityThemeManifest>(raw_json) {
         Ok(mut full) => {
             full.id = sanitize_theme_id(&full.id);
+            sanitize_manifest_fields(&mut full);
             if full.id.is_empty() || full.name.trim().is_empty() {
                 return Err("Theme manifest requires non-empty `id` and `name`.".to_string());
             }
@@ -734,13 +824,48 @@ pub fn import_community_theme_json(
 
 pub fn delete_community_theme(app_data_dir: &Path, id: &str) -> Result<(), String> {
     let clean = sanitize_theme_id(id);
-    let target = themes_dir(app_data_dir).join(format!("{clean}.json"));
-    if target.is_file() {
-        std::fs::remove_file(&target).map_err(|e| format!("Delete theme failed: {e}"))?;
-        Ok(())
-    } else {
-        Err("Only custom user-installed themes can be deleted.".to_string())
+    let dir = themes_dir(app_data_dir);
+    let mut removed = false;
+    let direct = dir.join(format!("{clean}.json"));
+    if direct.is_file() {
+        std::fs::remove_file(&direct).map_err(|e| format!("Delete theme failed: {e}"))?;
+        removed = true;
+    } else if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                    if let Some(fid) = val.get("id").and_then(|v| v.as_str()) {
+                        if sanitize_theme_id(fid) == clean {
+                            std::fs::remove_file(&path)
+                                .map_err(|e| format!("Delete theme failed: {e}"))?;
+                            removed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
+    if !removed {
+        return Err("Only custom user-installed themes can be deleted.".to_string());
+    }
+    // Prune cached generated wallpapers for the deleted theme so disk does not leak.
+    let wp_dir = app_data_dir.join("wallpapers");
+    let prefix = format!("quarz-v4-community-{clean}-");
+    let legacy_prefix = format!("quarz-v3-community-{clean}");
+    if let Ok(entries) = std::fs::read_dir(&wp_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) || name.starts_with(&legacy_prefix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn terminal_scheme_from_community(m: &CommunityThemeManifest) -> Value {

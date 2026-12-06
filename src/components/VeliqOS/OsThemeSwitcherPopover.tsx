@@ -6,6 +6,7 @@ import {
   Palette,
   RotateCcw,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import {
@@ -26,10 +27,12 @@ interface OsThemeSwitcherPopoverProps {
 export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
   settings,
   onUpdateSettings,
+  onClose,
 }) => {
   const isTr = settings.language === "tr";
   const [communityThemes, setCommunityThemes] = useState<CommunityThemeManifest[]>([]);
   const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
 
   useEffect(() => {
     dockBridge.listCommunityThemes().then(setCommunityThemes).catch(() => {});
@@ -87,8 +90,19 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             <ImageIcon size={11} />
             <span>{isTr ? "Oto BG" : "Auto BG"}</span>
           </button>
+          <button
+            type="button"
+            className="vos-icon-btn"
+            style={{ padding: "3px 5px" }}
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <X size={11} />
+          </button>
         </div>
       </div>
+
+      {errMsg && <div className="vstudio-status-note">{errMsg}</div>}
 
       <div style={{ display: "flex", gap: 6 }}>
         {!settings.veliqOsMode ? (
@@ -99,6 +113,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             disabled={busy}
             onClick={async () => {
               setBusy(true);
+              setErrMsg(null);
               try {
                 const updated = await dockBridge.activateVeliqOsMode({
                   themeId:
@@ -109,6 +124,8 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
                   applyDebloat: true,
                 });
                 onUpdateSettings(updated);
+              } catch (err) {
+                setErrMsg(err instanceof Error ? err.message : String(err));
               } finally {
                 setBusy(false);
               }
@@ -125,9 +142,12 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             disabled={busy}
             onClick={async () => {
               setBusy(true);
+              setErrMsg(null);
               try {
                 const updated = await dockBridge.restoreWindowsMode();
                 onUpdateSettings(updated);
+              } catch (err) {
+                setErrMsg(err instanceof Error ? err.message : String(err));
               } finally {
                 setBusy(false);
               }
@@ -160,6 +180,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             <button
               key={ct.id}
               type="button"
+              disabled={busy}
               className={`vos-app-row ${active ? "is-focused" : ""}`}
               onClick={() => {
                 const next: DockSettings = {
@@ -207,6 +228,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             <button
               key={p.id}
               type="button"
+              disabled={busy}
               className={`vos-app-row ${active ? "is-focused" : ""}`}
               onClick={() => {
                 const next = applyThemePresetToSettings(settings, p.id);

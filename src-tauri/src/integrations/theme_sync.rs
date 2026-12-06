@@ -95,7 +95,7 @@ struct ResolvedPalette {
 
 fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
     let h = hex.trim().trim_start_matches('#');
-    if h.len() >= 6 {
+    if h.is_ascii() && h.len() >= 6 {
         let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(18);
         let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(20);
         let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(26);
@@ -394,15 +394,16 @@ pub fn strip_jsonc(input: &str) -> String {
     while i < bytes.len() {
         let b = bytes[i];
         if in_str {
-            out.push(b as char);
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
             if escaped {
                 escaped = false;
-            } else if b == b'\\' {
+            } else if ch == '\\' {
                 escaped = true;
-            } else if b == b'"' {
+            } else if ch == '"' {
                 in_str = false;
             }
-            i += 1;
+            i += ch.len_utf8();
             continue;
         }
         if b == b'"' {
@@ -603,9 +604,18 @@ fn ensure_quarz_wallpaper_png(
     app_data_dir: &Path,
 ) -> Result<PathBuf, String> {
     if let Some(ref custom_img) = pal.wallpaper_image {
-        let p = PathBuf::from(custom_img.trim());
-        if p.is_file() {
-            return Ok(p);
+        let trimmed = custom_img.trim();
+        // Block UNC paths to prevent unintended SMB/NTLMv2 outbound connections
+        if !trimmed.is_empty() && !trimmed.starts_with("\\\\") && !trimmed.starts_with("//") {
+            let p = PathBuf::from(trimmed);
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") && p.is_file() {
+                return Ok(p);
+            }
         }
     }
 
@@ -1366,11 +1376,27 @@ fn ensure_quarz_wallpaper_png(
         }
     }
 
-    let tmp = dir.join(format!("{file_stem}.tmp.png"));
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{file_stem}.{}.{seq}.tmp.png", std::process::id()));
     img.save(&tmp)
         .map_err(|e| format!("Failed saving Quarz wallpaper: {e}"))?;
     std::fs::rename(&tmp, &path)
         .map_err(|e| format!("Failed committing Quarz wallpaper: {e}"))?;
+
+    // Prune older fingerprinted wallpapers for this same custom theme so repeated studio edits don't bloat disk
+    if pal.is_community {
+        let same_prefix = format!("quarz-v4-community-{}-", pal.preset_id);
+        let cur_name = format!("{file_stem}.png");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for ent in entries.flatten() {
+                let n = ent.file_name().to_string_lossy().to_string();
+                if n.starts_with(&same_prefix) && n != cur_name {
+                    let _ = std::fs::remove_file(ent.path());
+                }
+            }
+        }
+    }
     Ok(path)
 }
 
@@ -2171,7 +2197,7 @@ pub fn sync_global_themes(
         }
     }
 
-    if opts.windhawk_bridge || crate::integrations::windhawk_engine::is_windhawk_installed() {
+    if opts.windhawk_bridge {
         let wh_pal = crate::integrations::windhawk_engine::WindhawkThemePalette {
             scheme_name: &pal.scheme_name,
             bg: &pal.bg,

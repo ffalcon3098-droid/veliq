@@ -37,15 +37,20 @@ export const WALLPAPER_STYLES: ReadonlyArray<{
   { id: "minimal", label: "Minimal", trLabel: "Minimal" },
 ];
 
+function normalizeHex6(hex: string, fallback = "#7AA2F7"): string {
+  const c = hex.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(c)) return `#${c.toUpperCase()}`;
+  if (/^[0-9a-fA-F]{3}$/.test(c)) {
+    return `#${c[0]}${c[0]}${c[1]}${c[1]}${c[2]}${c[2]}`.toUpperCase();
+  }
+  return fallback;
+}
+
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.trim().replace(/^#/, "");
-  if (clean.length !== 6) return `rgba(122, 162, 247, ${alpha})`;
+  const clean = normalizeHex6(hex).slice(1);
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  if ([r, g, b].some((n) => Number.isNaN(n))) {
-    return `rgba(122, 162, 247, ${alpha})`;
-  }
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
@@ -123,10 +128,28 @@ interface ThemeStudioPanelProps {
 }
 
 function slugify(input: string): string {
+  const trMap: Record<string, string> = {
+    ç: "c",
+    ğ: "g",
+    ı: "i",
+    İ: "i",
+    ö: "o",
+    ş: "s",
+    ü: "u",
+    Ç: "c",
+    Ğ: "g",
+    Ö: "o",
+    Ş: "s",
+    Ü: "u",
+  };
+  const ascii = input
+    .trim()
+    .replace(/[çğıİöşüÇĞÖŞÜ]/g, (ch) => trMap[ch] ?? ch)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
   return (
-    input
-      .trim()
-      .toLowerCase()
+    ascii
       .replace(/[^a-z0-9-_]+/g, "-")
       .replace(/^-+|-+$/g, "") || "my-custom-theme"
   );
@@ -187,11 +210,11 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
       author: author.trim() || "Community",
       badge: (badge.trim() || "CUSTOM").toUpperCase().slice(0, 12),
       tagline: tagline.trim(),
-      bgHex,
-      bgElevatedHex,
-      accentHex,
-      secondaryHex,
-      fgHex,
+      bgHex: normalizeHex6(bgHex, "#141722"),
+      bgElevatedHex: normalizeHex6(bgElevatedHex, "#1C2130"),
+      accentHex: normalizeHex6(accentHex, "#6EE7B7"),
+      secondaryHex: normalizeHex6(secondaryHex, "#60A5FA"),
+      fgHex: normalizeHex6(fgHex, "#ECEFF6"),
       barRadius,
       surfaceRadius,
       opacity,

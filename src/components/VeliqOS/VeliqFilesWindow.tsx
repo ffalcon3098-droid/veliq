@@ -266,6 +266,10 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [gridThumbs, setGridThumbs] = useState<Record<string, string>>({});
   const thumbAttemptedRef = useRef<Set<string>>(new Set());
+  const navSeqRef = useRef(0);
+  const currentPathRef = useRef<string | null>(null);
+  const navigateRef = useRef<(targetPath: string | null, pushHistory?: boolean, preserveNotice?: boolean) => Promise<void>>(async () => {});
+  const copyTimerRef = useRef<number | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [showHidden, setShowHidden] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -285,17 +289,23 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   );
 
   const navigate = useCallback(
-    async (targetPath: string | null, pushHistory = true) => {
-      setNotice(null);
+    async (targetPath: string | null, pushHistory = true, preserveNotice = false) => {
+      const seq = ++navSeqRef.current;
+      if (!preserveNotice) setNotice(null);
       setLightboxOpen(false);
       try {
         const next = await dockBridge.listDirectoryDetailed(targetPath, showHidden);
-        setListing((prev) => {
-          if (pushHistory && prev && prev.currentPath !== next.currentPath) {
-            setHistory((h) => [...h.slice(-24), prev.currentPath]);
-          }
-          return next;
-        });
+        if (seq !== navSeqRef.current) return;
+        const prevPath = currentPathRef.current;
+        if (pushHistory && prevPath && prevPath !== next.currentPath) {
+          setHistory((h) => [...h.slice(-24), prevPath]);
+        }
+        if (prevPath !== next.currentPath) {
+          setGridThumbs({});
+          thumbAttemptedRef.current.clear();
+        }
+        currentPathRef.current = next.currentPath;
+        setListing(next);
         setTabs((prev) =>
           prev.map((t) =>
             t.id === activeTabId
@@ -308,30 +318,55 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
         setRenaming(false);
         setFilter("");
       } catch (err) {
-        setNotice(err instanceof Error ? err.message : String(err));
+        if (seq === navSeqRef.current) {
+          setNotice(err instanceof Error ? err.message : String(err));
+        }
       }
     },
     [showHidden, activeTabId]
   );
+
+  navigateRef.current = navigate;
 
   useEffect(() => {
     void navigate(activeTab?.path ?? "home", false);
   }, [activeTabId, showHidden]);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onWinKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        setLightboxOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [lightboxOpen]);
+
+  useEffect(() => {
     if (!standalone) return;
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<string>("veliq-files://navigate", (ev) => {
-      if (ev.payload) void navigate(ev.payload, true);
+      if (ev.payload) void navigateRef.current(ev.payload, true);
     })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) fn();
+        else unlisten = fn;
       })
       .catch(() => {});
     return () => {
+      cancelled = true;
       unlisten?.();
     };
-  }, [standalone, navigate]);
+  }, [standalone]);
 
   useEffect(() => {
     if (!selected) {
@@ -384,14 +419,15 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
     (async () => {
       for (const item of targets) {
         if (cancelled) break;
-        thumbAttemptedRef.current.add(item.path);
         try {
           const res = await dockBridge.readFilePreview(item.path);
-          if (!cancelled && res.kind === "image" && res.imageDataUrl) {
+          if (cancelled) break;
+          thumbAttemptedRef.current.add(item.path);
+          if (res.kind === "image" && res.imageDataUrl) {
             setGridThumbs((prev) => ({ ...prev, [item.path]: res.imageDataUrl! }));
           }
         } catch {
-          // ignore individual preview error
+          if (!cancelled) thumbAttemptedRef.current.add(item.path);
         }
       }
     })();
@@ -470,7 +506,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
           ? `"${selected.name}" Geri Dönüşüm Kutusuna taşındı.`
           : `Moved "${selected.name}" to Recycle Bin.`
       );
-      void navigate(listing.currentPath, false);
+      void navigate(listing.currentPath, false, true);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     }
@@ -494,7 +530,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
             : `Copied "${clipboardOp.name}".`
       );
       if (clipboardOp.mode === "cut") setClipboardOp(null);
-      void navigate(listing.currentPath, false);
+      void navigate(listing.currentPath, false, true);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     }
@@ -503,7 +539,8 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const handleCopyText = (txt: string) => {
     void navigator.clipboard.writeText(txt).catch(() => {});
     setCopiedFlag(true);
-    window.setTimeout(() => setCopiedFlag(false), 1600);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedFlag(false), 1600);
   };
 
   const handleAddTab = () => {
@@ -523,8 +560,13 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    const targetTag = (e.target as HTMLElement)?.tagName;
+    const targetEl = e.target as HTMLElement | null;
+    const targetTag = targetEl?.tagName;
     if (targetTag === "INPUT" || targetTag === "TEXTAREA") return;
+    const isFileItemBtn =
+      targetEl?.classList.contains("vfiles-list-row") ||
+      targetEl?.classList.contains("vfiles-card");
+    if ((targetTag === "BUTTON" || targetTag === "A") && !isFileItemBtn) return;
 
     if (e.key === "Escape" && lightboxOpen) {
       e.preventDefault();
@@ -837,7 +879,11 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleCreateFolder();
-              if (e.key === "Escape") setCreatingFolder(false);
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setCreatingFolder(false);
+              }
             }}
             placeholder={isTr ? "Yeni klasör adı..." : "New folder name..."}
           />
@@ -860,7 +906,11 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleRenameSubmit();
-              if (e.key === "Escape") setRenaming(false);
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setRenaming(false);
+              }
             }}
           />
           <button
@@ -962,7 +1012,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
                   {isTr ? "Ad" : "Name"} {sortBy === "name" ? (sortDir === "asc" ? "↑" : "↓") : ""}
                 </button>
                 <button type="button" className={`vfiles-sort-btn is-r ${sortBy === "type" ? "is-on" : ""}`} onClick={() => toggleSort("type")}>
-                  {isTr ? "Tür" : "Type"}
+                  {isTr ? "Tür" : "Type"} {sortBy === "type" ? (sortDir === "asc" ? "↑" : "↓") : ""}
                 </button>
                 <button type="button" className={`vfiles-sort-btn is-r ${sortBy === "size" ? "is-on" : ""}`} onClick={() => toggleSort("size")}>
                   {isTr ? "Boyut" : "Size"} {sortBy === "size" ? (sortDir === "asc" ? "↑" : "↓") : ""}
@@ -1187,8 +1237,15 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
 
       {lightboxOpen && preview?.kind === "image" && preview.imageDataUrl && (
         <div className="vfiles-lightbox" onClick={() => setLightboxOpen(false)}>
-          <img src={preview.imageDataUrl} alt={selected?.name ?? ""} />
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+          <img
+            src={preview.imageDataUrl}
+            alt={selected?.name ?? ""}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div
+            style={{ display: "inline-flex", alignItems: "center", gap: 10 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <span className="vfiles-meta-pill">
               {selected?.name}
               {preview.imageWidth && preview.imageHeight

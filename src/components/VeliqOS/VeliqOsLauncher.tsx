@@ -130,7 +130,15 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   const [busy, setBusy] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSeed, setStudioSeed] = useState<CommunityThemeManifest | null>(null);
+  const [confirmPower, setConfirmPower] = useState<"restart" | "shutdown" | null>(null);
+  const powerTimerRef = useRef<number | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (powerTimerRef.current !== null) window.clearTimeout(powerTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     searchRef.current?.focus();
@@ -284,20 +292,23 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (tab !== "apps" || filteredApps.length === 0) return;
+    if (tab !== "apps") return;
+    if (e.key === "Enter" && mathResult) {
+      e.preventDefault();
+      void navigator.clipboard.writeText(mathResult).catch(() => {});
+      setBusyMsg(isTr ? `Sonuç kopyalandı: ${mathResult}` : `Copied result: ${mathResult}`);
+      return;
+    }
+    const visibleCount = Math.min(filteredApps.length, 72);
+    if (visibleCount === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setFocusedIdx((i) => Math.min(filteredApps.length - 1, i + 1));
+      setFocusedIdx((i) => Math.min(visibleCount - 1, i + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setFocusedIdx((i) => Math.max(0, i - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (mathResult) {
-        void navigator.clipboard.writeText(mathResult).catch(() => {});
-        setBusyMsg(isTr ? `Sonuç kopyalandı: ${mathResult}` : `Copied result: ${mathResult}`);
-        return;
-      }
       const target = filteredApps[focusedIdx];
       if (target) handleLaunchApp(target);
     }
@@ -618,6 +629,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
 
               {studioOpen && (
                 <ThemeStudioPanel
+                  key={studioSeed?.id ?? "new"}
                   isTr={isTr}
                   seedTheme={studioSeed}
                   onClose={() => {
@@ -651,6 +663,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                       }
                       onClick={() => void applyCommunityThemeNow(ct)}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           void applyCommunityThemeNow(ct);
@@ -660,6 +673,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                       <button
                         type="button"
                         className="q-theme-remix-btn"
+                        style={isSelected ? { right: 28 } : undefined}
                         title={isTr ? "Özelleştir / Remixle" : "Customize / Remix"}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -885,13 +899,21 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                     <button
                       type="button"
                       className="vos-icon-btn is-primary"
+                      disabled={busy}
                       onClick={async () => {
-                        await dockBridge.installWindhawk();
-                        setBusyMsg(
-                          isTr
-                            ? "Windhawk kurulum penceresi açıldı."
-                            : "Launched Windhawk winget installer."
-                        );
+                        setBusy(true);
+                        try {
+                          await dockBridge.installWindhawk();
+                          setBusyMsg(
+                            isTr
+                              ? "Windhawk kurulum penceresi açıldı."
+                              : "Launched Windhawk winget installer."
+                          );
+                        } catch (err) {
+                          setBusyMsg(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setBusy(false);
+                        }
                       }}
                     >
                       <span>{isTr ? "Windhawk Kur (winget)" : "Install Windhawk"}</span>
@@ -982,25 +1004,57 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
           </button>
           <button
             type="button"
-            className="vos-icon-btn"
-            title={isTr ? "Yeniden Başlat" : "Restart"}
+            className={`vos-icon-btn ${confirmPower === "restart" ? "is-primary" : ""}`}
+            title={
+              confirmPower === "restart"
+                ? isTr
+                  ? "Yeniden başlatmak için tekrar tıkla"
+                  : "Click again to confirm restart"
+                : isTr
+                  ? "Yeniden Başlat"
+                  : "Restart"
+            }
             onClick={() => {
+              if (confirmPower !== "restart") {
+                setConfirmPower("restart");
+                if (powerTimerRef.current !== null) window.clearTimeout(powerTimerRef.current);
+                powerTimerRef.current = window.setTimeout(() => setConfirmPower(null), 3500);
+                return;
+              }
+              setConfirmPower(null);
               void dockBridge.runPowerAction("restart").catch(() => {});
               onClose();
             }}
           >
             <RotateCcw size={12} />
+            {confirmPower === "restart" && <span>{isTr ? "Emin?" : "Sure?"}</span>}
           </button>
           <button
             type="button"
-            className="vos-icon-btn"
-            title={isTr ? "Bilgisayarı Kapat" : "Shut Down"}
+            className={`vos-icon-btn ${confirmPower === "shutdown" ? "is-primary" : ""}`}
+            title={
+              confirmPower === "shutdown"
+                ? isTr
+                  ? "Kapatmak için tekrar tıkla"
+                  : "Click again to confirm shut down"
+                : isTr
+                  ? "Bilgisayarı Kapat"
+                  : "Shut Down"
+            }
             onClick={() => {
+              if (confirmPower !== "shutdown") {
+                setConfirmPower("shutdown");
+                if (powerTimerRef.current !== null) window.clearTimeout(powerTimerRef.current);
+                powerTimerRef.current = window.setTimeout(() => setConfirmPower(null), 3500);
+                return;
+              }
+              setConfirmPower(null);
               void dockBridge.runPowerAction("shutdown").catch(() => {});
               onClose();
             }}
           >
             <Power size={12} />
+            {confirmPower === "shutdown" && <span>{isTr ? "Kapat?" : "Off?"}</span>}
           </button>
         </div>
       </footer>

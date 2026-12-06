@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
+  ArrowUp,
   Cpu,
   ExternalLink,
   HardDrive,
@@ -91,9 +92,11 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
   const { locale } = useI18n();
   const isTr = locale.startsWith("tr");
   const [sortBy, setSortBy] = useState<"cpu" | "ram" | "name">("cpu");
+  const [sortAsc, setSortAsc] = useState(false);
   const [filterMode, setFilterMode] = useState<"all" | "active" | "heavy">("all");
   const [paused, setPaused] = useState(false);
   const [frozenProcs, setFrozenProcs] = useState<SystemProcessDetails | null>(null);
+  const [frozenSystem, setFrozenSystem] = useState<SystemMetrics | null>(null);
   const [query, setQuery] = useState("");
   const [confirmExe, setConfirmExe] = useState<string | null>(null);
   const [killNotice, setKillNotice] = useState<string | null>(null);
@@ -124,7 +127,8 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
     };
   }, []);
 
-  const activeDetails = paused && frozenProcs ? frozenProcs : procDetails;
+  const activeDetails = paused ? frozenProcs : procDetails;
+  const activeSystem = paused && frozenSystem ? frozenSystem : system;
 
   const showNotice = (msg: string) => {
     setKillNotice(msg);
@@ -152,14 +156,23 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
     }
   };
 
-  const cpuPct = Math.round(system.cpuPercent);
-  const ramPct = Math.round(system.ramPercent);
-  const hasGpu = system.gpuPercent !== undefined && system.gpuPercent !== null;
-  const gpuPct = Math.round(system.gpuPercent ?? 0);
+  const cpuPct = Math.round(activeSystem.cpuPercent);
+  const ramPct = Math.round(activeSystem.ramPercent);
+  const hasGpu = activeSystem.gpuPercent !== undefined && activeSystem.gpuPercent !== null;
+  const gpuPct = Math.round(activeSystem.gpuPercent ?? 0);
 
   const cpuTone = loadLevel(cpuPct);
   const ramTone = loadLevel(ramPct);
   const gpuTone = hasGpu ? loadLevel(gpuPct) : "is-ok";
+
+  const toggleSortCol = (col: "cpu" | "ram" | "name") => {
+    if (sortBy === col) {
+      setSortAsc((a) => !a);
+    } else {
+      setSortBy(col);
+      setSortAsc(col === "name");
+    }
+  };
 
   const procs = useMemo(() => {
     // Merge unique processes from topCpu + topRam so sorting & search cover everything
@@ -188,14 +201,15 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
       );
     }
 
+    const dir = sortAsc ? 1 : -1;
     list.sort((a, b) => {
-      if (sortBy === "name") return a.name.localeCompare(b.name);
-      if (sortBy === "ram") return b.ramMb - a.ramMb || b.cpuPercent - a.cpuPercent;
-      return b.cpuPercent - a.cpuPercent || b.ramMb - a.ramMb;
+      if (sortBy === "name") return a.name.localeCompare(b.name) * dir;
+      if (sortBy === "ram") return (a.ramMb - b.ramMb) * dir || (b.cpuPercent - a.cpuPercent);
+      return (a.cpuPercent - b.cpuPercent) * dir || (b.ramMb - a.ramMb);
     });
 
     return list.slice(0, 26);
-  }, [activeDetails, filterMode, query, sortBy]);
+  }, [activeDetails, filterMode, query, sortBy, sortAsc]);
 
   return (
     <div className="sm-shell sm-shell-pro">
@@ -209,7 +223,10 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
             type="button"
             className="dl-stack-open-btn"
             onClick={() => {
-              if (!paused) setFrozenProcs(procDetails);
+              if (!paused) {
+                setFrozenProcs(procDetails);
+                setFrozenSystem(system);
+              }
               setPaused((v) => !v);
             }}
             title={paused ? (isTr ? "Devam Et" : "Resume") : isTr ? "Duraklat" : "Pause"}
@@ -272,7 +289,7 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
               <span>RAM</span>
             </span>
             <span className="sm-metric-sub">
-              {system.ramUsedGb.toFixed(1)} / {system.ramTotalGb.toFixed(0)} GB
+              {activeSystem.ramUsedGb.toFixed(1)} / {activeSystem.ramTotalGb.toFixed(0)} GB
             </span>
             <strong className="sm-metric-val">{ramPct}%</strong>
           </div>
@@ -288,11 +305,11 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
               <Monitor size={12} />
               <span>GPU</span>
             </span>
-            <span className="sm-metric-sub" title={system.gpuName ?? undefined}>
-              {system.gpuVramUsedGb != null && system.gpuVramTotalGb != null
-                ? `${system.gpuVramUsedGb.toFixed(1)} / ${system.gpuVramTotalGb.toFixed(0)} GB`
-                : system.gpuName
-                  ? system.gpuName.replace(/AMD |NVIDIA |Intel\(R\) /i, "").slice(0, 18)
+            <span className="sm-metric-sub" title={activeSystem.gpuName ?? undefined}>
+              {activeSystem.gpuVramUsedGb != null && activeSystem.gpuVramTotalGb != null
+                ? `${activeSystem.gpuVramUsedGb.toFixed(1)} / ${activeSystem.gpuVramTotalGb.toFixed(0)} GB`
+                : activeSystem.gpuName
+                  ? activeSystem.gpuName.replace(/AMD |NVIDIA |Intel\(R\) /i, "").slice(0, 18)
                   : hasGpu
                     ? "3D Engine"
                     : isTr
@@ -358,26 +375,26 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
           <button
             type="button"
             className={`sm-col-btn ${sortBy === "name" ? "is-sorted" : ""}`}
-            onClick={() => setSortBy("name")}
+            onClick={() => toggleSortCol("name")}
           >
             <span>{isTr ? "İşlem" : "Process"}</span>
-            {sortBy === "name" && <ArrowDown size={9} />}
+            {sortBy === "name" && (sortAsc ? <ArrowUp size={9} /> : <ArrowDown size={9} />)}
           </button>
           <button
             type="button"
             className={`sm-col-btn is-num ${sortBy === "cpu" ? "is-sorted" : ""}`}
-            onClick={() => setSortBy("cpu")}
+            onClick={() => toggleSortCol("cpu")}
           >
             <span>CPU</span>
-            {sortBy === "cpu" && <ArrowDown size={9} />}
+            {sortBy === "cpu" && (sortAsc ? <ArrowUp size={9} /> : <ArrowDown size={9} />)}
           </button>
           <button
             type="button"
             className={`sm-col-btn is-num ${sortBy === "ram" ? "is-sorted" : ""}`}
-            onClick={() => setSortBy("ram")}
+            onClick={() => toggleSortCol("ram")}
           >
             <span>RAM</span>
-            {sortBy === "ram" && <ArrowDown size={9} />}
+            {sortBy === "ram" && (sortAsc ? <ArrowUp size={9} /> : <ArrowDown size={9} />)}
           </button>
           <span />
         </div>
@@ -387,16 +404,16 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
         <div className="sm-proc-list sm-proc-list-pro">
           {procs.length === 0 ? (
             <div className="sm-proc-empty">
-              {query
+              {!activeDetails
                 ? isTr
-                  ? "Eşleşen işlem yok."
-                  : "No matching processes."
-                : isTr
                   ? "Süreç verisi alınıyor..."
-                  : "Collecting process data..."}
+                  : "Collecting process data..."
+                : isTr
+                  ? "Eşleşen işlem yok."
+                  : "No matching processes."}
             </div>
           ) : (
-            procs.map((p, idx) => {
+            procs.map((p) => {
               const exe = p.exeName ?? "";
               const isConfirming = Boolean(exe) && confirmExe === exe;
               const barPct =
@@ -404,7 +421,7 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
                   ? Math.min(100, Math.max(0, p.ramPercent * 2.4))
                   : Math.min(100, Math.max(0, p.cpuPercent * 2.2));
               return (
-                <div key={`${p.name}-${idx}`} className="sm-proc-row sm-proc-row-pro">
+                <div key={(exe || p.name).toLowerCase()} className="sm-proc-row sm-proc-row-pro">
                   <span
                     className="sm-row-heat"
                     style={{ width: `${barPct.toFixed(1)}%` }}

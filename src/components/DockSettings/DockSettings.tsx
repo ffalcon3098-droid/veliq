@@ -135,6 +135,18 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     if (requestedCategory === "system") return "system";
     return "general";
   });
+
+  useEffect(() => {
+    if (
+      requestedCategory === "general" ||
+      requestedCategory === "appearance" ||
+      requestedCategory === "os" ||
+      requestedCategory === "ai" ||
+      requestedCategory === "system"
+    ) {
+      setTab(requestedCategory);
+    }
+  }, [requestedCategory]);
   const [appVersion, setAppVersion] = useState("0.4.x");
   const [cityDraft, setCityDraft] = useState(settings.weatherCity || "Istanbul");
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -760,6 +772,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
 
                 {studioOpen && (
                   <ThemeStudioPanel
+                    key={studioSeed?.id ?? "new"}
                     isTr={isTr}
                     seedTheme={studioSeed}
                     onClose={() => {
@@ -861,6 +874,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           autoSyncThemeOnPick(ct.id, next);
                         }}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             const next: DockSettingsType = {
@@ -879,7 +893,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         <button
                           type="button"
                           className="q-theme-remix-btn"
-                          style={!ct.builtIn ? { right: 30 } : undefined}
+                          style={isSelected ? { right: 28 } : undefined}
                           title={isTr ? "Özelleştir / Remixle" : "Customize / Remix"}
                           onClick={(e) => {
                             e.stopPropagation();

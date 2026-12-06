@@ -94,6 +94,7 @@ export const TopBarShell: React.FC = () => {
 
   const pillRef = useRef<HTMLElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
+  const lastWheelSwitchRef = useRef<number>(0);
   const [now, setNow] = useState(() => new Date());
   const [islandToast, setIslandToast] = useState<string | null>(null);
   const [powerStatus, setPowerStatus] = useState<PowerStatusSnapshot | null>(null);
@@ -121,7 +122,8 @@ export const TopBarShell: React.FC = () => {
         if (alive) setPowerStatus(snap);
       })
       .then((fn) => {
-        unlisten = fn;
+        if (!alive) fn();
+        else unlisten = fn;
       })
       .catch(() => {});
     const poll = window.setInterval(() => {
@@ -188,7 +190,11 @@ export const TopBarShell: React.FC = () => {
 
   useEffect(() => {
     const el = pillRef.current;
-    if (!el || !initialized || settings.veliqOsMode) return;
+    if (settings.veliqOsMode) {
+      lastSizeRef.current = null;
+      return;
+    }
+    if (!el || !initialized) return;
 
     const measure = () => {
       const rect = el.getBoundingClientRect();
@@ -384,10 +390,12 @@ export const TopBarShell: React.FC = () => {
                   )
                 }
                 onWheel={(e) => {
-                  e.preventDefault();
-                  void dockBridge.switchVirtualDesktop(
-                    e.deltaY > 0 ? "next" : "prev"
-                  );
+                  const nowMs = Date.now();
+                  if (nowMs - lastWheelSwitchRef.current < 260) return;
+                  lastWheelSwitchRef.current = nowMs;
+                  void dockBridge
+                    .switchVirtualDesktop(e.deltaY > 0 ? "next" : "prev")
+                    .catch(() => {});
                 }}
                 title="Workspaces (Scroll to switch virtual desktops)"
               >

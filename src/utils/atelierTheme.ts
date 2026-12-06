@@ -194,7 +194,12 @@ const COMMUNITY_TOKEN_VARS = [
   "--q-surface-radius",
   "--q-text",
   "--q-text-muted",
+  "--q-text-dim",
+  "--q-hover-bg",
+  "--q-active-bg",
+  "--q-sep",
   "--q-accent",
+  "--q-accent-ink",
   "--q-clock-color",
   "--q-indicator-active",
   "--q-indicator-glow",
@@ -226,9 +231,19 @@ export function applyCommunityThemeTokens(
   root.style.setProperty("--q-surface-radius", `${t.surfaceRadius}px`);
   root.style.setProperty("--q-text", t.text);
   root.style.setProperty("--q-text-muted", t.textMuted);
+  const fgRgb = hexToRgb(manifest.fgHex);
+  if (fgRgb) {
+    root.style.setProperty("--q-text-dim", `rgba(${fgRgb.r}, ${fgRgb.g}, ${fgRgb.b}, 0.48)`);
+    root.style.setProperty("--q-hover-bg", `rgba(${fgRgb.r}, ${fgRgb.g}, ${fgRgb.b}, 0.08)`);
+    root.style.setProperty("--q-active-bg", `rgba(${fgRgb.r}, ${fgRgb.g}, ${fgRgb.b}, 0.14)`);
+    root.style.setProperty("--q-sep", `rgba(${fgRgb.r}, ${fgRgb.g}, ${fgRgb.b}, 0.11)`);
+  }
   root.style.setProperty("--q-accent", t.accent);
   root.style.setProperty("--q-clock-color", t.clockColor);
   root.style.setProperty("--q-indicator-active", t.accent);
+  if (manifest.accentFgHex) {
+    root.style.setProperty("--q-accent-ink", manifest.accentFgHex);
+  }
   const rgb = hexToRgb(manifest.accentHex);
   root.style.setProperty(
     "--q-indicator-glow",

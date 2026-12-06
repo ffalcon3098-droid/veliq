@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 
 static INTERCEPT_WIN_KEY: AtomicBool = AtomicBool::new(false);
 static INTERCEPT_WIN_E: AtomicBool = AtomicBool::new(false);
+static HOOK_STARTING: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
@@ -27,8 +28,14 @@ pub fn start_shell_keyboard_hook(app: AppHandle) {
     if HOOK_THREAD_ID.load(Ordering::SeqCst) != 0 {
         return;
     }
+    if HOOK_STARTING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
 
-    let _ = std::thread::Builder::new()
+    let spawn_res = std::thread::Builder::new()
         .name("veliq-shell-hook".into())
         .spawn(|| {
             use windows::Win32::Foundation::HWND;
@@ -43,17 +50,23 @@ pub fn start_shell_keyboard_hook(app: AppHandle) {
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) };
             let Ok(hhook) = hook else {
                 HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+                HOOK_STARTING.store(false, Ordering::SeqCst);
                 return;
             };
 
             let mut msg = MSG::default();
-            while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() } {}
+            // GetMessageW returns >0 for messages, 0 on WM_QUIT, and -1 on error (never loop on -1).
+            while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 } {}
 
             unsafe {
                 let _ = UnhookWindowsHookEx(hhook);
             }
             HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+            HOOK_STARTING.store(false, Ordering::SeqCst);
         });
+    if spawn_res.is_err() {
+        HOOK_STARTING.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(not(windows))]
@@ -200,7 +213,19 @@ unsafe extern "system" fn ll_keyboard_proc(
         }
     }
 
-    let win_held = LWIN_DOWN.load(Ordering::Relaxed) || RWIN_DOWN.load(Ordering::Relaxed);
+    let mut win_held = LWIN_DOWN.load(Ordering::Relaxed) || RWIN_DOWN.load(Ordering::Relaxed);
+    if win_held {
+        // Cross-check OS key state: Win+L / UAC / Ctrl+Alt+Del switch to Secure Desktop so Win UP
+        // is never delivered to our hook. Clear stale flags so 'e' is never permanently hijacked.
+        let os_lwin = (GetAsyncKeyState(VK_LWIN as i32) as u16 & 0x8000) != 0;
+        let os_rwin = (GetAsyncKeyState(VK_RWIN as i32) as u16 & 0x8000) != 0;
+        if !os_lwin && !os_rwin {
+            LWIN_DOWN.store(false, Ordering::SeqCst);
+            RWIN_DOWN.store(false, Ordering::SeqCst);
+            OTHER_KEY_DURING_WIN.store(false, Ordering::SeqCst);
+            win_held = false;
+        }
+    }
     if win_held && is_down {
         OTHER_KEY_DURING_WIN.store(true, Ordering::SeqCst);
         if vk == VK_E && INTERCEPT_WIN_E.load(Ordering::Relaxed) {

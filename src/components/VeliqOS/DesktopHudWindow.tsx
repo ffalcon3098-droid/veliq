@@ -10,10 +10,11 @@ export const DesktopHudWindow: React.FC = () => {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
+    const id = window.setInterval(() => setNow(new Date()), 15_000);
     return () => window.clearInterval(id);
   }, []);
 
+  const isTr = settings.language === "tr";
   const hhmm = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dateStr = now.toLocaleDateString([], {
     weekday: "long",
@@ -23,7 +24,8 @@ export const DesktopHudWindow: React.FC = () => {
 
   const cpu = Math.round(telemetry.system.cpuPercent ?? 0);
   const ram = Math.round(telemetry.system.ramPercent ?? 0);
-  const gpu = Math.round(telemetry.system.gpuPercent ?? 0);
+  const hasGpu = telemetry.system.gpuPercent !== null && telemetry.system.gpuPercent !== undefined;
+  const gpu = hasGpu ? Math.round(telemetry.system.gpuPercent ?? 0) : 0;
   const openNotes = notes.filter((n) => !n.done).length;
 
   const themeBadge = (() => {
@@ -73,15 +75,21 @@ export const DesktopHudWindow: React.FC = () => {
           <div className="vhud-meter-row">
             <span style={{ color: "var(--q-text-muted)" }}>GPU</span>
             <div className="vhud-meter-track">
-              <div className="vhud-meter-fill" style={{ width: `${Math.min(100, Math.max(2, gpu))}%` }} />
+              <div className="vhud-meter-fill" style={{ width: `${hasGpu ? Math.min(100, Math.max(2, gpu)) : 0}%` }} />
             </div>
-            <span style={{ textAlign: "right" }}>{gpu}%</span>
+            <span style={{ textAlign: "right" }}>{hasGpu ? `${gpu}%` : "—"}</span>
           </div>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--q-text-dim)" }}>
-          <span>NOTES: {openNotes} OPEN</span>
-          <span>TILING: CTRL+ALT+ARROWS</span>
+          <span>{isTr ? "KISAYOL" : "TILING"}</span>
+          <span>
+            {settings.globalTilingHotkeys !== false
+              ? "CTRL+ALT+ARROWS"
+              : isTr
+                ? "KAPALI"
+                : "OFF"}
+          </span>
         </div>
 
         <div className="vhud-actions">

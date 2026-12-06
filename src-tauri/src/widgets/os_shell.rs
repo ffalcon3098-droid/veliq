@@ -247,17 +247,32 @@ pub fn list_installed_apps() -> Vec<InstalledAppEntry> {
 pub fn launch_installed_app(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
         let trimmed = path.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.contains('\0') {
             return Err("Empty launch path".into());
         }
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Launch failed: {e}"))?;
+        if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+            return Err("Refusing to launch UNC network path.".into());
+        }
+        let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let target: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+        let h = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (h.0 as isize) <= 32 {
+            return Err(format!("Launch failed (code {})", h.0 as isize));
+        }
     }
     Ok(())
 }
@@ -266,6 +281,7 @@ pub fn run_power_action(action: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Power::SetSuspendState;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         match action {
             "lock" => {
@@ -276,11 +292,11 @@ pub fn run_power_action(action: &str) -> Result<(), String> {
                     .map_err(|e| format!("Lock failed: {e}"))?;
             }
             "sleep" => {
-                std::process::Command::new("rundll32.exe")
-                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
-                    .map_err(|e| format!("Sleep failed: {e}"))?;
+                // Direct Win32 SetSuspendState(hibernate=false) avoids rundll32's infamous hibernate bug
+                let ok = unsafe { SetSuspendState(false, false, false) };
+                if !ok.as_bool() {
+                    return Err("Sleep request failed.".into());
+                }
             }
             "restart" => {
                 std::process::Command::new("shutdown.exe")

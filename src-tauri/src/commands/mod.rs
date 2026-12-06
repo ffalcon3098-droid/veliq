@@ -5036,11 +5036,16 @@ pub fn restore_all_debloat_defaults(
 }
 
 #[tauri::command]
-pub fn list_directory_detailed(
+pub async fn list_directory_detailed(
     path: Option<String>,
     show_hidden: Option<bool>,
 ) -> Result<crate::widgets::files::DirectoryListing, String> {
-    crate::widgets::files::list_directory_detailed(path, show_hidden.unwrap_or(false))
+    let hidden = show_hidden.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::files::list_directory_detailed(path, hidden)
+    })
+    .await
+    .map_err(|e| format!("Directory listing task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -5244,11 +5249,16 @@ pub fn toggle_os_launcher_from_hook(app: &AppHandle, state: &Arc<AppState>) {
             }
         };
         ds.panel_state = next.clone();
-        ds.panel_opened_at = if next.kind != "none" {
-            Some(std::time::Instant::now())
+        ds.panel_shown_at = None;
+        ds.panel_anchor_x = None;
+        ds.panel_anchor_y = None;
+        if next.kind != "none" {
+            ds.panel_opened_at = Some(std::time::Instant::now());
+            ds.panel_closed_at = None;
         } else {
-            None
-        };
+            ds.panel_opened_at = None;
+            ds.panel_closed_at = Some((std::time::Instant::now(), "os-launcher".to_string(), None));
+        }
         next
     };
     let _ = app.emit("dock://panel-changed", &next_panel);
@@ -5307,24 +5317,35 @@ pub fn rename_entry(path: String, new_name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn delete_to_trash(path: String) -> Result<(), String> {
-    crate::widgets::files::delete_to_trash(&path)
+pub async fn delete_to_trash(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::widgets::files::delete_to_trash(&path))
+        .await
+        .map_err(|e| format!("Trash task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn copy_or_move_entry(
+pub async fn copy_or_move_entry(
     src_path: String,
     dest_dir: String,
     is_move: bool,
 ) -> Result<String, String> {
-    crate::widgets::files::copy_or_move_entry(&src_path, &dest_dir, is_move)
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::files::copy_or_move_entry(&src_path, &dest_dir, is_move)
+    })
+    .await
+    .map_err(|e| format!("Copy/move task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn get_windhawk_status(
+pub async fn get_windhawk_status(
     state: State<'_, Arc<AppState>>,
-) -> crate::integrations::windhawk_engine::WindhawkEngineStatus {
-    crate::integrations::windhawk_engine::get_windhawk_status(&state.app_data_dir)
+) -> Result<crate::integrations::windhawk_engine::WindhawkEngineStatus, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::integrations::windhawk_engine::get_windhawk_status(&dir)
+    })
+    .await
+    .map_err(|e| format!("Windhawk status task failed: {e}"))
 }
 
 #[tauri::command]
