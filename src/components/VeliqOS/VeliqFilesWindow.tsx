@@ -4,6 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   ArrowLeft,
   ArrowUp,
+  Check,
   ChevronRight,
   ClipboardPaste,
   Code2,
@@ -30,6 +31,7 @@ import {
   Terminal,
   Trash2,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
@@ -52,6 +54,119 @@ interface FileTab {
   id: string;
   label: string;
   path: string | null;
+}
+
+const CODE_KEYWORDS = new Set([
+  "const",
+  "let",
+  "var",
+  "function",
+  "return",
+  "import",
+  "export",
+  "from",
+  "default",
+  "async",
+  "await",
+  "if",
+  "else",
+  "for",
+  "while",
+  "switch",
+  "case",
+  "break",
+  "continue",
+  "try",
+  "catch",
+  "finally",
+  "throw",
+  "new",
+  "class",
+  "interface",
+  "type",
+  "enum",
+  "pub",
+  "fn",
+  "struct",
+  "impl",
+  "trait",
+  "mod",
+  "use",
+  "match",
+  "mut",
+  "ref",
+  "self",
+  "Self",
+  "true",
+  "false",
+  "null",
+  "None",
+  "Some",
+  "Ok",
+  "Err",
+  "def",
+  "lambda",
+  "yield",
+  "with",
+  "as",
+  "in",
+  "not",
+  "and",
+  "or",
+  "SELECT",
+  "FROM",
+  "WHERE",
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+]);
+
+function renderHighlightedLine(line: string, idx: number): React.ReactNode {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("--")) {
+    return (
+      <span key={idx} className="vtok-cmt">
+        {line}
+      </span>
+    );
+  }
+  const tokens: React.ReactNode[] = [];
+  const regex = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = regex.exec(line)) !== null) {
+    if (m.index > last) {
+      tokens.push(line.slice(last, m.index));
+    }
+    const word = m[0];
+    if (word.startsWith('"') || word.startsWith("'") || word.startsWith("`")) {
+      tokens.push(
+        <span key={k++} className="vtok-str">
+          {word}
+        </span>
+      );
+    } else if (/^\d/.test(word)) {
+      tokens.push(
+        <span key={k++} className="vtok-num">
+          {word}
+        </span>
+      );
+    } else if (CODE_KEYWORDS.has(word)) {
+      tokens.push(
+        <span key={k++} className="vtok-kw">
+          {word}
+        </span>
+      );
+    } else {
+      tokens.push(word);
+    }
+    last = m.index + word.length;
+  }
+  if (last < line.length) {
+    tokens.push(line.slice(last));
+  }
+  return tokens.length > 0 ? tokens : " ";
 }
 
 function formatSize(bytes: number): string {
@@ -125,6 +240,9 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const [history, setHistory] = useState<string[]>([]);
   const [selected, setSelected] = useState<FileEntry | null>(null);
   const [preview, setPreview] = useState<FilePreviewResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [copiedFlag, setCopiedFlag] = useState(false);
   const [filter, setFilter] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [showHidden, setShowHidden] = useState(false);
@@ -147,6 +265,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const navigate = useCallback(
     async (targetPath: string | null, pushHistory = true) => {
       setNotice(null);
+      setLightboxOpen(false);
       try {
         const next = await dockBridge.listDirectoryDetailed(targetPath, showHidden);
         setListing((prev) => {
@@ -195,9 +314,12 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   useEffect(() => {
     if (!selected) {
       setPreview(null);
+      setPreviewLoading(false);
+      setLightboxOpen(false);
       return;
     }
     let cancelled = false;
+    setPreviewLoading(true);
     dockBridge
       .readFilePreview(selected.path)
       .then((res) => {
@@ -205,6 +327,9 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
       })
       .catch(() => {
         if (!cancelled) setPreview(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
       });
     return () => {
       cancelled = true;
@@ -217,6 +342,19 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
     if (!q) return entries;
     return entries.filter((e) => e.name.toLowerCase().includes(q));
   }, [listing, filter]);
+
+  const codeLines = useMemo(() => {
+    if (preview?.kind !== "text" || !preview.textContent) return [];
+    let raw = preview.textContent;
+    if (preview.ext === "json" && raw.length < 18000) {
+      try {
+        raw = JSON.stringify(JSON.parse(raw), null, 2);
+      } catch {
+        // keep original
+      }
+    }
+    return raw.split(/\r?\n/).slice(0, 260);
+  }, [preview]);
 
   const handleOpenEntry = (entry: FileEntry) => {
     if (entry.isDir) {
@@ -296,6 +434,12 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
     }
   };
 
+  const handleCopyText = (txt: string) => {
+    void navigator.clipboard.writeText(txt).catch(() => {});
+    setCopiedFlag(true);
+    window.setTimeout(() => setCopiedFlag(false), 1600);
+  };
+
   const handleAddTab = () => {
     const id = `tab-${Date.now()}`;
     const startPath = listing?.currentPath ?? "home";
@@ -315,7 +459,33 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     const targetTag = (e.target as HTMLElement)?.tagName;
     if (targetTag === "INPUT" || targetTag === "TEXTAREA") return;
-    if (e.key === "F2" && selected) {
+
+    if (e.key === "Escape" && lightboxOpen) {
+      e.preventDefault();
+      setLightboxOpen(false);
+      return;
+    }
+
+    if (e.key === "ArrowDown" && filteredEntries.length > 0) {
+      e.preventDefault();
+      const idx = selected ? filteredEntries.findIndex((x) => x.path === selected.path) : -1;
+      const nextIdx = Math.min(filteredEntries.length - 1, idx + 1);
+      setSelected(filteredEntries[nextIdx]);
+    } else if (e.key === "ArrowUp" && filteredEntries.length > 0) {
+      e.preventDefault();
+      const idx = selected ? filteredEntries.findIndex((x) => x.path === selected.path) : 0;
+      const nextIdx = Math.max(0, idx - 1);
+      setSelected(filteredEntries[nextIdx]);
+    } else if (e.key === "Enter" && selected) {
+      e.preventDefault();
+      handleOpenEntry(selected);
+    } else if (e.key === "Backspace" && listing?.parentPath) {
+      e.preventDefault();
+      void navigate(listing.parentPath, true);
+    } else if (e.key === " " && preview?.kind === "image" && preview.imageDataUrl) {
+      e.preventDefault();
+      setLightboxOpen((v) => !v);
+    } else if (e.key === "F2" && selected) {
       e.preventDefault();
       setRenameDraft(selected.name);
       setRenaming(true);
@@ -343,11 +513,10 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
     <div
       className="vos-shell"
       role="dialog"
-      aria-label="VELIQ Files"
+      aria-label="Files"
       tabIndex={0}
       onKeyDown={handleKeyDown}
     >
-      {/* Omarchy Draggable Header + Multi-Tab Bar */}
       <header
         className="vos-header"
         data-tauri-drag-region={standalone ? true : undefined}
@@ -355,8 +524,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
       >
         <div className="vos-brand" data-tauri-drag-region={standalone ? true : undefined}>
           <span className="vos-diamond">◆</span>
-          <span className="vos-brand-title">VELIQ FILES</span>
-          <span className="vos-brand-pill">OMARCHY</span>
+          <span className="vos-brand-title">{isTr ? "Dosyalar" : "Files"}</span>
         </div>
 
         <div className="vos-search-wrap" style={{ maxWidth: 260 }}>
@@ -365,7 +533,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
             className="vos-search-input"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder={isTr ? "Bu klasörde filtrele..." : "Filter current folder..."}
+            placeholder={isTr ? "Bu klasörde filtrele..." : "Filter folder..."}
           />
         </div>
 
@@ -417,12 +585,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
               >
                 <Maximize2 size={11} />
               </button>
-              <button
-                type="button"
-                className="vos-icon-btn"
-                onClick={onClose}
-                title="Close"
-              >
+              <button type="button" className="vos-icon-btn" onClick={onClose} title="Close">
                 <X size={13} />
               </button>
             </div>
@@ -485,7 +648,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
           className="vos-icon-btn"
           disabled={!listing?.parentPath}
           onClick={() => listing?.parentPath && void navigate(listing.parentPath, true)}
-          title={isTr ? "Üst Klasör" : "Up"}
+          title={isTr ? "Üst Klasör (Backspace)" : "Up (Backspace)"}
         >
           <ArrowUp size={12} />
         </button>
@@ -639,7 +802,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
             className="vos-icon-btn is-primary"
             onClick={() => void handleRenameSubmit()}
           >
-            {isTr ? "Yeniden Adlandır" : "Rename"}
+            {isTr ? "Kaydet" : "Save"}
           </button>
         </div>
       )}
@@ -751,14 +914,40 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
         </section>
 
         <aside className="vfiles-preview">
-          <span className="vfiles-side-label" style={{ padding: 0 }}>
-            {isTr ? "Canlı Önizleme" : "Live Inspector"}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span className="vfiles-side-label" style={{ padding: 0 }}>
+              {isTr ? "Önizleme" : "Inspector"}
+            </span>
+            {preview?.kind === "image" && preview.imageDataUrl && (
+              <button
+                type="button"
+                className="vos-icon-btn"
+                style={{ height: 22, padding: "0 6px" }}
+                onClick={() => setLightboxOpen(true)}
+                title="Zoom (Space)"
+              >
+                <ZoomIn size={11} />
+                <span>{isTr ? "Büyüt" : "Zoom"}</span>
+              </button>
+            )}
+            {preview?.kind === "text" && preview.textContent && (
+              <button
+                type="button"
+                className="vos-icon-btn"
+                style={{ height: 22, padding: "0 6px" }}
+                onClick={() => handleCopyText(preview.textContent ?? "")}
+              >
+                {copiedFlag ? <Check size={11} /> : <Copy size={11} />}
+                <span>{copiedFlag ? (isTr ? "Kopyalandı" : "Copied") : isTr ? "Kopyala" : "Copy"}</span>
+              </button>
+            )}
+          </div>
+
           {!selected ? (
-            <div style={{ fontSize: 11.5, color: "var(--q-text-dim)", lineHeight: 1.5 }}>
+            <div style={{ fontSize: 11.5, color: "var(--q-text-dim)", lineHeight: 1.55 }}>
               {isTr
-                ? "Önizlemek için dosya veya klasör seçin. Ctrl+C/X/V, F2 (yeniden adlandır), Del (geri dönüşüm) desteklenir."
-                : "Select any item to inspect. Supports Ctrl+C/X/V, F2 rename, Del recycle bin, and Ctrl+T tabs."}
+                ? "Görsel, kod veya klasör önizlemek için bir öğe seçin. Ok tuşlarıyla (↑/↓) hızlıca gezinebilir, Space ile görseli büyütebilirsiniz."
+                : "Select any image, code file, or folder for live preview. Use ↑/↓ arrows to browse quickly and Space to zoom images."}
             </div>
           ) : (
             <>
@@ -767,7 +956,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
                 <div style={{ minWidth: 0 }}>
                   <div
                     style={{
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: 650,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -776,28 +965,82 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
                   >
                     {selected.name}
                   </div>
-                  <div
-                    style={{
-                      fontFamily: "var(--q-font-mono)",
-                      fontSize: 10,
-                      color: "var(--q-text-dim)",
-                    }}
-                  >
-                    {selected.isDir ? "Directory" : formatSize(selected.sizeBytes)}
+                  <div className="vfiles-preview-meta-pills" style={{ marginTop: 4 }}>
+                    {preview?.language && <span className="vfiles-meta-pill">{preview.language}</span>}
+                    {preview?.imageWidth && preview?.imageHeight && (
+                      <span className="vfiles-meta-pill">
+                        {preview.imageWidth}×{preview.imageHeight}
+                      </span>
+                    )}
+                    {preview?.lineCount != null && (
+                      <span className="vfiles-meta-pill">
+                        {preview.lineCount} {isTr ? "satır" : "lines"}
+                      </span>
+                    )}
+                    {!selected.isDir && (
+                      <span className="vfiles-meta-pill">{formatSize(selected.sizeBytes)}</span>
+                    )}
+                    {selected.isDir && preview?.dirSubdirs != null && (
+                      <span className="vfiles-meta-pill">
+                        {preview.dirSubdirs} {isTr ? "klasör" : "dirs"} · {preview.dirFiles ?? 0}{" "}
+                        {isTr ? "dosya" : "files"}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {preview?.kind === "image" && preview.imageDataUrl && (
-                <img
-                  src={preview.imageDataUrl}
-                  alt={selected.name}
-                  className="vfiles-preview-img"
-                />
+              {previewLoading && (
+                <div style={{ fontSize: 11, color: "var(--q-text-dim)" }}>
+                  {isTr ? "Önizleme yükleniyor..." : "Loading preview..."}
+                </div>
               )}
 
-              {preview?.kind === "text" && preview.textContent != null && (
-                <pre className="vfiles-preview-code">{preview.textContent}</pre>
+              {!previewLoading && preview?.kind === "image" && preview.imageDataUrl && (
+                <div
+                  className="vfiles-preview-img-wrap"
+                  onClick={() => setLightboxOpen(true)}
+                  title={isTr ? "Büyütmek için tıkla (Space)" : "Click to zoom (Space)"}
+                >
+                  <img
+                    src={preview.imageDataUrl}
+                    alt={selected.name}
+                    className="vfiles-preview-img"
+                  />
+                </div>
+              )}
+
+              {!previewLoading && preview?.kind === "text" && codeLines.length > 0 && (
+                <div className="vfiles-code-box">
+                  {codeLines.map((line, i) => (
+                    <div key={i} className="vfiles-code-line">
+                      <span className="vfiles-code-ln">{i + 1}</span>
+                      <span className="vfiles-code-text">{renderHighlightedLine(line, i)}</span>
+                    </div>
+                  ))}
+                  {preview.truncated && (
+                    <div style={{ padding: "6px 10px", color: "var(--q-text-dim)", fontSize: 10 }}>
+                      … ({isTr ? "İlk 36 KB gösteriliyor" : "Showing first 36 KB"})
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!previewLoading && preview?.kind === "dir" && (preview.dirSample?.length ?? 0) > 0 && (
+                <div className="vfiles-dir-peek">
+                  {preview.dirSample!.map((item) => (
+                    <div
+                      key={item}
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {item}
+                    </div>
+                  ))}
+                </div>
               )}
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: "auto" }}>
@@ -808,14 +1051,17 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
                 >
                   <ExternalLink size={11} />
                   <span>
-                    {selected.isDir
-                      ? isTr
-                        ? "Gir"
-                        : "Open Dir"
-                      : isTr
-                        ? "Aç"
-                        : "Open"}
+                    {selected.isDir ? (isTr ? "Gir" : "Open Dir") : isTr ? "Aç" : "Open"}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-icon-btn"
+                  onClick={() => handleCopyText(selected.path)}
+                  title={isTr ? "Yolu Kopyala" : "Copy Path"}
+                >
+                  <Copy size={11} />
+                  <span>{isTr ? "Yol" : "Path"}</span>
                 </button>
                 <button
                   type="button"
@@ -849,6 +1095,28 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
         </span>
         <span>{listing?.currentPath ?? ""}</span>
       </footer>
+
+      {lightboxOpen && preview?.kind === "image" && preview.imageDataUrl && (
+        <div className="vfiles-lightbox" onClick={() => setLightboxOpen(false)}>
+          <img src={preview.imageDataUrl} alt={selected?.name ?? ""} />
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            <span className="vfiles-meta-pill">
+              {selected?.name}
+              {preview.imageWidth && preview.imageHeight
+                ? ` · ${preview.imageWidth}×${preview.imageHeight}`
+                : ""}
+            </span>
+            <button
+              type="button"
+              className="vos-icon-btn"
+              onClick={() => setLightboxOpen(false)}
+            >
+              <X size={12} />
+              <span>Esc</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

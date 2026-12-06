@@ -62,6 +62,13 @@ pub struct FilePreviewResult {
     pub ext: String,
     pub text_content: Option<String>,
     pub image_data_url: Option<String>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
+    pub line_count: Option<usize>,
+    pub language: Option<String>,
+    pub dir_subdirs: Option<usize>,
+    pub dir_files: Option<usize>,
+    pub dir_sample: Vec<String>,
     pub truncated: bool,
 }
 
@@ -263,6 +270,34 @@ pub fn list_directory_detailed(
     })
 }
 
+fn detect_language_label(ext: &str, name: &str) -> &'static str {
+    match ext {
+        "ts" | "tsx" => "TypeScript",
+        "js" | "jsx" | "mjs" | "cjs" => "JavaScript",
+        "rs" => "Rust",
+        "py" => "Python",
+        "json" | "jsonc" => "JSON",
+        "md" | "markdown" => "Markdown",
+        "css" | "scss" => "CSS",
+        "html" | "xml" => "HTML",
+        "toml" => "TOML",
+        "yaml" | "yml" => "YAML",
+        "sql" => "SQL",
+        "ps1" => "PowerShell",
+        "sh" | "bash" | "zsh" => "Shell",
+        "go" => "Go",
+        "c" | "h" => "C",
+        "cpp" | "hpp" => "C++",
+        "cs" => "C#",
+        "java" => "Java",
+        "env" | "ini" | "cfg" | "conf" => "Config",
+        "log" => "Log",
+        _ if name.eq_ignore_ascii_case("dockerfile") => "Docker",
+        _ if name.eq_ignore_ascii_case("makefile") => "Makefile",
+        _ => "Text",
+    }
+}
+
 pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
     let p = PathBuf::from(path);
     let meta = std::fs::metadata(&p).map_err(|e| format!("Metadata failed: {e}"))?;
@@ -272,6 +307,26 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
         .unwrap_or(path)
         .to_string();
     if meta.is_dir() {
+        let mut subdirs = 0usize;
+        let mut files = 0usize;
+        let mut sample = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&p) {
+            for (idx, ent) in rd.flatten().enumerate() {
+                if idx >= 240 {
+                    break;
+                }
+                let is_d = ent.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                if is_d {
+                    subdirs += 1;
+                } else {
+                    files += 1;
+                }
+                if sample.len() < 10 {
+                    let n = ent.file_name().to_string_lossy().to_string();
+                    sample.push(if is_d { format!("{n}/") } else { n });
+                }
+            }
+        }
         return Ok(FilePreviewResult {
             path: path.to_string(),
             name,
@@ -280,6 +335,13 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
             ext: String::new(),
             text_content: None,
             image_data_url: None,
+            image_width: None,
+            image_height: None,
+            line_count: None,
+            language: None,
+            dir_subdirs: Some(subdirs),
+            dir_files: Some(files),
+            dir_sample: sample,
             truncated: false,
         });
     }
@@ -291,18 +353,9 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico");
-    if is_image && size_bytes <= 2_500_000 {
+    if ext == "svg" && size_bytes <= 2_000_000 {
         if let Ok(bytes) = std::fs::read(&p) {
-            let mime = match ext.as_str() {
-                "jpg" | "jpeg" => "image/jpeg",
-                "webp" => "image/webp",
-                "gif" => "image/gif",
-                "bmp" => "image/bmp",
-                "ico" => "image/x-icon",
-                _ => "image/png",
-            };
-            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
             return Ok(FilePreviewResult {
                 path: path.to_string(),
                 name,
@@ -310,7 +363,68 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
                 size_bytes,
                 ext,
                 text_content: None,
-                image_data_url: Some(format!("data:{mime};base64,{b64}")),
+                image_data_url: Some(format!("data:image/svg+xml;base64,{b64}")),
+                image_width: None,
+                image_height: None,
+                line_count: None,
+                language: Some("SVG".into()),
+                dir_subdirs: None,
+                dir_files: None,
+                dir_sample: Vec::new(),
+                truncated: false,
+            });
+        }
+    }
+
+    let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico");
+    if is_image && size_bytes <= 14_000_000 {
+        if let Ok(bytes) = std::fs::read(&p) {
+            let mut img_w = None;
+            let mut img_h = None;
+            let mut data_url: Option<String> = None;
+
+            if let Ok(decoded) = image::load_from_memory(&bytes) {
+                img_w = Some(decoded.width());
+                img_h = Some(decoded.height());
+                if size_bytes > 1_800_000 || decoded.width() > 1280 || decoded.height() > 1280 {
+                    let thumb = decoded.thumbnail(1280, 1280);
+                    let mut out = Vec::new();
+                    let mut cursor = std::io::Cursor::new(&mut out);
+                    if thumb.write_to(&mut cursor, image::ImageFormat::Png).is_ok() {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(out);
+                        data_url = Some(format!("data:image/png;base64,{b64}"));
+                    }
+                }
+            }
+
+            if data_url.is_none() {
+                let mime = match ext.as_str() {
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "webp" => "image/webp",
+                    "gif" => "image/gif",
+                    "bmp" => "image/bmp",
+                    "ico" => "image/x-icon",
+                    _ => "image/png",
+                };
+                let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                data_url = Some(format!("data:{mime};base64,{b64}"));
+            }
+
+            return Ok(FilePreviewResult {
+                path: path.to_string(),
+                name,
+                kind: "image".into(),
+                size_bytes,
+                ext,
+                text_content: None,
+                image_data_url: data_url,
+                image_width: img_w,
+                image_height: img_h,
+                line_count: None,
+                language: None,
+                dir_subdirs: None,
+                dir_files: None,
+                dir_sample: Vec::new(),
                 truncated: false,
             });
         }
@@ -337,7 +451,6 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
             | "scss"
             | "html"
             | "xml"
-            | "svg"
             | "py"
             | "go"
             | "java"
@@ -366,11 +479,13 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
     if is_text {
         use std::io::Read;
         let mut f = std::fs::File::open(&p).map_err(|e| format!("Open failed: {e}"))?;
-        const MAX_PREVIEW: usize = 20_480;
+        const MAX_PREVIEW: usize = 36_864;
         let mut buf = vec![0u8; MAX_PREVIEW];
         let n = f.read(&mut buf).map_err(|e| format!("Read failed: {e}"))?;
         buf.truncate(n);
         let text = String::from_utf8_lossy(&buf).to_string();
+        let lines = text.lines().count();
+        let lang = detect_language_label(&ext, &name).to_string();
         return Ok(FilePreviewResult {
             path: path.to_string(),
             name,
@@ -379,6 +494,13 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
             ext,
             text_content: Some(text),
             image_data_url: None,
+            image_width: None,
+            image_height: None,
+            line_count: Some(lines),
+            language: Some(lang),
+            dir_subdirs: None,
+            dir_files: None,
+            dir_sample: Vec::new(),
             truncated: size_bytes as usize > n,
         });
     }
@@ -391,6 +513,13 @@ pub fn read_file_preview(path: &str) -> Result<FilePreviewResult, String> {
         ext,
         text_content: None,
         image_data_url: None,
+        image_width: None,
+        image_height: None,
+        line_count: None,
+        language: None,
+        dir_subdirs: None,
+        dir_files: None,
+        dir_sample: Vec::new(),
         truncated: false,
     })
 }

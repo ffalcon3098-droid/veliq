@@ -805,20 +805,7 @@ export function useDockState(scope: DockStateScope = "all") {
 
   const activateAppGroup = useCallback(
     async (group: AppGroup) => {
-      const isExplorer =
-        group.appKey.trim().toLowerCase() === "explorer" ||
-        group.exePath.trim().toLowerCase().endsWith("\\explorer.exe");
       if (group.windows.length === 0) {
-        if (isExplorer && settingsRef.current.veliqOsMode) {
-          try {
-            await dockBridge.openVeliqFilesWindow();
-          } catch (err) {
-            showTransientStatus(
-              err instanceof Error ? err.message : "Failed to open VELIQ Files"
-            );
-          }
-          return;
-        }
         if (group.exePath) {
           await launchAppWithCooldown(group.exePath);
         }

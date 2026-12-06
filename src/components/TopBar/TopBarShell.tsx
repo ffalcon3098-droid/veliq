@@ -355,23 +355,20 @@ export const TopBarShell: React.FC = () => {
                 type="button"
                 className="topbar-item topbar-os-btn"
                 onClick={() => void dockBridge.openPanel("os-launcher", null).catch(() => {})}
-                title="VELIQ OS Start Menu & Launcher"
+                title="Launcher"
                 style={{
                   color: "var(--q-accent)",
-                  fontFamily: "var(--q-font-mono)",
                   fontWeight: 700,
-                  letterSpacing: "0.04em",
                 }}
               >
                 <span>◆</span>
-                <span>OS</span>
               </button>
 
               <button
                 type="button"
                 className="topbar-item"
                 onClick={() => void dockBridge.openVeliqFilesWindow().catch(() => {})}
-                title="VELIQ Files (Omarchy File Manager · Win+E)"
+                title="Files"
               >
                 <FolderOpen size={12} />
               </button>
@@ -574,16 +571,14 @@ export const TopBarShell: React.FC = () => {
                     activePopover === "os_themes" ? null : "os_themes"
                   )
                 }
-                title="Live OS Theme Switcher & VELIQ OS Mode"
+                title="Themes"
                 style={{ color: "var(--q-accent)" }}
               >
                 <Palette size={12} />
                 <span className="topbar-mono" style={{ fontSize: 10 }}>
                   {settings.activeCommunityTheme
                     ? settings.activeCommunityTheme.split("-")[0].toUpperCase()
-                    : settings.veliqOsMode
-                      ? "OS"
-                      : "THEME"}
+                    : "THEME"}
                 </span>
               </button>
 

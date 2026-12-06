@@ -51,7 +51,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
         <div className="vos-brand">
           <Palette size={14} style={{ color: "var(--q-accent)" }} />
           <span className="vos-brand-title">
-            {isTr ? "CANLI OS TEMA DEĞİŞTİRİCİ" : "LIVE OS THEME SWITCHER"}
+            {isTr ? "TEMALAR" : "THEMES"}
           </span>
         </div>
         {busy && <span className="vos-brand-pill">SYNC...</span>}
@@ -82,7 +82,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
             }}
           >
             <ShieldCheck size={12} />
-            <span>{isTr ? "VELIQ OS Modunu Aç" : "Activate VELIQ OS"}</span>
+            <span>{isTr ? "Tam Masaüstü Modu" : "Desktop Mode"}</span>
           </button>
         ) : (
           <button
@@ -119,7 +119,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
 
       <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
         <span className="vfiles-side-label" style={{ padding: "2px 2px" }}>
-          OMARCHY / COMMUNITY
+          COMMUNITY
         </span>
         {communityThemes.map((ct) => {
           const active = settings.activeCommunityTheme === ct.id;
@@ -161,7 +161,7 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
         })}
 
         <span className="vfiles-side-label" style={{ padding: "6px 2px 2px" }}>
-          QUARZ HARDWARE
+          HARDWARE
         </span>
         {THEME_PRESETS.map((p) => {
           const active = detectActiveThemePreset(settings) === p.id;

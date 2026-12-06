@@ -227,7 +227,6 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       <header className="vos-start-header">
         <div className="vos-brand">
           <span className="vos-diamond">◆</span>
-          <span className="vos-brand-title">VELIQ OS</span>
         </div>
 
         <div className="vos-start-search">
@@ -269,7 +268,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             onClick={() => setTab("themes")}
           >
             <Palette size={14} />
-            <span>{isTr ? "OS Temaları" : "OS Themes"}</span>
+            <span>{isTr ? "Temalar" : "Themes"}</span>
           </button>
           <button
             type="button"
@@ -277,14 +276,14 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             onClick={() => setTab("os")}
           >
             <Cpu size={14} />
-            <span>VELIQ OS</span>
+            <span>{isTr ? "Masaüstü" : "Desktop"}</span>
           </button>
 
           <div className="vos-rail-sep" />
 
           <button type="button" className="vos-rail-btn" onClick={onOpenFiles}>
             <FolderOpen size={14} />
-            <span>VELIQ Files</span>
+            <span>{isTr ? "Dosyalar" : "Files"}</span>
           </button>
           <button
             type="button"
@@ -345,7 +344,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                   <div className="vos-pinned-grid">
                     <button type="button" className="vos-pinned-tile" onClick={onOpenFiles}>
                       <FolderOpen size={26} style={{ color: "var(--q-accent)" }} />
-                      <span>VELIQ Files</span>
+                      <span>{isTr ? "Dosyalar" : "Files"}</span>
                     </button>
                     <button
                       type="button"
@@ -372,7 +371,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                       onClick={() => setTab("os")}
                     >
                       <Cpu size={26} style={{ color: "var(--q-accent)" }} />
-                      <span>VELIQ OS</span>
+                      <span>{isTr ? "Masaüstü" : "Desktop"}</span>
                     </button>
                     <button
                       type="button"
@@ -457,9 +456,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
             <>
               <div className="vos-filter-row" style={{ justifyContent: "space-between" }}>
                 <span className="vfiles-side-label" style={{ padding: 0 }}>
-                  {isTr
-                    ? "Omarchy & Topluluk Temaları (Tıkla → Tüm Sistem + Klasör İkonları)"
-                    : "Omarchy & Community Packs (Click → Sync Entire OS + Folder Icons)"}
+                  {isTr ? "Topluluk Temaları" : "Community Themes"}
                 </span>
                 <button
                   type="button"
@@ -496,7 +493,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                             color: ct.tokens.clockColor,
                           }}
                         >
-                          <span>◆ VELIQ OS</span>
+                          <span>◆</span>
                           <span style={{ color: ct.tokens.textMuted }}>22:44</span>
                         </span>
                         <span
@@ -527,7 +524,7 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
               </div>
 
               <span className="vfiles-side-label" style={{ padding: 0 }}>
-                {isTr ? "Quarz Donanım Temaları" : "Quarz Hardware Themes"}
+                {isTr ? "Donanım Temaları" : "Hardware Themes"}
               </span>
               <div className="q-theme-gallery">
                 {THEME_PRESETS.map((preset) => {
@@ -574,26 +571,25 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                     <h3>
                       {settings.veliqOsMode
                         ? isTr
-                          ? "VELIQ OS Modu Aktif"
-                          : "VELIQ OS Mode Active"
+                          ? "Masaüstü Modu Aktif"
+                          : "Desktop Mode Active"
                         : isTr
-                          ? "VELIQ OS Tam Masaüstü Dönüşümü"
-                          : "VELIQ OS Full Desktop Takeover"}
+                          ? "Tam Masaüstü Modu"
+                          : "Full Desktop Mode"}
                     </h3>
                     <p>
                       {isTr
-                        ? "Full-Width Omarchy Waybar, özel tema klasör ikonları, duvar kağıdı, DWM renkleri, Debloat ve Win/Win+E yakalama — tek tıkta geri alınabilir."
-                        : "Full-width Omarchy Waybar, custom themed folder icons, wallpaper, DWM accents, Debloat & Win/Win+E shell hooks — 1-click reversible."}
+                        ? "Üst bar, duvar kağıdı, klasör ikonları, DWM renkleri ve Debloat — tek tıkla geri alınabilir."
+                        : "Top bar, wallpaper, folder icons, Windows accents & Debloat — 1-click reversible."}
                     </p>
                   </div>
                 </div>
 
                 <div className="vos-takeover-checklist">
-                  <span className="vos-takeover-tag">✓ Omarchy Full-Width Waybar</span>
-                  <span className="vos-takeover-tag">✓ Win Key → VELIQ Start</span>
-                  <span className="vos-takeover-tag">✓ Win+E → VELIQ Files</span>
-                  <span className="vos-takeover-tag">✓ Custom Theme Folder Icons</span>
-                  <span className="vos-takeover-tag">✓ 2560×1440 Wallpaper + DWM</span>
+                  <span className="vos-takeover-tag">✓ Top Bar Reserve</span>
+                  <span className="vos-takeover-tag">✓ Win Key Launcher</span>
+                  <span className="vos-takeover-tag">✓ Themed Folder Icons</span>
+                  <span className="vos-takeover-tag">✓ 2.5K Wallpaper + DWM</span>
                   <span className="vos-takeover-tag">✓ Desktop HUD + Debloat</span>
                 </div>
 
@@ -608,11 +604,11 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                     <span>
                       {settings.veliqOsMode
                         ? isTr
-                          ? "Tüm Masaüstünü Yeniden Senkronla"
-                          : "Re-Sync Full Desktop"
+                          ? "Yeniden Senkronla"
+                          : "Re-Sync Desktop"
                         : isTr
-                          ? "VELIQ OS Modunu Başlat"
-                          : "Activate VELIQ OS Mode"}
+                          ? "Aktif Et"
+                          : "Activate"}
                     </span>
                   </button>
                   <button
@@ -740,7 +736,6 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       <footer className="vos-start-footer">
         <div className="vos-user-chip">
           <span className="vos-user-avatar">◆</span>
-          <span>VELIQ OS</span>
           <span className="vos-brand-pill">{activeThemeLabel}</span>
         </div>
 

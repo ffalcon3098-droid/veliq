@@ -5037,8 +5037,12 @@ pub fn list_directory_detailed(
 }
 
 #[tauri::command]
-pub fn read_file_preview(path: String) -> Result<crate::widgets::files::FilePreviewResult, String> {
-    crate::widgets::files::read_file_preview(&path)
+pub async fn read_file_preview(
+    path: String,
+) -> Result<crate::widgets::files::FilePreviewResult, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::widgets::files::read_file_preview(&path))
+        .await
+        .map_err(|e| format!("Preview task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -5111,7 +5115,6 @@ pub async fn activate_veliq_os_mode(
         guard.auto_sync_global_theme = true;
         guard.global_tiling_hotkeys = true;
         guard.intercept_win_key = true;
-        guard.intercept_win_e = true;
         guard.sync_windhawk_bridge = true;
         if let Some(ref cm) = is_community {
             guard.theme = "dark-glass".to_string();
@@ -5266,7 +5269,7 @@ fn spawn_or_focus_veliq_files(app: AppHandle, initial_path: Option<String>) {
             "veliq-files",
             WebviewUrl::App("index.html?panel=veliq-files".into()),
         )
-        .title("VELIQ Files")
+        .title("Files")
         .decorations(false)
         .transparent(true)
         .resizable(true)

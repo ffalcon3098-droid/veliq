@@ -421,7 +421,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
             onClick={() => setTab("os")}
           >
             <Cpu size={14} />
-            <span>VELIQ OS</span>
+            <span>{isTr ? "Masaüstü" : "Desktop"}</span>
           </button>
           <button
             type="button"
@@ -1102,8 +1102,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
               <section className="q-set-group">
                 <span className="q-set-group-title">
                   {isTr
-                    ? "VELIQ OS · Tam Masaüstü Dönüşümü (Omarchy Modu)"
-                    : "VELIQ OS · Full Desktop Takeover (Omarchy Mode)"}
+                    ? "Masaüstü Modu (Tam Ekran Üst Bar + Tema Senkronu)"
+                    : "Desktop Mode (Full-Width Top Bar + Theme Sync)"}
                 </span>
                 <div className="q-set-card">
                   <div className="q-os-meta-bar">
@@ -1111,16 +1111,16 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <strong>
                         {settings.veliqOsMode
                           ? isTr
-                            ? "VELIQ OS Modu Aktif"
-                            : "VELIQ OS Mode Active"
+                            ? "Masaüstü Modu Aktif"
+                            : "Desktop Mode Active"
                           : isTr
-                            ? "Tek Tıkla Tüm Masaüstünü Dönüştür"
-                            : "Transform Entire Desktop in 1 Click"}
+                            ? "Tek Tıkla Masaüstünü Senkronla"
+                            : "Sync Entire Desktop in 1 Click"}
                       </strong>
                       <small>
                         {isTr
-                          ? "Duvar kağıdı + DWM renk + masaüstü ikon gizleme + HUD widget + Debloat + Terminal & Editörler"
-                          : "Wallpaper + Windows 11 DWM + hide desktop icons + Desktop HUD + Debloat + Terminals & Editors"}
+                          ? "Duvar kağıdı + Windows vurgu + klasör ikonları + HUD + Debloat + Terminal & Editörler"
+                          : "Wallpaper + Windows accents + folder icons + HUD + Debloat + Terminals & Editors"}
                       </small>
                     </div>
                     <div style={{ display: "inline-flex", gap: 6 }}>
@@ -1143,8 +1143,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             refreshDebloatStatus();
                             setDebloatMsg(
                               isTr
-                                ? "VELIQ OS Omarchy modu tüm masaüstüne uygulandı!"
-                                : "VELIQ OS Omarchy mode activated across entire desktop!"
+                                ? "Masaüstü modu uygulandı."
+                                : "Desktop mode activated."
                             );
                           } finally {
                             setDebloatBusy(false);
@@ -1152,7 +1152,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         }}
                       >
                         <ShieldCheck size={12} />
-                        <span>{isTr ? "VELIQ OS Başlat" : "Activate VELIQ OS"}</span>
+                        <span>{isTr ? "Aktif Et" : "Activate"}</span>
                       </button>
                       <button
                         type="button"
@@ -1166,8 +1166,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             refreshDebloatStatus();
                             setDebloatMsg(
                               isTr
-                                ? "Windows 11 orijinal görünümüne geri dönüldü."
-                                : "Restored original Windows 11 desktop."
+                                ? "Windows 11 varsayılanlarına dönüldü."
+                                : "Restored Windows 11 defaults."
                             );
                           } finally {
                             setDebloatBusy(false);
@@ -1175,36 +1175,36 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         }}
                       >
                         <RotateCcw size={12} />
-                        <span>{isTr ? "Windows'a Dön" : "Restore Windows"}</span>
+                        <span>{isTr ? "Geri Al" : "Restore"}</span>
                       </button>
                     </div>
                   </div>
                   <SwitchRow
-                    title={isTr ? "Masaüstü HUD Widget (Saat + CPU/RAM/GPU)" : "Omarchy Desktop HUD Widget (Clock + CPU/RAM/GPU)"}
+                    title={isTr ? "Masaüstü HUD (Saat + CPU/RAM/GPU)" : "Desktop HUD (Clock + CPU/RAM/GPU)"}
                     subtitle={
                       isTr
-                        ? "Duvar kağıdı üzerinde pencerelerin arkasında sabit duran minimal sistem HUD'ı"
-                        : "Minimal live system & clock overlay pinned calmly behind open windows on your desktop"
+                        ? "Duvar kağıdı üzerinde pencerelerin arkasında duran minimal saat & sistem özeti"
+                        : "Minimal clock & system overlay pinned calmly behind windows"
                     }
                     checked={Boolean(settings.showDesktopHud)}
                     onChange={(v) => updateField("showDesktopHud", v)}
                   />
                   <SwitchRow
-                    title={isTr ? "Win Tuşunu VELIQ OS Başlat'a Bağla" : "Replace Win Key with VELIQ OS Start Menu"}
+                    title={isTr ? "Win Tuşunu Başlat Menüsüne Bağla" : "Replace Win Key with Launcher"}
                     subtitle={
                       isTr
-                        ? "Klavyedeki Win tuşuna tek basışta Windows Başlat yerine VELIQ OS Launcher açılır (Win+L/R/V korunur)"
-                        : "Solo Win tap opens VELIQ OS Start Menu instead of stock Windows Start (Win+L/R/V/Tab preserved)"
+                        ? "Tek Win basışında yeni Başlat Menüsü açılır (Win+L/R/V korunur)"
+                        : "Solo Win tap opens Launcher (Win+L/R/V/Tab preserved)"
                     }
                     checked={Boolean(settings.interceptWinKey)}
                     onChange={(v) => updateField("interceptWinKey", v)}
                   />
                   <SwitchRow
-                    title={isTr ? "Win + E Kısayolunu VELIQ Files'a Bağla" : "Replace Win + E with VELIQ Files Window"}
+                    title={isTr ? "Win + E Kısayolunu Files'a Bağla (Opsiyonel)" : "Bind Win + E to Files (Optional)"}
                     subtitle={
                       isTr
-                        ? "Win+E basıldığında sekmeli, önizlemeli bağımsız VELIQ Files penceresi açılır"
-                        : "Opens standalone resizable multi-tab VELIQ Files instead of stock Windows Explorer"
+                        ? "Varsayılan olarak kapalıdır; açarsan Win+E sekmeli önizlemeli Files'ı açar"
+                        : "Off by default; when enabled, Win+E opens the tabbed Files browser"
                     }
                     checked={Boolean(settings.interceptWinE)}
                     onChange={(v) => updateField("interceptWinE", v)}

@@ -963,7 +963,7 @@ export function DockShellView({ state, nativeChrome = false }: {
                             void dockBridge
                               .openPanel(
                                 "app-tooltip",
-                                "VELIQ Files",
+                                "Files",
                                 "__downloads__",
                                 Math.round(window.screenX + r.left + r.width / 2),
                                 Math.round(window.screenY + r.top)

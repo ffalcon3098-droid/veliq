@@ -1096,6 +1096,13 @@ export interface FilePreviewResult {
   ext: string;
   textContent: string | null;
   imageDataUrl: string | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  lineCount?: number | null;
+  language?: string | null;
+  dirSubdirs?: number | null;
+  dirFiles?: number | null;
+  dirSample?: string[];
   truncated: boolean;
 }
 
