@@ -1,17 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ArrowDown,
   Cpu,
   ExternalLink,
   HardDrive,
   Monitor,
+  Pause,
+  Play,
   Search,
   Square,
   X,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useI18n } from "../../i18n/useI18n";
-import type { SystemMetrics, SystemProcessDetails } from "../../types/dock";
+import type {
+  SystemMetrics,
+  SystemProcessDetails,
+  TopProcessUsage,
+} from "../../types/dock";
+import "../VeliqOS/veliq-os.css";
 
 interface SystemMonitorPopoverProps {
   system: SystemMetrics;
@@ -19,7 +27,7 @@ interface SystemMonitorPopoverProps {
   onClose: () => void;
 }
 
-const HISTORY_LEN = 26;
+const HISTORY_LEN = 28;
 
 function loadLevel(pct: number): "is-ok" | "is-warn" | "is-high" {
   if (pct >= 80) return "is-high";
@@ -31,6 +39,21 @@ function loadText(pct: number, isTr: boolean): string {
   if (pct >= 80) return isTr ? "Yüksek" : "High";
   if (pct >= 55) return isTr ? "Yoğun" : "Moderate";
   return isTr ? "Normal" : "Optimal";
+}
+
+function formatUptime(secs?: number): string {
+  if (!secs || secs <= 0) return "—";
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+function formatRamMb(mb: number): string {
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${Math.round(mb)} MB`;
 }
 
 function MiniSparkline({ values, tone }: { values: number[]; tone: string }) {
@@ -67,7 +90,10 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
 }) => {
   const { locale } = useI18n();
   const isTr = locale.startsWith("tr");
-  const [procTab, setProcTab] = useState<"cpu" | "ram">("cpu");
+  const [sortBy, setSortBy] = useState<"cpu" | "ram" | "name">("cpu");
+  const [filterMode, setFilterMode] = useState<"all" | "active" | "heavy">("all");
+  const [paused, setPaused] = useState(false);
+  const [frozenProcs, setFrozenProcs] = useState<SystemProcessDetails | null>(null);
   const [query, setQuery] = useState("");
   const [confirmExe, setConfirmExe] = useState<string | null>(null);
   const [killNotice, setKillNotice] = useState<string | null>(null);
@@ -85,10 +111,11 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
   );
 
   useEffect(() => {
+    if (paused) return;
     setCpuHist((prev) => [...prev.slice(1), Math.round(system.cpuPercent)]);
     setRamHist((prev) => [...prev.slice(1), Math.round(system.ramPercent)]);
     setGpuHist((prev) => [...prev.slice(1), Math.round(system.gpuPercent ?? 0)]);
-  }, [system.cpuPercent, system.ramPercent, system.gpuPercent]);
+  }, [paused, system.cpuPercent, system.ramPercent, system.gpuPercent]);
 
   useEffect(() => {
     return () => {
@@ -96,6 +123,8 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
+
+  const activeDetails = paused && frozenProcs ? frozenProcs : procDetails;
 
   const showNotice = (msg: string) => {
     setKillNotice(msg);
@@ -133,29 +162,61 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
   const gpuTone = hasGpu ? loadLevel(gpuPct) : "is-ok";
 
   const procs = useMemo(() => {
-    const raw =
-      procTab === "cpu"
-        ? procDetails?.topCpu ?? []
-        : procDetails?.topRam ?? [];
+    // Merge unique processes from topCpu + topRam so sorting & search cover everything
+    const byKey = new Map<string, TopProcessUsage>();
+    for (const p of activeDetails?.topCpu ?? []) {
+      byKey.set((p.exeName || p.name).toLowerCase(), p);
+    }
+    for (const p of activeDetails?.topRam ?? []) {
+      const k = (p.exeName || p.name).toLowerCase();
+      if (!byKey.has(k)) byKey.set(k, p);
+    }
+
+    let list = Array.from(byKey.values());
+    if (filterMode === "active") {
+      list = list.filter((p) => p.cpuPercent >= 0.8);
+    } else if (filterMode === "heavy") {
+      list = list.filter((p) => p.ramMb >= 150);
+    }
+
     const q = query.trim().toLowerCase();
-    if (!q) return raw.slice(0, 10);
-    return raw
-      .filter(
+    if (q) {
+      list = list.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
           (p.exeName ?? "").toLowerCase().includes(q)
-      )
-      .slice(0, 12);
-  }, [procTab, procDetails, query]);
+      );
+    }
+
+    list.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "ram") return b.ramMb - a.ramMb || b.cpuPercent - a.cpuPercent;
+      return b.cpuPercent - a.cpuPercent || b.ramMb - a.ramMb;
+    });
+
+    return list.slice(0, 26);
+  }, [activeDetails, filterMode, query, sortBy]);
 
   return (
-    <div className="sm-shell">
+    <div className="sm-shell sm-shell-pro">
       <div className="sm-head">
         <span className="sm-title">
-          <Activity size={14} />
-          <span>{isTr ? "Sistem & İşlemler" : "System & Tasks"}</span>
+          <Activity size={14} style={{ color: "var(--q-accent)" }} />
+          <span>{isTr ? "Görev Yöneticisi" : "Task Manager"}</span>
         </span>
         <div className="sm-head-actions">
+          <button
+            type="button"
+            className="dl-stack-open-btn"
+            onClick={() => {
+              if (!paused) setFrozenProcs(procDetails);
+              setPaused((v) => !v);
+            }}
+            title={paused ? (isTr ? "Devam Et" : "Resume") : isTr ? "Duraklat" : "Pause"}
+          >
+            {paused ? <Play size={10} /> : <Pause size={10} />}
+            <span>{paused ? (isTr ? "Durdu" : "Paused") : isTr ? "Canlı" : "Live"}</span>
+          </button>
           <button
             type="button"
             className="dl-stack-open-btn"
@@ -163,8 +224,8 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
               void dockBridge.openTaskManager();
               onClose();
             }}
+            title={isTr ? "Windows Görev Yöneticisi" : "Windows Task Manager"}
           >
-            <span>{isTr ? "Görev Yön." : "Task Mgr"}</span>
             <ExternalLink size={10} />
           </button>
           <button
@@ -178,7 +239,16 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
         </div>
       </div>
 
-      {/* 3 Precision Metric Cards with Green / Amber / Red Semantic Load */}
+      {/* Hardware Summary Strip */}
+      <div className="sm-hw-strip">
+        <span>{activeDetails?.logicalCores ?? "—"} {isTr ? "Çekirdek" : "Threads"}</span>
+        <span>·</span>
+        <span>{activeDetails?.totalProcesses ?? "—"} {isTr ? "İşlem" : "Tasks"}</span>
+        <span>·</span>
+        <span>{isTr ? "Çalışma" : "Uptime"} {formatUptime(activeDetails?.uptimeSecs)}</span>
+      </div>
+
+      {/* 3 Precision Metric Cards */}
       <div className="sm-metrics">
         <div className={`sm-metric-card ${cpuTone}`}>
           <div className="sm-metric-top">
@@ -222,12 +292,12 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
               {system.gpuVramUsedGb != null && system.gpuVramTotalGb != null
                 ? `${system.gpuVramUsedGb.toFixed(1)} / ${system.gpuVramTotalGb.toFixed(0)} GB`
                 : system.gpuName
-                ? system.gpuName.replace(/AMD |NVIDIA |Intel\(R\) /i, "").slice(0, 18)
-                : hasGpu
-                ? "3D Engine"
-                : isTr
-                ? "Ölçülüyor..."
-                : "Sampling..."}
+                  ? system.gpuName.replace(/AMD |NVIDIA |Intel\(R\) /i, "").slice(0, 18)
+                  : hasGpu
+                    ? "3D Engine"
+                    : isTr
+                      ? "Ölçülüyor..."
+                      : "Sampling..."}
             </span>
             <strong className="sm-metric-val">{hasGpu ? `${gpuPct}%` : "—"}</strong>
           </div>
@@ -241,7 +311,7 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
         </div>
       </div>
 
-      {/* Searchable Mini Task Manager */}
+      {/* Full Searchable & Sortable Task Table */}
       <div className="sm-procs">
         <div className="sm-procs-head">
           <div className="sm-proc-search">
@@ -250,7 +320,7 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={isTr ? "İşlem ara..." : "Filter tasks..."}
+              placeholder={isTr ? "İşlem veya .exe ara..." : "Search process..."}
               aria-label="Filter processes"
             />
             {query && (
@@ -265,26 +335,56 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
             )}
           </div>
           <div className="sm-proc-tabs">
-            <button
-              type="button"
-              className={`sm-proc-tab ${procTab === "cpu" ? "is-active" : ""}`}
-              onClick={() => setProcTab("cpu")}
-            >
-              CPU
-            </button>
-            <button
-              type="button"
-              className={`sm-proc-tab ${procTab === "ram" ? "is-active" : ""}`}
-              onClick={() => setProcTab("ram")}
-            >
-              RAM
-            </button>
+            {(
+              [
+                ["all", isTr ? "Tümü" : "All"],
+                ["active", "CPU"],
+                ["heavy", "RAM+"],
+              ] as const
+            ).map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                className={`sm-proc-tab ${filterMode === id ? "is-active" : ""}`}
+                onClick={() => setFilterMode(id)}
+              >
+                {lbl}
+              </button>
+            ))}
           </div>
+        </div>
+
+        <div className="sm-table-cols">
+          <button
+            type="button"
+            className={`sm-col-btn ${sortBy === "name" ? "is-sorted" : ""}`}
+            onClick={() => setSortBy("name")}
+          >
+            <span>{isTr ? "İşlem" : "Process"}</span>
+            {sortBy === "name" && <ArrowDown size={9} />}
+          </button>
+          <button
+            type="button"
+            className={`sm-col-btn is-num ${sortBy === "cpu" ? "is-sorted" : ""}`}
+            onClick={() => setSortBy("cpu")}
+          >
+            <span>CPU</span>
+            {sortBy === "cpu" && <ArrowDown size={9} />}
+          </button>
+          <button
+            type="button"
+            className={`sm-col-btn is-num ${sortBy === "ram" ? "is-sorted" : ""}`}
+            onClick={() => setSortBy("ram")}
+          >
+            <span>RAM</span>
+            {sortBy === "ram" && <ArrowDown size={9} />}
+          </button>
+          <span />
         </div>
 
         {killNotice && <div className="sm-kill-notice">{killNotice}</div>}
 
-        <div className="sm-proc-list">
+        <div className="sm-proc-list sm-proc-list-pro">
           {procs.length === 0 ? (
             <div className="sm-proc-empty">
               {query
@@ -299,41 +399,57 @@ export const SystemMonitorPopover: React.FC<SystemMonitorPopoverProps> = ({
             procs.map((p, idx) => {
               const exe = p.exeName ?? "";
               const isConfirming = Boolean(exe) && confirmExe === exe;
+              const barPct =
+                sortBy === "ram"
+                  ? Math.min(100, Math.max(0, p.ramPercent * 2.4))
+                  : Math.min(100, Math.max(0, p.cpuPercent * 2.2));
               return (
-                <div key={`${p.name}-${idx}`} className="sm-proc-row">
+                <div key={`${p.name}-${idx}`} className="sm-proc-row sm-proc-row-pro">
+                  <span
+                    className="sm-row-heat"
+                    style={{ width: `${barPct.toFixed(1)}%` }}
+                    aria-hidden="true"
+                  />
                   <span className="sm-proc-name" title={exe || p.name}>
                     {p.name}
                     {p.pidCount > 1 && (
                       <em className="sm-proc-count">×{p.pidCount}</em>
                     )}
                   </span>
-                  <span className="sm-proc-stat">
-                    {procTab === "cpu"
-                      ? `${p.cpuPercent.toFixed(1)}%`
-                      : `${Math.round(p.ramMb)} MB`}
+                  <span
+                    className={`sm-proc-stat ${
+                      p.cpuPercent >= 25 ? "is-hot" : ""
+                    }`}
+                  >
+                    {p.cpuPercent.toFixed(1)}%
                   </span>
-                  {p.killable && exe && (
-                    <button
-                      type="button"
-                      className={`sm-proc-kill ${isConfirming ? "is-confirm" : ""}`}
-                      onClick={() => void handleKillClick(exe, p.name)}
-                      title={
-                        isConfirming
-                          ? isTr
-                            ? "Sonlandırmak için tekrar tıkla"
-                            : "Click again to terminate"
-                          : isTr
-                            ? "İşlemi sonlandır"
-                            : "End task"
-                      }
-                    >
-                      {isConfirming ? (
-                        <span>{isTr ? "Bitir?" : "End?"}</span>
-                      ) : (
-                        <Square size={9} />
-                      )}
-                    </button>
-                  )}
+                  <span className="sm-proc-stat is-ram">
+                    {formatRamMb(p.ramMb)}
+                  </span>
+                  <span className="sm-proc-act-cell">
+                    {p.killable && exe && (
+                      <button
+                        type="button"
+                        className={`sm-proc-kill ${isConfirming ? "is-confirm" : ""}`}
+                        onClick={() => void handleKillClick(exe, p.name)}
+                        title={
+                          isConfirming
+                            ? isTr
+                              ? "Sonlandırmak için tekrar tıkla"
+                              : "Click again to terminate"
+                            : isTr
+                              ? "İşlemi sonlandır"
+                              : "End task"
+                        }
+                      >
+                        {isConfirming ? (
+                          <span>{isTr ? "Bitir?" : "End?"}</span>
+                        ) : (
+                          <Square size={9} />
+                        )}
+                      </button>
+                    )}
+                  </span>
                 </div>
               );
             })

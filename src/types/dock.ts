@@ -494,6 +494,8 @@ export interface SystemProcessDetails {
   ramTotalGb: number;
   ramPercent: number;
   logicalCores: number;
+  totalProcesses?: number;
+  uptimeSecs?: number;
   topCpu: TopProcessUsage[];
   topRam: TopProcessUsage[];
 }

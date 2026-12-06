@@ -226,6 +226,11 @@ export const DockPanelHost: React.FC = () => {
         <Suspense fallback={null}>
           <VeliqOsLauncher
             settings={settings}
+            runningApps={snapshot.apps}
+            onActivateRunningApp={(group) => {
+              void activateAppGroup(group);
+              closePanel();
+            }}
             onUpdateSettings={(next) => {
               void updateSettings(next);
             }}

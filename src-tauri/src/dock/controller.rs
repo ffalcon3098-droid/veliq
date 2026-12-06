@@ -986,7 +986,7 @@ impl MainThreadDockRuntime {
                 (348.0, max_panel_h.min(458.0))
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("system") => {
-                (372.0, max_panel_h.min(524.0))
+                (456.0, max_panel_h.min(588.0))
             }
             "popover" if input.panel_state.popover_id.as_deref() == Some("calendar") => {
                 (352.0, max_panel_h.min(510.0))

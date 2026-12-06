@@ -25,6 +25,7 @@ import {
   detectActiveThemePreset,
 } from "../../themes/themePresets";
 import type {
+  AppGroup,
   CommunityThemeManifest,
   DockSettings,
   InstalledAppEntry,
@@ -32,8 +33,68 @@ import type {
 } from "../../types/dock";
 import "./veliq-os.css";
 
+function evalQuickMath(expr: string): string | null {
+  const cleaned = expr.trim().replace(/,/g, ".");
+  if (!cleaned || !/^[0-9+\-*/().%\s]+$/.test(cleaned) || !/[+\-*/%]/.test(cleaned)) {
+    return null;
+  }
+  try {
+    let pos = 0;
+    const ws = () => {
+      while (pos < cleaned.length && cleaned[pos] === " ") pos++;
+    };
+    const parseExpr = (): number => {
+      let v = parseTerm();
+      while (true) {
+        ws();
+        if (cleaned[pos] === "+") { pos++; v += parseTerm(); }
+        else if (cleaned[pos] === "-") { pos++; v -= parseTerm(); }
+        else break;
+      }
+      return v;
+    };
+    const parseTerm = (): number => {
+      let v = parseFactor();
+      while (true) {
+        ws();
+        if (cleaned[pos] === "*") { pos++; v *= parseFactor(); }
+        else if (cleaned[pos] === "/") { pos++; v /= parseFactor(); }
+        else if (cleaned[pos] === "%") { pos++; v %= parseFactor(); }
+        else break;
+      }
+      return v;
+    };
+    const parseFactor = (): number => {
+      ws();
+      if (cleaned[pos] === "(") {
+        pos++;
+        const v = parseExpr();
+        ws();
+        if (cleaned[pos] !== ")") throw new Error(")");
+        pos++;
+        return v;
+      }
+      if (cleaned[pos] === "-") { pos++; return -parseFactor(); }
+      const start = pos;
+      while (pos < cleaned.length && /[0-9.]/.test(cleaned[pos])) pos++;
+      if (start === pos) throw new Error("nan");
+      const n = Number(cleaned.slice(start, pos));
+      if (!Number.isFinite(n)) throw new Error("nan");
+      return n;
+    };
+    const res = parseExpr();
+    ws();
+    if (pos !== cleaned.length || !Number.isFinite(res)) return null;
+    return Number.isInteger(res) ? String(res) : String(Number(res.toFixed(6)));
+  } catch {
+    return null;
+  }
+}
+
 interface VeliqOsLauncherProps {
   settings: DockSettings;
+  runningApps?: AppGroup[];
+  onActivateRunningApp?: (group: AppGroup) => void;
   onUpdateSettings: (next: DockSettings) => void;
   onOpenFiles: () => void;
   onOpenSettings: (category?: string) => void;
@@ -45,6 +106,8 @@ type LauncherTab = "apps" | "themes" | "os";
 
 export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   settings,
+  runningApps = [],
+  onActivateRunningApp,
   onUpdateSettings,
   onOpenFiles,
   onOpenSettings,
@@ -84,6 +147,13 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       .filter((a) => a.iconDataUrl && (a.category === "dev" || a.category === "browser" || a.category === "media"))
       .slice(0, 5);
   }, [apps]);
+
+  const activeRunning = useMemo(
+    () => runningApps.filter((g) => g.windows.length > 0).slice(0, 6),
+    [runningApps]
+  );
+
+  const mathResult = useMemo(() => evalQuickMath(query), [query]);
 
   useEffect(() => {
     setFocusedIdx(0);
@@ -211,6 +281,11 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
       setFocusedIdx((i) => Math.max(0, i - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (mathResult) {
+        void navigator.clipboard.writeText(mathResult).catch(() => {});
+        setBusyMsg(isTr ? `Sonuç kopyalandı: ${mathResult}` : `Copied result: ${mathResult}`);
+        return;
+      }
       const target = filteredApps[focusedIdx];
       if (target) handleLaunchApp(target);
     }
@@ -335,6 +410,50 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
 
           {tab === "apps" && (
             <>
+              {mathResult && (
+                <button
+                  type="button"
+                  className="vos-calc-banner"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(mathResult).catch(() => {});
+                    setBusyMsg(isTr ? `Kopyalandı: ${mathResult}` : `Copied: ${mathResult}`);
+                  }}
+                >
+                  <span style={{ color: "var(--q-text-muted)", fontFamily: "var(--q-font-mono)", fontSize: 12 }}>
+                    {query.trim()} =
+                  </span>
+                  <strong style={{ color: "var(--q-accent)", fontFamily: "var(--q-font-mono)", fontSize: 20 }}>
+                    {mathResult}
+                  </strong>
+                  <span className="vos-kbd-hint">{isTr ? "Enter → Kopyala" : "Enter → Copy"}</span>
+                </button>
+              )}
+
+              {!query.trim() && activeRunning.length > 0 && (
+                <>
+                  <div className="vos-section-label">
+                    <span>{isTr ? "Açık Pencereler" : "Running Now"}</span>
+                    <span>{activeRunning.length}</span>
+                  </div>
+                  <div className="vos-running-strip">
+                    {activeRunning.map((g) => (
+                      <button
+                        key={g.appKey}
+                        type="button"
+                        className="vos-running-pill"
+                        onClick={() => onActivateRunningApp?.(g)}
+                      >
+                        <i className="vos-live-pip" aria-hidden="true" />
+                        {g.iconDataUrl && (
+                          <img src={g.iconDataUrl} alt="" width={16} height={16} draggable={false} />
+                        )}
+                        <span>{g.appName}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
               {!query.trim() && (
                 <>
                   <div className="vos-section-label">

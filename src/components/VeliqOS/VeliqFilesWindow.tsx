@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -169,6 +169,24 @@ function renderHighlightedLine(line: string, idx: number): React.ReactNode {
   return tokens.length > 0 ? tokens : " ";
 }
 
+function formatDateShort(ms: number): string {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  const now = new Date();
+  if (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  ) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+function isImageExt(ext: string): boolean {
+  return ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico"].includes(ext);
+}
+
 function formatSize(bytes: number): string {
   if (bytes <= 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -244,6 +262,10 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [filter, setFilter] = useState("");
+  const [sortBy, setSortBy] = useState<"name" | "size" | "date" | "type">("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [gridThumbs, setGridThumbs] = useState<Record<string, string>>({});
+  const thumbAttemptedRef = useRef<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [showHidden, setShowHidden] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -339,9 +361,53 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
   const filteredEntries = useMemo(() => {
     const entries = listing?.entries ?? [];
     const q = filter.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter((e) => e.name.toLowerCase().includes(q));
-  }, [listing, filter]);
+    const matched = q ? entries.filter((e) => e.name.toLowerCase().includes(q)) : [...entries];
+    const dirMul = sortDir === "asc" ? 1 : -1;
+    matched.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (sortBy === "size") return (a.sizeBytes - b.sizeBytes) * dirMul;
+      if (sortBy === "date") return (a.modifiedMs - b.modifiedMs) * dirMul;
+      if (sortBy === "type") return a.ext.localeCompare(b.ext) * dirMul || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * dirMul;
+    });
+    return matched;
+  }, [listing, filter, sortBy, sortDir]);
+
+  // Lazily load crisp image thumbnails when browsing in Grid View
+  useEffect(() => {
+    if (viewMode !== "grid") return;
+    const targets = filteredEntries
+      .filter((e) => !e.isDir && isImageExt(e.ext) && !thumbAttemptedRef.current.has(e.path))
+      .slice(0, 18);
+    if (targets.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const item of targets) {
+        if (cancelled) break;
+        thumbAttemptedRef.current.add(item.path);
+        try {
+          const res = await dockBridge.readFilePreview(item.path);
+          if (!cancelled && res.kind === "image" && res.imageDataUrl) {
+            setGridThumbs((prev) => ({ ...prev, [item.path]: res.imageDataUrl! }));
+          }
+        } catch {
+          // ignore individual preview error
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, filteredEntries]);
+
+  const toggleSort = (col: "name" | "size" | "date" | "type") => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(col);
+      setSortDir(col === "date" || col === "size" ? "desc" : "asc");
+    }
+  };
 
   const codeLines = useMemo(() => {
     if (preview?.kind !== "text" || !preview.textContent) return [];
@@ -868,21 +934,43 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
         <section className="vfiles-content">
           {viewMode === "grid" ? (
             <div className="vfiles-grid">
-              {filteredEntries.map((entry) => (
-                <button
-                  key={entry.path}
-                  type="button"
-                  className={`vfiles-card ${selected?.path === entry.path ? "is-selected" : ""}`}
-                  onClick={() => setSelected(entry)}
-                  onDoubleClick={() => handleOpenEntry(entry)}
-                >
-                  <EntryIcon entry={entry} size={28} />
-                  <span className="vfiles-card-name">{entry.name}</span>
-                </button>
-              ))}
+              {filteredEntries.map((entry) => {
+                const thumb = !entry.isDir ? gridThumbs[entry.path] : undefined;
+                return (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    className={`vfiles-card ${selected?.path === entry.path ? "is-selected" : ""}`}
+                    onClick={() => setSelected(entry)}
+                    onDoubleClick={() => handleOpenEntry(entry)}
+                  >
+                    {thumb ? (
+                      <img src={thumb} alt="" className="vfiles-grid-thumb" draggable={false} />
+                    ) : (
+                      <EntryIcon entry={entry} size={28} />
+                    )}
+                    <span className="vfiles-card-name">{entry.name}</span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <div className="vfiles-list">
+              <div className="vfiles-list-head">
+                <span />
+                <button type="button" className={`vfiles-sort-btn ${sortBy === "name" ? "is-on" : ""}`} onClick={() => toggleSort("name")}>
+                  {isTr ? "Ad" : "Name"} {sortBy === "name" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                </button>
+                <button type="button" className={`vfiles-sort-btn is-r ${sortBy === "type" ? "is-on" : ""}`} onClick={() => toggleSort("type")}>
+                  {isTr ? "Tür" : "Type"}
+                </button>
+                <button type="button" className={`vfiles-sort-btn is-r ${sortBy === "size" ? "is-on" : ""}`} onClick={() => toggleSort("size")}>
+                  {isTr ? "Boyut" : "Size"} {sortBy === "size" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                </button>
+                <button type="button" className={`vfiles-sort-btn is-r ${sortBy === "date" ? "is-on" : ""}`} onClick={() => toggleSort("date")}>
+                  {isTr ? "Tarih" : "Modified"} {sortBy === "date" ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                </button>
+              </div>
               {filteredEntries.map((entry) => (
                 <button
                   key={entry.path}
@@ -907,6 +995,7 @@ export const VeliqFilesWindow: React.FC<VeliqFilesWindowProps> = ({
                   <span className="vfiles-list-meta">
                     {entry.isDir ? "—" : formatSize(entry.sizeBytes)}
                   </span>
+                  <span className="vfiles-list-meta">{formatDateShort(entry.modifiedMs)}</span>
                 </button>
               ))}
             </div>

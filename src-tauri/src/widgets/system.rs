@@ -28,7 +28,9 @@ use windows::Win32::System::Power::{
     GetPwrCapabilities, GetSystemPowerStatus, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, GetProcessTimes, GetSystemTimes, OpenProcess, TerminateProcess,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
@@ -787,6 +789,8 @@ pub struct SystemProcessDetails {
     pub ram_total_gb: f32,
     pub ram_percent: f32,
     pub logical_cores: usize,
+    pub total_processes: usize,
+    pub uptime_secs: u64,
     pub top_cpu: Vec<TopProcessUsage>,
     pub top_ram: Vec<TopProcessUsage>,
 }
@@ -1068,20 +1072,23 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
         })
         .collect();
 
+    let total_processes: usize = all.iter().map(|p| p.pid_count as usize).sum();
+    let uptime_secs = unsafe { GetTickCount64() / 1000 };
+
     all.sort_by(|a, b| {
         b.cpu_percent
             .partial_cmp(&a.cpu_percent)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.ram_mb.partial_cmp(&a.ram_mb).unwrap_or(std::cmp::Ordering::Equal))
     });
-    let top_cpu = all.iter().take(24).cloned().collect();
+    let top_cpu = all.iter().take(40).cloned().collect();
 
     all.sort_by(|a, b| {
         b.ram_mb
             .partial_cmp(&a.ram_mb)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let top_ram = all.into_iter().take(24).collect();
+    let top_ram = all.into_iter().take(40).collect();
 
     SystemProcessDetails {
         cpu_percent: overall_cpu,
@@ -1089,6 +1096,8 @@ pub fn sample_system_process_details() -> SystemProcessDetails {
         ram_total_gb,
         ram_percent,
         logical_cores: cores,
+        total_processes,
+        uptime_secs,
         top_cpu,
         top_ram,
     }
