@@ -229,7 +229,7 @@ export const DockPanelHost: React.FC = () => {
 
       {panelState.kind === "os-launcher" && (
         <Suspense fallback={null}>
-          {settings.minimalBarMode ? (
+          {settings.veliqOsMode && settings.minimalBarMode ? (
             <OmarchyMenu
               settings={settings}
               onUpdateSettings={(next) => {
@@ -241,6 +241,9 @@ export const DockPanelHost: React.FC = () => {
               }}
               onOpenSettings={(cat) => {
                 void setSettingsOpen(true, cat);
+              }}
+              onOpenPopover={(pop) => {
+                setActivePopover(pop);
               }}
               onClose={closePanel}
             />

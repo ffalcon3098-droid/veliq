@@ -135,3 +135,40 @@
 .panel-host-viewport[data-dock-theme] .dock-floating-tooltip {
   border-radius: 9px !important;
 }
+
+/* --- Pure Omarchy Sharp Matte UI Override across ALL real windows & popovers --- */
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dock-floating-tooltip,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .widget-popover,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dock-context-menu,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dock-bar-menu,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dock-folder-popover,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dock-preview-card,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .omni-palette-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dl-stack,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .dl-stack-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .ws-pop,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .ws-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .sys-pop,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .sm-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .pwr-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .cb-shell,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .notes-board,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .tray-calendar-card,
+:root[data-omarchy-ui="true"] .panel-host-viewport[data-dock-theme] .q-settings-shell,
+:root[data-omarchy-ui="true"] .vos-shell,
+:root[data-omarchy-ui="true"] .agent-edge-shell.is-quarz[data-dock-theme] {
+  border-radius: 2px !important;
+  border: 2px solid color-mix(in srgb, var(--q-accent, #7aa2f7) 68%, var(--q-sep, rgba(255, 255, 255, 0.14))) !important;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62) !important;
+  font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace !important;
+}
+
+:root[data-omarchy-ui="true"] .q-set-card,
+:root[data-omarchy-ui="true"] .q-set-btn,
+:root[data-omarchy-ui="true"] .vfiles-list-row,
+:root[data-omarchy-ui="true"] .vfiles-card,
+:root[data-omarchy-ui="true"] .vos-icon-btn,
+:root[data-omarchy-ui="true"] .vos-rail-btn,
+:root[data-omarchy-ui="true"] .vfiles-tab {
+  border-radius: 2px !important;
+}

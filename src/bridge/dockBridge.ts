@@ -1842,6 +1842,13 @@ export const dockBridge = {
     });
   },
 
+  getLastSwayOsd(): Promise<import("../types/dock").OsdNotice | null> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(null);
+    }
+    return invoke<import("../types/dock").OsdNotice | null>("get_last_sway_osd");
+  },
+
   listDevStackTools(): Promise<import("../types/dock").DevStackTool[]> {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
       return Promise.resolve([]);
@@ -1864,6 +1871,9 @@ export const dockBridge = {
   onWorkspacesUpdated(
     handler: (snap: import("../types/dock").WorkspaceSnapshot) => void
   ): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
     return listen<import("../types/dock").WorkspaceSnapshot>(
       "veliq://workspaces-updated",
       (event) => handler(event.payload)
@@ -1873,6 +1883,9 @@ export const dockBridge = {
   onOsdNotice(
     handler: (notice: import("../types/dock").OsdNotice) => void
   ): Promise<UnlistenFn> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve(() => {});
+    }
     return listen<import("../types/dock").OsdNotice>("veliq://osd", (event) =>
       handler(event.payload)
     );

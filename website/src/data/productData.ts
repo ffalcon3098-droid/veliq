@@ -23,7 +23,7 @@ export const NAV_LINKS = [
   { label: 'Agent Center', href: '/agent-center', sub: 'Local AI & 7 coding CLI providers' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone control & QA Canvas' },
   { label: 'Docs', href: '/docs', sub: 'Shortcuts, Theme JSON & dockctl CLI' },
-  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.0 release notes' },
+  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.1 release notes' },
   { label: 'Privacy', href: '/privacy', sub: '100% local-first architecture' },
 ] as const;
 
@@ -123,11 +123,11 @@ export const SHORTCUT_GROUPS = [
   {
     title: 'Tiling, Workspaces & Launcher',
     items: [
-      ['Ctrl + Alt + 1..5', 'Switch instant Workspace 1–5 (Shift to move window)'],
-      ['Ctrl + Alt + T / F / S', 'Toggle Auto-BSP Tiling / Float window / Swap Master'],
-      ['Alt + Shift + ←↑↓→', 'Directional window focus across tiled panes'],
-      ['Ctrl + Alt + Enter / Q', 'Launch Terminal / Close active window'],
-      ['Alt + Space', 'Open Spotlight Command Palette'],
+      ['Win + Alt + 1..5', 'Switch instant Workspace 1–5 (Shift to move window)'],
+      ['Win + Alt + T / F / Z', 'Toggle Auto-BSP Tiling / Float window / Monocle'],
+      ['Win + Alt + [ / ] · S', 'Resize Master split (±5%) · Swap with Master'],
+      ['Win + Alt + ←↑↓→', 'Directional focus (Shift to swap panes)'],
+      ['Win + Alt + Enter / Q', 'Launch Terminal / Close active window'],
     ],
   },
   {
@@ -161,21 +161,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.6.0',
-  edition: 'v0.6.0 Tiling & Dotfiles',
+  version: '0.6.1',
+  edition: 'v0.6.1 Pure Omarchy',
   exe: {
-    label: 'VELIQ v0.6.0 for Windows (NSIS Setup)',
-    filename: 'veliq_0.6.0_x64-setup.exe',
-    size: '11.08 MB',
-    url: '/downloads/veliq_0.6.0_x64-setup.exe',
-    sha256: '57b60c256ac265ef7b7f421c633f07b96877ac9c07086d2bf3b229b9b3852ee0',
+    label: 'VELIQ v0.6.1 for Windows (NSIS Setup)',
+    filename: 'veliq_0.6.1_x64-setup.exe',
+    size: '11.18 MB',
+    url: '/downloads/veliq_0.6.1_x64-setup.exe',
+    sha256: 'fdc308f1690aaeda1a320f704fca86cc86cf3d1d2785837c8e866d662221b78f',
   },
   msi: {
-    label: 'VELIQ v0.6.0 for Windows (MSI Installer)',
-    filename: 'veliq_0.6.0_x64_en-US.msi',
-    size: '11.21 MB',
-    url: '/downloads/veliq_0.6.0_x64_en-US.msi',
-    sha256: 'c11c0b358bd197a401de5d50bedd7b33715a158e022fa5d9be585ac26dac7bcc',
+    label: 'VELIQ v0.6.1 for Windows (MSI Installer)',
+    filename: 'veliq_0.6.1_x64_en-US.msi',
+    size: '11.32 MB',
+    url: '/downloads/veliq_0.6.1_x64_en-US.msi',
+    sha256: '79698bf86891973f4a2898724a32a972d7d82ef94e2b0d6157c024878dab8147',
   },
   updaterRepo:
     'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',

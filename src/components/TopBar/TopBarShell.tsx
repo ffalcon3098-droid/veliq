@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
-import type { OsdNotice, PowerStatusSnapshot, WorkspaceSnapshot } from "../../types/dock";
+import type { PowerStatusSnapshot, WorkspaceSnapshot } from "../../types/dock";
 import "./topbar.css";
 
 function formatClock(now: Date): { time: string; date: string } {
@@ -96,9 +96,10 @@ export const TopBarShell: React.FC = () => {
   const pillRef = useRef<HTMLElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
   const lastWheelSwitchRef = useRef<number>(0);
+  const lastVolWheelRef = useRef<number>(0);
+  const volDraftRef = useRef<number>(telemetry.system.volumePercent ?? 50);
   const [now, setNow] = useState(() => new Date());
   const [islandToast, setIslandToast] = useState<string | null>(null);
-  const [osdNotice, setOsdNotice] = useState<OsdNotice | null>(null);
   const [wsSnap, setWsSnap] = useState<WorkspaceSnapshot>({
     active: 1,
     counts: [0, 0, 0, 0, 0],
@@ -115,7 +116,12 @@ export const TopBarShell: React.FC = () => {
   const prevDoneCountRef = useRef<number>(agentSnapshot.analytics.doneCount);
   const chargeGuardAlertedRef = useRef<boolean>(false);
   const toastTimerRef = useRef<number | null>(null);
-  const osdTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof telemetry.system.volumePercent === "number") {
+      volDraftRef.current = telemetry.system.volumePercent;
+    }
+  }, [telemetry.system.volumePercent]);
 
   const showToast = (msg: string) => {
     setIslandToast(msg);
@@ -201,7 +207,6 @@ export const TopBarShell: React.FC = () => {
       })
       .catch(() => {});
     let unWs: (() => void) | null = null;
-    let unOsd: (() => void) | null = null;
     dockBridge
       .onWorkspacesUpdated((snap) => {
         if (alive) setWsSnap(snap);
@@ -211,23 +216,9 @@ export const TopBarShell: React.FC = () => {
         else unWs = fn;
       })
       .catch(() => {});
-    dockBridge
-      .onOsdNotice((notice) => {
-        if (!alive) return;
-        setOsdNotice(notice);
-        if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
-        osdTimerRef.current = window.setTimeout(() => setOsdNotice(null), 1800);
-      })
-      .then((fn) => {
-        if (!alive) fn();
-        else unOsd = fn;
-      })
-      .catch(() => {});
     return () => {
       alive = false;
       unWs?.();
-      unOsd?.();
-      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
     };
   }, []);
 
@@ -447,7 +438,7 @@ export const TopBarShell: React.FC = () => {
                         count > 0 ? " has-windows" : ""
                       }`}
                       onClick={() => void dockBridge.switchTilerWorkspace(n).catch(() => {})}
-                      title={`Workspace ${n} (${count} · Ctrl+Alt+${n})`}
+                      title={`Workspace ${n} (${count} · Win+Alt+${n})`}
                     >
                       <span>{n}</span>
                       {count > 0 && !isActive && <i className="topbar-ws-dot" />}
@@ -474,8 +465,8 @@ export const TopBarShell: React.FC = () => {
                 }}
                 title={
                   settings.autoTiling
-                    ? `BSP ${wsSnap.masterRatioPct}% (Click off · Right-click retile · Ctrl+Alt+T)`
-                    : "Floating (Click to enable BSP Auto-Tiling · Ctrl+Alt+T)"
+                    ? `BSP ${wsSnap.masterRatioPct}% (Click off · Right-click retile · Win+Alt+T)`
+                    : "Floating (Click to enable BSP Auto-Tiling · Win+Alt+T)"
                 }
               >
                 <span className="topbar-mono">
@@ -490,28 +481,54 @@ export const TopBarShell: React.FC = () => {
               )}
             </div>
 
-            {/* Center: Crisp Monospace Clock */}
+            {/* Center: Crisp Monospace Clock or Live Vibe Countdown */}
             <div className="topbar-section topbar-center">
-              <button
-                type="button"
-                className={`topbar-clock ${
-                  activePopover === "calendar" ? "is-open" : ""
-                }`}
-                onClick={() =>
-                  setActivePopover(
-                    activePopover === "calendar" ? null : "calendar"
-                  )
-                }
-                title="Calendar"
-              >
-                <span className="topbar-clock-time">{time}</span>
-                <span className="topbar-clock-dot" aria-hidden="true" />
-                <span className="topbar-clock-date">{date}</span>
-              </button>
+              {vibeActive ? (
+                <button
+                  type="button"
+                  className="topbar-clock"
+                  onClick={() =>
+                    setActivePopover(activePopover === "vibe" ? null : "vibe")
+                  }
+                  title={vibeIntention || "Deep Vibe Flow"}
+                >
+                  <Sparkles size={11} className="tb-accent-amber" />
+                  <span className="topbar-clock-time">{formatMmSs(vibeSeconds)}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`topbar-clock ${
+                    activePopover === "calendar" ? "is-open" : ""
+                  }`}
+                  onClick={() =>
+                    setActivePopover(
+                      activePopover === "calendar" ? null : "calendar"
+                    )
+                  }
+                  title="Calendar"
+                >
+                  <span className="topbar-clock-time">{time}</span>
+                  <span className="topbar-clock-dot" aria-hidden="true" />
+                  <span className="topbar-clock-date">{date}</span>
+                </button>
+              )}
             </div>
 
-            {/* Right: Minimal Monochrome Telemetry + Scroll Volume + Power */}
+            {/* Right: Minimal Monochrome Telemetry + Active Agents + Scroll Volume + Power */}
             <div className="topbar-section topbar-right">
+              {workingAgents > 0 && (
+                <button
+                  type="button"
+                  className="topbar-item topbar-mono-cluster"
+                  onClick={() => void toggleAgentCenter()}
+                  title="AI Agent Center"
+                >
+                  <Bot size={11} />
+                  <span>{workingAgents}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className={`topbar-item topbar-mono-cluster ${
@@ -538,12 +555,12 @@ export const TopBarShell: React.FC = () => {
                   )
                 }
                 onWheel={(e) => {
-                  e.preventDefault();
+                  const nowMs = Date.now();
+                  if (nowMs - lastVolWheelRef.current < 65) return;
+                  lastVolWheelRef.current = nowMs;
                   const delta = e.deltaY < 0 ? 5 : -5;
-                  const nextVol = Math.max(
-                    0,
-                    Math.min(100, Math.round((telemetry.system.volumePercent ?? 50) + delta))
-                  );
+                  const nextVol = Math.max(0, Math.min(100, Math.round(volDraftRef.current + delta)));
+                  volDraftRef.current = nextVol;
                   void dockBridge.setSystemVolume(nextVol).catch(() => {});
                 }}
                 title="Audio & Network (Scroll to adjust volume)"
@@ -558,7 +575,11 @@ export const TopBarShell: React.FC = () => {
                 ) : (
                   <Volume2 size={11} />
                 )}
-                <span>{telemetry.system.isMuted ? "MUTE" : `${telemetry.system.volumePercent}%`}</span>
+                <span>
+                  {telemetry.system.isMuted
+                    ? "MUTE"
+                    : `${telemetry.system.volumePercent ?? volDraftRef.current}%`}
+                </span>
               </button>
 
               <button
@@ -640,7 +661,7 @@ export const TopBarShell: React.FC = () => {
                             count > 0 ? " has-windows" : ""
                           }`}
                           onClick={() => void dockBridge.switchTilerWorkspace(n).catch(() => {})}
-                          title={`Workspace ${n} (${count} windows · Ctrl+Alt+${n})`}
+                          title={`Workspace ${n} (${count} windows · Win+Alt+${n})`}
                         >
                           <span>{n}</span>
                           {count > 0 && !isActive && <i className="topbar-ws-dot" />}
@@ -667,11 +688,13 @@ export const TopBarShell: React.FC = () => {
                     }}
                     title={
                       settings.autoTiling
-                        ? "BSP Auto-Tiling ON (Click to disable · Right-click to retile · Ctrl+Alt+T)"
-                        : "Floating Mode (Click to enable BSP Auto-Tiling · Ctrl+Alt+T)"
+                        ? "BSP Auto-Tiling ON (Click to disable · Right-click to retile · Win+Alt+T)"
+                        : "Floating Mode (Click to enable BSP Auto-Tiling · Win+Alt+T)"
                     }
                   >
-                    <span className="topbar-mono">{settings.autoTiling ? "BSP" : "FLT"}</span>
+                    <span className="topbar-mono">
+                      {wsSnap.monocle ? "MON" : settings.autoTiling ? "BSP" : "FLT"}
+                    </span>
                   </button>
                 </>
               ) : (
@@ -800,14 +823,9 @@ export const TopBarShell: React.FC = () => {
 
             <span className="topbar-sep" aria-hidden="true" />
 
-            {/* CENTER SLOT: SwayOSD Pill, Active Vibe Focus, or Clock */}
+            {/* CENTER SLOT: Active Vibe Focus or Clock (SwayOSD floats independently) */}
             <div className="topbar-section topbar-center">
-              {osdNotice ? (
-                <div className="topbar-osd-pill" role="status">
-                  <strong>{osdNotice.label}</strong>
-                  {osdNotice.detail && <span>{osdNotice.detail}</span>}
-                </div>
-              ) : vibeActive ? (
+              {vibeActive ? (
                 <div className="topbar-vibe-inline">
                   <button
                     type="button"

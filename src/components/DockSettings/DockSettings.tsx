@@ -164,6 +164,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const [debloat, setDebloat] = useState<DebloatSnapshot | null>(null);
   const [debloatBusy, setDebloatBusy] = useState(false);
   const [debloatMsg, setDebloatMsg] = useState<string | null>(null);
+  const [desktopModeMsg, setDesktopModeMsg] = useState<string | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState(false);
   const [windhawk, setWindhawk] = useState<WindhawkEngineStatus | null>(null);
   const [windhawkBusy, setWindhawkBusy] = useState(false);
   const [windhawkMsg, setWindhawkMsg] = useState<string | null>(null);
@@ -1289,36 +1291,43 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         className="q-set-btn is-primary"
                         disabled={debloatBusy}
                         onClick={async () => {
+                          setConfirmRestore(false);
                           setDebloatBusy(true);
                           try {
-                            const updated = await dockBridge.activatePureOmarchyPreset(
+                            await dockBridge.activatePureOmarchyPreset(
                               settings.activeCommunityTheme ||
                                 detectActiveThemePreset(settings) ||
                                 "tokyo-night"
                             );
-                            onUpdate(updated);
                             refreshDebloatStatus();
-                            setDebloatMsg(
+                            setDesktopModeMsg(
                               isTr
                                 ? "Pure Omarchy modu uygulandı (BSP + 30px Bar + Keskin Köşeler + Alt Dock Gizli)."
                                 : "Pure Omarchy mode activated (BSP + 30px Bar + Sharp Corners + Dock Hidden)."
                             );
+                          } catch (err) {
+                            setDesktopModeMsg(err instanceof Error ? err.message : String(err));
                           } finally {
                             setDebloatBusy(false);
                           }
                         }}
                       >
                         <Sparkles size={12} />
-                        <span>{isTr ? "Pure Omarchy" : "Pure Omarchy"}</span>
+                        <span>
+                          {settings.minimalBarMode && settings.hideBottomDock && settings.autoTiling
+                            ? isTr ? "Pure Omarchy ✓" : "Pure Omarchy ✓"
+                            : "Pure Omarchy"}
+                        </span>
                       </button>
                       <button
                         type="button"
                         className="q-set-btn"
                         disabled={debloatBusy}
                         onClick={async () => {
+                          setConfirmRestore(false);
                           setDebloatBusy(true);
                           try {
-                            const updated = await dockBridge.activateVeliqOsMode({
+                            await dockBridge.activateVeliqOsMode({
                               themeId:
                                 settings.activeCommunityTheme ||
                                 detectActiveThemePreset(settings) ||
@@ -1326,46 +1335,67 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                               hideDesktopIcons: true,
                               applyDebloat: true,
                             });
-                            onUpdate(updated);
                             refreshDebloatStatus();
-                            setDebloatMsg(
+                            setDesktopModeMsg(
                               isTr
                                 ? "Masaüstü modu uygulandı."
                                 : "Desktop mode activated."
                             );
+                          } catch (err) {
+                            setDesktopModeMsg(err instanceof Error ? err.message : String(err));
                           } finally {
                             setDebloatBusy(false);
                           }
                         }}
                       >
                         <ShieldCheck size={12} />
-                        <span>{isTr ? "Dock + Bar" : "Dock + Bar"}</span>
+                        <span>Dock + Bar</span>
                       </button>
                       <button
                         type="button"
-                        className="q-set-btn"
+                        className={`q-set-btn ${confirmRestore ? "is-primary" : ""}`}
                         disabled={debloatBusy}
                         onClick={async () => {
+                          if (!confirmRestore) {
+                            setConfirmRestore(true);
+                            setDesktopModeMsg(
+                              isTr
+                                ? "Windows 11 varsayılanlarına dönmek için tekrar tıkla."
+                                : "Click Restore again to revert Windows 11 defaults."
+                            );
+                            return;
+                          }
+                          setConfirmRestore(false);
                           setDebloatBusy(true);
                           try {
-                            const updated = await dockBridge.restoreWindowsMode();
-                            onUpdate(updated);
+                            await dockBridge.restoreWindowsMode();
                             refreshDebloatStatus();
-                            setDebloatMsg(
+                            setDesktopModeMsg(
                               isTr
                                 ? "Windows 11 varsayılanlarına dönüldü."
                                 : "Restored Windows 11 defaults."
                             );
+                          } catch (err) {
+                            setDesktopModeMsg(err instanceof Error ? err.message : String(err));
                           } finally {
                             setDebloatBusy(false);
                           }
                         }}
                       >
                         <RotateCcw size={12} />
-                        <span>{isTr ? "Geri Al" : "Restore"}</span>
+                        <span>
+                          {confirmRestore
+                            ? isTr ? "Emin misin?" : "Confirm?"
+                            : isTr ? "Geri Al" : "Restore"}
+                        </span>
                       </button>
                     </div>
                   </div>
+                  {desktopModeMsg && (
+                    <div className="q-set-row" style={{ paddingTop: 4, paddingBottom: 6 }}>
+                      <small style={{ color: "var(--q-accent)" }}>{desktopModeMsg}</small>
+                    </div>
+                  )}
                   <SwitchRow
                     title={isTr ? "Masaüstü HUD (Saat + CPU/RAM/GPU)" : "Desktop HUD (Clock + CPU/RAM/GPU)"}
                     subtitle={
@@ -1475,7 +1505,13 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         : "Razor-thin edge-to-edge monochrome Waybar layout with zero outer gap"
                     }
                     checked={Boolean(settings.minimalBarMode)}
-                    onChange={(v) => updateField("minimalBarMode", v)}
+                    onChange={(v) =>
+                      onUpdate({
+                        ...settings,
+                        minimalBarMode: v,
+                        veliqOsMode: v ? true : settings.veliqOsMode,
+                      })
+                    }
                   />
                   <SwitchRow
                     title={isTr ? "Alt Dock'u Gizle (Saf Tiling Ekranı)" : "Hide Bottom Dock (Pure Tiling Canvas)"}
@@ -1708,61 +1744,61 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Çalışma Alanı Değiştir (1–5)" : "Switch Workspace (1–5)"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + 1..5</span>
+                    <span className="q-set-kbd">Win + Alt + 1..5</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Pencereyi Çalışma Alanına Taşı" : "Move Window to Workspace"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + Shift + 1..5</span>
+                    <span className="q-set-kbd">Win + Alt + Shift + 1..5</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Otomatik BSP Döşemeyi Aç/Kapat" : "Toggle Auto-BSP Tiling"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + T</span>
+                    <span className="q-set-kbd">Win + Alt + T</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Aktif Pencereyi Yüzdür / Döşe" : "Toggle Window Floating"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + F</span>
+                    <span className="q-set-kbd">Win + Alt + F</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Ana Pencereyle Yer Değiştir (Master)" : "Swap with Master Pane"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + S</span>
+                    <span className="q-set-kbd">Win + Alt + S</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Yönlü Odak Geçişi" : "Directional Window Focus"}</strong>
                     </div>
-                    <span className="q-set-kbd">Alt + Shift + ←↑↓→</span>
+                    <span className="q-set-kbd">Win + Alt + ←↑↓→</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Hızlı Terminal / Aktif Pencereyi Kapat" : "Launch Terminal / Close Window"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + Enter / Q</span>
+                    <span className="q-set-kbd">Win + Alt + Enter / Q</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Monocle Tam-Panel Odak Aç/Kapat" : "Toggle Monocle Full-Canvas Focus"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + Z</span>
+                    <span className="q-set-kbd">Win + Alt + Z</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Ana Panel Bölme Oranını Ayarla" : "Resize Master Split Ratio (±5%)"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + [ / ]</span>
+                    <span className="q-set-kbd">Win + Alt + [ / ]</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
                       <strong>{isTr ? "Yönlü Pencere Takası (BSP)" : "Directional Pane Swap"}</strong>
                     </div>
-                    <span className="q-set-kbd">Ctrl + Alt + Shift + ←↑↓→</span>
+                    <span className="q-set-kbd">Win + Alt + Shift + ←↑↓→</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
@@ -1798,7 +1834,11 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <button
                         type="button"
                         className="q-set-btn is-primary"
-                        disabled={devStackBusy || devStack.every((t) => t.installed)}
+                        disabled={
+                          devStackBusy ||
+                          devStack.length === 0 ||
+                          devStack.every((t) => t.installed)
+                        }
                         onClick={async () => {
                           setDevStackBusy(true);
                           try {
@@ -1919,9 +1959,10 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     <div style={{ padding: "8px 12px 12px", display: "grid", gap: 8 }}>
                       <textarea
                         rows={5}
-                        className="q-set-input"
+                        className="q-community-textarea"
                         style={{
                           width: "100%",
+                          minHeight: 96,
                           fontFamily: "ui-monospace, monospace",
                           fontSize: 11,
                           resize: "vertical",
@@ -1947,9 +1988,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                           disabled={!dotfilesDraft.trim()}
                           onClick={async () => {
                             try {
-                              const [nextSettings, themesCount] =
+                              const [, themesCount] =
                                 await dockBridge.importDotfilesJson(dotfilesDraft);
-                              onUpdate(nextSettings);
                               refreshCommunityThemes();
                               setDotfilesImportOpen(false);
                               setDotfilesDraft("");

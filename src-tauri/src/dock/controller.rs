@@ -354,6 +354,8 @@ impl MainThreadDockRuntime {
             "settings"
                 | "command-palette"
                 | "cheat-sheet"
+                | "os-launcher"
+                | "veliq-files"
                 | "popover"
                 | "context"
                 | "start"
@@ -572,7 +574,11 @@ impl MainThreadDockRuntime {
 
         if input.manually_hidden || fullscreen {
             if let Ok(raw) = window.hwnd() {
-                self.taskbar.unregister_appbar_hwnd(raw.0 as isize);
+                // Only unregister the TopBar AppBar on explicit manual hide — NEVER on fullscreen,
+                // preventing rcWork == rcMonitor feedback loops with maximized apps.
+                if input.manually_hidden {
+                    self.taskbar.unregister_appbar_hwnd(raw.0 as isize);
+                }
                 unsafe {
                     let _ = ShowWindow(HWND(raw.0 as *mut _), SW_HIDE);
                 }
@@ -1293,7 +1299,7 @@ impl MainThreadDockRuntime {
         let mon_logical_h = (monitor.height as f64 / scale).floor();
         let logical_w = 448.0f64.min((mon_logical_w - 28.0).max(360.0));
         let top_clearance = if input.settings.show_top_bar { 56.0 } else { 12.0 };
-        let dock_clearance = if input.settings.auto_hide {
+        let dock_clearance = if input.settings.auto_hide || input.settings.hide_bottom_dock {
             20.0
         } else {
             (input.settings.icon_size as f64 + 24.0).max(68.0)
@@ -1862,42 +1868,108 @@ fn create_desktop_hud_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<W
 }
 
 static SWAY_OSD_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SWAY_OSD_CREATING: AtomicBool = AtomicBool::new(false);
+static LAST_SWAY_OSD: std::sync::OnceLock<Mutex<Option<serde_json::Value>>> = std::sync::OnceLock::new();
 
-/// Displays a dedicated click-through floating SwayOSD pill at bottom-center of the active monitor.
-/// Never steals focus and auto-hides smoothly after 1.5s.
+pub fn get_last_sway_osd() -> Option<serde_json::Value> {
+    LAST_SWAY_OSD
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+pub fn close_sway_osd(app: &AppHandle) {
+    SWAY_OSD_GEN.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut g) = LAST_SWAY_OSD.get_or_init(|| Mutex::new(None)).lock() {
+        *g = None;
+    }
+    let app_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_main.get_webview_window("sway-osd") {
+            let _ = win.close();
+        }
+    });
+}
+
+fn present_sway_osd_on_main(app_main: &AppHandle, win: &WebviewWindow, payload: &serde_json::Value) {
+    let monitors = crate::windows::monitors::get_monitors();
+    let Some(mon) = monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first()) else {
+        return;
+    };
+    let scale = mon.scale_factor.max(1.0);
+    let phys_w = (268.0 * scale).round() as u32;
+    let phys_h = (52.0 * scale).round() as u32;
+    let target_x = mon.work_x + (mon.work_width - phys_w as i32) / 2;
+    let target_y = mon.work_y + mon.work_height - phys_h as i32 - (44.0 * scale).round() as i32;
+
+    // Emit payload BEFORE ShowWindow so React updates before becoming visible (zero stale flash)
+    let _ = win.emit("veliq://osd", payload);
+    let _ = win.set_ignore_cursor_events(true);
+
+    if let Ok(raw) = win.hwnd() {
+        let hwnd = HWND(raw.0 as *mut _);
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let next_ex = ex | (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as i32;
+            if next_ex != ex {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex);
+            }
+        }
+        set_webview_bounds_clean(win, raw.0 as isize, target_x, target_y, phys_w, phys_h);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+    let _ = app_main;
+}
+
+/// Displays a dedicated click-through floating SwayOSD pill at bottom-center of the primary monitor.
+/// Creates the WebView2 window off the main thread (zero deadlock), never steals focus, and auto-hides after 1.5s.
 pub fn show_sway_osd(
     app: &AppHandle,
     label: impl Into<String>,
     detail: impl Into<String>,
     percent: Option<u32>,
 ) {
-    let label = label.into();
-    let detail = detail.into();
     let payload = serde_json::json!({
-        "label": label,
-        "detail": detail,
+        "label": label.into(),
+        "detail": detail.into(),
         "percent": percent,
     });
-    let _ = app.emit("veliq://osd", &payload);
+    if let Ok(mut g) = LAST_SWAY_OSD.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some(payload.clone());
+    }
 
     let gen = SWAY_OSD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let app_main = app.clone();
-    let payload_for_show = payload.clone();
-    let _ = app.run_on_main_thread(move || {
-        let monitors = crate::windows::monitors::get_monitors();
-        let Some(mon) = monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first()) else {
-            return;
-        };
-        let scale = mon.scale_factor.max(1.0);
-        let phys_w = (268.0 * scale).round() as u32;
-        let phys_h = (52.0 * scale).round() as u32;
-        let target_x = mon.work_x + (mon.work_width - phys_w as i32) / 2;
-        let target_y = mon.work_y + mon.work_height - phys_h as i32 - (44.0 * scale).round() as i32;
 
-        let win = match app_main.get_webview_window("sway-osd") {
-            Some(existing) => existing,
-            None => match WebviewWindowBuilder::new(
-                &app_main,
+    if app.get_webview_window("sway-osd").is_some() {
+        let app_main = app.clone();
+        let payload_main = payload.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = app_main.get_webview_window("sway-osd") {
+                present_sway_osd_on_main(&app_main, &win, &payload_main);
+            }
+        });
+    } else if SWAY_OSD_CREATING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        // Build WebView2 window on a background thread (matching desktop-hud / dock-panel) to avoid tao deadlocks
+        let app_bg = app.clone();
+        let payload_bg = payload.clone();
+        std::thread::spawn(move || {
+            let built = WebviewWindowBuilder::new(
+                &app_bg,
                 "sway-osd",
                 WebviewUrl::App("index.html?panel=sway-osd".into()),
             )
@@ -1911,47 +1983,23 @@ pub fn show_sway_osd(
             .focused(false)
             .visible(false)
             .inner_size(268.0, 52.0)
-            .build()
-            {
-                Ok(w) => {
-                    if let Ok(raw) = w.hwnd() {
-                        configure_transparent_dwm_window(raw.0 as isize, true);
-                    }
-                    w
-                }
-                Err(_) => return,
-            },
-        };
+            .build();
+            SWAY_OSD_CREATING.store(false, Ordering::SeqCst);
 
-        if let Ok(raw) = win.hwnd() {
-            let hwnd = HWND(raw.0 as *mut _);
-            unsafe {
-                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                let next_ex = ex
-                    | (windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0
-                        | WS_EX_TRANSPARENT.0
-                        | WS_EX_NOACTIVATE.0
-                        | WS_EX_TOOLWINDOW.0) as i32;
-                if next_ex != ex {
-                    let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex);
+            if let Ok(win) = built {
+                if let Ok(raw) = win.hwnd() {
+                    configure_transparent_dwm_window(raw.0 as isize, true);
                 }
+                let app_main = app_bg.clone();
+                let payload_main = payload_bg.clone();
+                let _ = app_bg.run_on_main_thread(move || {
+                    if SWAY_OSD_GEN.load(Ordering::SeqCst) == gen {
+                        present_sway_osd_on_main(&app_main, &win, &payload_main);
+                    }
+                });
             }
-            set_webview_bounds_clean(&win, raw.0 as isize, target_x, target_y, phys_w, phys_h);
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
-                );
-            }
-        }
-        let _ = win.emit("veliq://osd", &payload_for_show);
-    });
+        });
+    }
 
     let app_hide = app.clone();
     std::thread::spawn(move || {
@@ -1959,6 +2007,10 @@ pub fn show_sway_osd(
         if SWAY_OSD_GEN.load(Ordering::SeqCst) == gen {
             let app_hide_main = app_hide.clone();
             let _ = app_hide.run_on_main_thread(move || {
+                // Re-verify generation on main thread to eliminate TOCTOU race with newer OSD
+                if SWAY_OSD_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
                 if let Some(win) = app_hide_main.get_webview_window("sway-osd") {
                     if let Ok(raw) = win.hwnd() {
                         unsafe {
@@ -2472,7 +2524,7 @@ fn create_topbar_window(
     let (init_x, init_y, init_phys_w, init_phys_h) =
         topbar_phys_geometry(input, monitor, label, scale);
     let init_logical_w = (init_phys_w as f64 / scale).max(200.0);
-    let init_logical_h = (init_phys_h as f64 / scale).max(36.0);
+    let init_logical_h = (init_phys_h as f64 / scale).max(28.0);
     info!(
         label,
         init_x,

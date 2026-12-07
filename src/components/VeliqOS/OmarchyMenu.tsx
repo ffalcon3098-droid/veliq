@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
+  Bot,
   Camera,
   ChevronRight,
+  ClipboardList,
   Cpu,
   Download,
   Globe,
   Layers,
   LayoutGrid,
+  ListTodo,
   Lock,
   Moon,
   Palette,
@@ -22,12 +25,16 @@ import {
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import type {
+  ActivePopover,
   CommunityThemeManifest,
   DevStackTool,
   DockSettings,
   InstalledAppEntry,
+  PowerStatusSnapshot,
+  QuickControlsState,
   WebAppEntry,
 } from "../../types/dock";
+import { evalQuickMath } from "../../utils/quickMath";
 import "./veliq-os.css";
 
 interface OmarchyMenuProps {
@@ -35,6 +42,7 @@ interface OmarchyMenuProps {
   onUpdateSettings: (next: DockSettings) => void;
   onOpenFiles: () => void;
   onOpenSettings: (category?: string) => void;
+  onOpenPopover?: (pop: ActivePopover) => void;
   onClose: () => void;
 }
 
@@ -62,65 +70,8 @@ interface MenuRow {
   hasSubmenu?: boolean;
   danger?: boolean;
   icon?: React.ReactNode;
+  onDelete?: () => void | Promise<void>;
   action: () => void | Promise<void>;
-}
-
-function evalQuickMath(expr: string): string | null {
-  const cleaned = expr.trim().replace(/,/g, ".");
-  if (!cleaned || !/^[0-9+\-*/().%\s]+$/.test(cleaned) || !/[+\-*/%]/.test(cleaned)) {
-    return null;
-  }
-  try {
-    let pos = 0;
-    const ws = () => {
-      while (pos < cleaned.length && cleaned[pos] === " ") pos++;
-    };
-    const parseExpr = (): number => {
-      let v = parseTerm();
-      while (true) {
-        ws();
-        if (cleaned[pos] === "+") { pos++; v += parseTerm(); }
-        else if (cleaned[pos] === "-") { pos++; v -= parseTerm(); }
-        else break;
-      }
-      return v;
-    };
-    const parseTerm = (): number => {
-      let v = parseFactor();
-      while (true) {
-        ws();
-        if (cleaned[pos] === "*") { pos++; v *= parseFactor(); }
-        else if (cleaned[pos] === "/") { pos++; v /= parseFactor(); }
-        else if (cleaned[pos] === "%") { pos++; v %= parseFactor(); }
-        else break;
-      }
-      return v;
-    };
-    const parseFactor = (): number => {
-      ws();
-      if (cleaned[pos] === "(") {
-        pos++;
-        const v = parseExpr();
-        ws();
-        if (cleaned[pos] !== ")") throw new Error(")");
-        pos++;
-        return v;
-      }
-      if (cleaned[pos] === "-") { pos++; return -parseFactor(); }
-      const start = pos;
-      while (pos < cleaned.length && /[0-9.]/.test(cleaned[pos])) pos++;
-      if (start === pos) throw new Error("nan");
-      const n = Number(cleaned.slice(start, pos));
-      if (!Number.isFinite(n)) throw new Error("nan");
-      return n;
-    };
-    const res = parseExpr();
-    ws();
-    if (pos !== cleaned.length || !Number.isFinite(res)) return null;
-    return Number.isInteger(res) ? String(res) : String(Number(res.toFixed(6)));
-  } catch {
-    return null;
-  }
 }
 
 export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
@@ -128,16 +79,21 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
   onUpdateSettings,
   onOpenFiles,
   onOpenSettings,
+  onOpenPopover,
   onClose,
 }) => {
+  const isTr = settings.language === "tr";
   const [stack, setStack] = useState<MenuPage[]>(["root"]);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [apps, setApps] = useState<InstalledAppEntry[]>([]);
   const [webApps, setWebApps] = useState<WebAppEntry[]>([]);
   const [themes, setThemes] = useState<CommunityThemeManifest[]>([]);
   const [devStack, setDevStack] = useState<DevStackTool[]>([]);
+  const [quickCtrl, setQuickCtrl] = useState<QuickControlsState | null>(null);
+  const [powerState, setPowerState] = useState<PowerStatusSnapshot | null>(null);
   const [newWebName, setNewWebName] = useState("");
   const [newWebUrl, setNewWebUrl] = useState("https://");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -146,21 +102,43 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
   const page = stack[stack.length - 1];
 
   useEffect(() => {
-    inputRef.current?.focus();
     dockBridge.listInstalledApps().then(setApps).catch(() => {});
     dockBridge.listWebApps().then(setWebApps).catch(() => {});
     dockBridge.listCommunityThemes().then(setThemes).catch(() => {});
     dockBridge.listDevStackTools().then(setDevStack).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (page === "setup") {
+      dockBridge.getQuickControlsState().then(setQuickCtrl).catch(() => {});
+      dockBridge.getPowerStatus().then(setPowerState).catch(() => {});
+    } else if (page === "install") {
+      dockBridge.listDevStackTools().then(setDevStack).catch(() => {});
+    }
+  }, [page]);
+
+  // Keep search input reliably focused across page transitions & window focus events
+  useEffect(() => {
+    if (page !== "webapps-add") {
+      inputRef.current?.focus();
+    }
+    const onWinFocus = () => {
+      if (page !== "webapps-add") inputRef.current?.focus();
+    };
+    window.addEventListener("focus", onWinFocus);
+    return () => window.removeEventListener("focus", onWinFocus);
+  }, [page]);
+
   const pushPage = (next: MenuPage) => {
     setStack((s) => [...s, next]);
     setQuery("");
     setSelected(0);
+    setConfirmId(null);
     setStatus(null);
   };
 
   const popPage = () => {
+    setConfirmId(null);
     if (stack.length > 1) {
       setStack((s) => s.slice(0, -1));
       setQuery("");
@@ -171,10 +149,28 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
     }
   };
 
+  const popToIndex = (idx: number) => {
+    setConfirmId(null);
+    setStack((s) => s.slice(0, idx + 1));
+    setQuery("");
+    setSelected(0);
+    setStatus(null);
+  };
+
+  const runSafe = async (fn: () => void | Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const applyTheme = async (ct: CommunityThemeManifest) => {
     const next: DockSettings = {
       ...settings,
       theme: "dark-glass",
+      studioSurface: "nocturne",
+      matchWallpaperAccent: false,
       activeCommunityTheme: ct.id,
       accentColor: ct.accentHex,
     };
@@ -194,27 +190,34 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
     onClose();
   };
 
+  const handleSaveWebApp = async () => {
+    try {
+      const next = await dockBridge.saveWebApp(newWebName, newWebUrl, "Web");
+      setWebApps(next);
+      setNewWebName("");
+      setNewWebUrl("https://");
+      popPage();
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const mathResult = useMemo(() => evalQuickMath(query), [query]);
 
   const rows: MenuRow[] = useMemo(() => {
     const q = query.trim().toLowerCase();
 
-    // Global fuzzy search across apps, web apps, themes & core commands when on root with query
     if (page === "root" && q) {
       const results: MenuRow[] = [];
       if (mathResult !== null) {
         results.push({
           id: "math",
           label: `= ${mathResult}`,
-          meta: "Enter to copy result",
+          meta: isTr ? "Kopyalamak için Enter" : "Enter to copy result",
           tag: "CALC",
           icon: <Sparkles size={13} />,
           action: async () => {
-            try {
-              await navigator.clipboard.writeText(mathResult);
-            } catch {
-              // ignore
-            }
+            await navigator.clipboard.writeText(mathResult);
             void dockBridge.emitSwayOsd("COPIED", mathResult, null).catch(() => {});
             onClose();
           },
@@ -228,8 +231,8 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
             meta: wa.url.replace(/^https?:\/\//, ""),
             tag: "WEB",
             icon: <Globe size={13} />,
-            action: () => {
-              void dockBridge.launchWebApp(wa.url).catch(() => {});
+            action: async () => {
+              await dockBridge.launchWebApp(wa.url);
               onClose();
             },
           });
@@ -243,8 +246,8 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
             meta: app.category || "App",
             tag: "APP",
             icon: <AppWindow size={13} />,
-            action: () => {
-              void dockBridge.launchInstalledApp(app.path).catch(() => {});
+            action: async () => {
+              await dockBridge.launchInstalledApp(app.path);
               onClose();
             },
           });
@@ -263,19 +266,64 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           });
         }
       }
-      const quickCmds: Array<{ label: string; keys: string; tag: string; run: () => void | Promise<void> }> = [
+      const quickCmds: Array<{
+        id: string;
+        label: string;
+        keys: string;
+        tag: string;
+        danger?: boolean;
+        run: () => void | Promise<void>;
+      }> = [
         {
-          label: "Pure Omarchy Mode (BSP + 30px Bar + Sharp Corners)",
+          id: "cmd:pure",
+          label: isTr ? "Pure Omarchy Modu (BSP + 30px Bar + Keskin Köşeler)" : "Pure Omarchy Mode (BSP + 30px Bar + Sharp Corners)",
           keys: "pure omarchy hyprland escape",
           tag: "MODE",
           run: async () => {
-            const updated = await dockBridge.activatePureOmarchyPreset(settings.activeCommunityTheme);
-            onUpdateSettings(updated);
+            await dockBridge.activatePureOmarchyPreset(settings.activeCommunityTheme);
             onClose();
           },
         },
         {
-          label: "Toggle Auto-BSP Tiling",
+          id: "cmd:agents",
+          label: "AI Agent Center",
+          keys: "agent center pico claude cursor codex ai",
+          tag: "AI",
+          run: async () => {
+            await dockBridge.toggleAgentCenter(true);
+            onClose();
+          },
+        },
+        {
+          id: "cmd:notes",
+          label: isTr ? "Hızlı Notlar" : "Quick Notes",
+          keys: "notes todo quick",
+          tag: "TOOL",
+          run: () => {
+            onOpenPopover?.("notes");
+          },
+        },
+        {
+          id: "cmd:clipboard",
+          label: isTr ? "Pano Geçmişi" : "Clipboard History",
+          keys: "clipboard copy paste history",
+          tag: "TOOL",
+          run: () => {
+            onOpenPopover?.("clipboard");
+          },
+        },
+        {
+          id: "cmd:vibe",
+          label: isTr ? "Deep Vibe Odak" : "Deep Vibe Focus",
+          keys: "vibe focus pomodoro timer",
+          tag: "FOCUS",
+          run: () => {
+            onOpenPopover?.("vibe");
+          },
+        },
+        {
+          id: "cmd:bsp",
+          label: isTr ? "Otomatik BSP Döşemeyi Aç/Kapat" : "Toggle Auto-BSP Tiling",
           keys: "bsp tiling tile float",
           tag: "WM",
           run: () => {
@@ -284,7 +332,8 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
-          label: "Toggle Sharp 0px Window Corners",
+          id: "cmd:corners",
+          label: isTr ? "Keskin 0px Pencere Köşeleri Aç/Kapat" : "Toggle Sharp 0px Window Corners",
           keys: "sharp corners square border dwm",
           tag: "STYLE",
           run: () => {
@@ -293,7 +342,8 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
-          label: "Open Files Browser",
+          id: "cmd:files",
+          label: isTr ? "Dosyalar (Files)" : "Open Files Browser",
           keys: "files explorer folder",
           tag: "APP",
           run: () => {
@@ -302,20 +352,20 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
-          label: "Open Settings",
-          keys: "settings preferences config",
+          id: "cmd:settings",
+          label: isTr ? "Ayarlar" : "Open Settings",
+          keys: "settings preferences config ayarlar",
           tag: "SYS",
-          run: () => {
-            onOpenSettings("os");
-          },
+          run: () => onOpenSettings("os"),
         },
         {
-          label: "Restore Windows 11 Defaults",
+          id: "cmd:restore",
+          label: isTr ? "Windows 11 Varsayılanlarına Dön" : "Restore Windows 11 Defaults",
           keys: "restore reset windows default",
           tag: "SYS",
+          danger: true,
           run: async () => {
-            const updated = await dockBridge.restoreWindowsMode();
-            onUpdateSettings(updated);
+            await dockBridge.restoreWindowsMode();
             onClose();
           },
         },
@@ -323,9 +373,10 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
       for (const c of quickCmds) {
         if (c.label.toLowerCase().includes(q) || c.keys.includes(q)) {
           results.push({
-            id: `cmd:${c.label}`,
+            id: c.id,
             label: c.label,
             tag: c.tag,
+            danger: c.danger,
             icon: <Terminal size={13} />,
             action: c.run,
           });
@@ -334,12 +385,14 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
       return results;
     }
 
+    let rawList: MenuRow[] = [];
+
     if (page === "root") {
-      return [
+      rawList = [
         {
           id: "apps",
-          label: "Apps",
-          meta: `${apps.length} installed · or start typing`,
+          label: isTr ? "Uygulamalar" : "Apps",
+          meta: isTr ? `${apps.length} kurulu · aramak için yaz` : `${apps.length} installed · or start typing`,
           hasSubmenu: true,
           icon: <LayoutGrid size={13} />,
           action: () => pushPage("apps"),
@@ -347,38 +400,38 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         {
           id: "webapps",
           label: "Web Apps",
-          meta: "Chromeless --app windows (ChatGPT, GitHub, YouTube…)",
+          meta: isTr ? "Çerçevesiz --app pencereleri (ChatGPT, GitHub…)" : "Chromeless --app windows (ChatGPT, GitHub…)",
           hasSubmenu: true,
           icon: <Globe size={13} />,
           action: () => pushPage("webapps"),
         },
         {
           id: "style",
-          label: "Style",
-          meta: "Themes · Pure Omarchy Mode · Sharp Corners · Gap",
+          label: isTr ? "Stil & Tema" : "Style",
+          meta: isTr ? "Temalar · Pure Omarchy · Keskin Köşeler · Boşluk" : "Themes · Pure Omarchy · Sharp Corners · Gap",
           hasSubmenu: true,
           icon: <Palette size={13} />,
           action: () => pushPage("style"),
         },
         {
           id: "window",
-          label: "Window",
-          meta: "BSP · Monocle · Float · Swap Master · Workspaces",
+          label: isTr ? "Pencere (WM)" : "Window",
+          meta: "BSP · Monocle · Float · Swap Master · Split",
           hasSubmenu: true,
           icon: <Layers size={13} />,
           action: () => pushPage("window"),
         },
         {
           id: "setup",
-          label: "Setup",
-          meta: "Audio · Wi-Fi · Bluetooth · Night Light · Caffeine",
+          label: isTr ? "Sistem & Donanım" : "Setup",
+          meta: isTr ? "Ses · Wi-Fi · Bluetooth · Gece Işığı · Caffeine" : "Audio · Wi-Fi · Bluetooth · Night Light · Caffeine",
           hasSubmenu: true,
           icon: <Sliders size={13} />,
           action: () => pushPage("setup"),
         },
         {
           id: "install",
-          label: "Install",
+          label: isTr ? "Kurulum (Dev Stack)" : "Install",
           meta: "Arch Dev Stack (winget) · Windhawk XAML",
           hasSubmenu: true,
           icon: <Download size={13} />,
@@ -386,80 +439,74 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "capture",
-          label: "Capture & Files",
-          meta: "Region Screenshot · Files · Full Settings",
+          label: isTr ? "Araçlar & Yakala" : "Tools & Capture",
+          meta: "Agent Center · Files · Notes · Clipboard · Vibe · Snip",
           hasSubmenu: true,
           icon: <Camera size={13} />,
           action: () => pushPage("capture"),
         },
         {
           id: "system",
-          label: "System",
+          label: isTr ? "Güç & Sistem" : "System",
           meta: "Dotfiles · Lock · Sleep · Restart · Shutdown · Restore",
           hasSubmenu: true,
           icon: <Power size={13} />,
           action: () => pushPage("system"),
         },
       ];
-    }
-
-    if (page === "apps") {
-      return apps
-        .filter((a) => !q || a.name.toLowerCase().includes(q))
-        .slice(0, 60)
-        .map((a) => ({
-          id: a.path,
-          label: a.name,
-          meta: a.category,
-          icon: <AppWindow size={13} />,
-          action: () => {
-            void dockBridge.launchInstalledApp(a.path).catch(() => {});
-            onClose();
-          },
-        }));
-    }
-
-    if (page === "webapps") {
-      const list: MenuRow[] = [
+    } else if (page === "apps") {
+      rawList = apps.slice(0, 80).map((a) => ({
+        id: a.path,
+        label: a.name,
+        meta: a.category,
+        icon: <AppWindow size={13} />,
+        action: async () => {
+          await dockBridge.launchInstalledApp(a.path);
+          onClose();
+        },
+      }));
+    } else if (page === "webapps") {
+      rawList = [
         {
           id: "add-webapp",
-          label: "+ Create Borderless Web App",
-          meta: "Add any https:// site as a chromeless tiled app",
+          label: isTr ? "+ Çerçevesiz Web App Ekle" : "+ Create Borderless Web App",
+          meta: isTr ? "Herhangi bir https:// siteyi saf uygulama olarak ekle" : "Add any https:// site as a chromeless tiled app",
           tag: "NEW",
           icon: <Plus size={13} />,
           action: () => pushPage("webapps-add"),
         },
-      ];
-      for (const wa of webApps) {
-        if (q && !wa.name.toLowerCase().includes(q) && !wa.url.toLowerCase().includes(q)) continue;
-        list.push({
+        ...webApps.map((wa) => ({
           id: wa.id,
           label: wa.name,
           meta: wa.url.replace(/^https?:\/\//, ""),
           tag: wa.category.toUpperCase(),
           icon: <Globe size={13} />,
-          action: () => {
-            void dockBridge.launchWebApp(wa.url).catch(() => {});
+          onDelete: !wa.builtIn
+            ? async () => {
+                const updated = await dockBridge.deleteWebApp(wa.id);
+                setWebApps(updated);
+                setStatus(isTr ? `${wa.name} silindi.` : `Deleted ${wa.name}.`);
+              }
+            : undefined,
+          action: async () => {
+            await dockBridge.launchWebApp(wa.url);
             onClose();
           },
-        });
-      }
-      return list;
-    }
-
-    if (page === "style") {
-      return [
+        })),
+      ];
+    } else if (page === "style") {
+      rawList = [
         {
           id: "themes",
-          label: "Themes",
-          meta: `Active: ${settings.activeCommunityTheme || settings.theme}`,
+          label: isTr ? "Temalar" : "Themes",
+          meta: `${isTr ? "Aktif" : "Active"}: ${settings.activeCommunityTheme || settings.theme}`,
           hasSubmenu: true,
           icon: <Palette size={13} />,
           action: () => pushPage("themes"),
         },
         {
           id: "mode",
-          label: "Desktop Layout Mode",
+          label: isTr ? "Masaüstü Modu" : "Desktop Layout Mode",
           meta: settings.hideBottomDock ? "Pure Omarchy" : "Waybar + Dock",
           hasSubmenu: true,
           icon: <Sparkles size={13} />,
@@ -467,7 +514,7 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "corners",
-          label: "Window Corners (Win11 DWM)",
+          label: isTr ? "Pencere Köşeleri (Win11 DWM)" : "Window Corners (Win11 DWM)",
           meta: settings.sharpWindowCorners ? "Sharp 0px (Hyprland)" : "Rounded (Windows 11)",
           tag: settings.sharpWindowCorners ? "SHARP" : "ROUND",
           icon: <Layers size={13} />,
@@ -479,7 +526,7 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "borders",
-          label: "Active Window Border + Titlebar Theme",
+          label: isTr ? "Aktif Pencere Çerçevesi & Başlık" : "Active Window Border & Caption",
           meta: settings.activeWindowBorder !== false ? "Enabled" : "Disabled",
           tag: settings.activeWindowBorder !== false ? "ON" : "OFF",
           icon: <Sliders size={13} />,
@@ -492,45 +539,38 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "gap",
-          label: "Tiling Gap",
+          label: isTr ? "Pencere Boşluğu (Gap)" : "Tiling Gap",
           meta: `${settings.tilingGapPx ?? 10}px`,
           hasSubmenu: true,
           icon: <LayoutGrid size={13} />,
           action: () => pushPage("gap"),
         },
       ];
-    }
-
-    if (page === "themes") {
-      return themes
-        .filter((t) => !q || t.name.toLowerCase().includes(q))
-        .map((ct) => ({
-          id: ct.id,
-          label: ct.name,
-          meta: ct.tagline,
-          swatches: ct.swatches,
-          tag: settings.activeCommunityTheme === ct.id ? "ACTIVE" : undefined,
-          action: () => applyTheme(ct),
-        }));
-    }
-
-    if (page === "mode") {
-      return [
+    } else if (page === "themes") {
+      rawList = themes.map((ct) => ({
+        id: ct.id,
+        label: ct.name,
+        meta: ct.tagline,
+        swatches: ct.swatches,
+        tag: settings.activeCommunityTheme === ct.id ? "ACTIVE" : undefined,
+        action: () => applyTheme(ct),
+      }));
+    } else if (page === "mode") {
+      rawList = [
         {
           id: "pure-omarchy",
-          label: "Pure Omarchy (Escape Windows)",
+          label: isTr ? "Pure Omarchy (Windows'tan Kurtul)" : "Pure Omarchy (Escape Windows)",
           meta: "Auto-BSP + 30px Waybar + Hide Dock + Sharp Corners + Win Menu",
           tag: settings.minimalBarMode && settings.hideBottomDock && settings.autoTiling ? "ACTIVE" : "1-CLICK",
           icon: <Sparkles size={13} />,
           action: async () => {
-            const updated = await dockBridge.activatePureOmarchyPreset(settings.activeCommunityTheme);
-            onUpdateSettings(updated);
+            await dockBridge.activatePureOmarchyPreset(settings.activeCommunityTheme);
             onClose();
           },
         },
         {
           id: "balanced",
-          label: "Balanced (Waybar + Bottom Dock)",
+          label: isTr ? "Dengeli (Waybar + Alt Dock)" : "Balanced (Waybar + Bottom Dock)",
           meta: "36px Top Bar + Floating Bottom Dock + Desktop HUD",
           icon: <LayoutGrid size={13} />,
           action: () => {
@@ -546,8 +586,9 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "toggle-dock",
-          label: settings.hideBottomDock ? "Show Bottom Dock" : "Hide Bottom Dock",
-          meta: "Toggle bottom dock visibility",
+          label: settings.hideBottomDock
+            ? isTr ? "Alt Dock'u Göster" : "Show Bottom Dock"
+            : isTr ? "Alt Dock'u Gizle" : "Hide Bottom Dock",
           icon: <AppWindow size={13} />,
           action: () => {
             onUpdateSettings({ ...settings, hideBottomDock: !settings.hideBottomDock });
@@ -555,10 +596,8 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
       ];
-    }
-
-    if (page === "gap") {
-      return [0, 4, 6, 8, 12, 16, 20].map((px) => ({
+    } else if (page === "gap") {
+      rawList = [0, 4, 6, 8, 12, 16, 20].map((px) => ({
         id: `gap-${px}`,
         label: `${px}px gap`,
         tag: (settings.tilingGapPx ?? 10) === px ? "ACTIVE" : undefined,
@@ -568,14 +607,14 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           popPage();
         },
       }));
-    }
-
-    if (page === "window") {
-      return [
+    } else if (page === "window") {
+      rawList = [
         {
           id: "bsp",
-          label: settings.autoTiling ? "Disable Auto-BSP Tiling" : "Enable Auto-BSP Tiling",
-          meta: "Ctrl+Alt+T",
+          label: settings.autoTiling
+            ? isTr ? "BSP Oto-Döşemeyi Kapat" : "Disable Auto-BSP Tiling"
+            : isTr ? "BSP Oto-Döşemeyi Aç" : "Enable Auto-BSP Tiling",
+          meta: "Win+Alt+T",
           tag: settings.autoTiling ? "ON" : "OFF",
           action: () => {
             onUpdateSettings({ ...settings, autoTiling: !settings.autoTiling });
@@ -584,135 +623,151 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "monocle",
-          label: "Toggle Monocle Focus",
-          meta: "Ctrl+Alt+Z",
-          action: () => {
-            void dockBridge.toggleActiveMonocle().catch(() => {});
+          label: isTr ? "Monocle Tam-Panel Odak" : "Toggle Monocle Focus",
+          meta: "Win+Alt+Z",
+          action: async () => {
+            await dockBridge.toggleActiveMonocle();
             onClose();
           },
         },
         {
           id: "float",
-          label: "Toggle Active Window Float",
-          meta: "Ctrl+Alt+F",
-          action: () => {
-            void dockBridge.toggleActiveFloat().catch(() => {});
+          label: isTr ? "Aktif Pencereyi Yüzdür / Döşe" : "Toggle Active Window Float",
+          meta: "Win+Alt+F",
+          action: async () => {
+            await dockBridge.toggleActiveFloat();
             onClose();
           },
         },
         {
           id: "master",
-          label: "Swap Active with Master Pane",
-          meta: "Ctrl+Alt+S",
-          action: () => {
-            void dockBridge.swapActiveMaster().catch(() => {});
+          label: isTr ? "Ana Pencereyle Yer Değiştir" : "Swap Active with Master Pane",
+          meta: "Win+Alt+S",
+          action: async () => {
+            await dockBridge.swapActiveMaster();
             onClose();
           },
         },
         {
           id: "grow",
           label: "Master Split +5%",
-          meta: "Ctrl+Alt+]",
-          action: () => {
-            void dockBridge.adjustTilerRatio(0.05).catch(() => {});
+          meta: "Win+Alt+]",
+          action: async () => {
+            await dockBridge.adjustTilerRatio(0.05);
           },
         },
         {
           id: "shrink",
           label: "Master Split -5%",
-          meta: "Ctrl+Alt+[",
-          action: () => {
-            void dockBridge.adjustTilerRatio(-0.05).catch(() => {});
+          meta: "Win+Alt+[",
+          action: async () => {
+            await dockBridge.adjustTilerRatio(-0.05);
           },
         },
         {
           id: "retile",
-          label: "Retile Workspace Now",
-          meta: "Recompute BSP grid",
-          action: () => {
-            void dockBridge.retileNow().catch(() => {});
+          label: isTr ? "Çalışma Alanını Şimdi Döşe" : "Retile Workspace Now",
+          action: async () => {
+            await dockBridge.retileNow();
             onClose();
           },
         },
       ];
-    }
-
-    if (page === "setup") {
-      return [
+    } else if (page === "setup") {
+      rawList = [
         {
           id: "vol-up",
-          label: "Volume +10%",
+          label: isTr ? "Ses +10%" : "Volume +10%",
+          tag: quickCtrl ? `${quickCtrl.volumePercent}%` : undefined,
           action: async () => {
             const st = await dockBridge.getQuickControlsState();
-            await dockBridge.setSystemVolume(Math.min(100, st.volumePercent + 10));
+            const nextVol = Math.min(100, st.volumePercent + 10);
+            await dockBridge.setSystemVolume(nextVol);
+            setQuickCtrl({ ...st, volumePercent: nextVol, isMuted: false });
           },
         },
         {
           id: "vol-down",
-          label: "Volume -10%",
+          label: isTr ? "Ses -10%" : "Volume -10%",
+          tag: quickCtrl ? `${quickCtrl.volumePercent}%` : undefined,
           action: async () => {
             const st = await dockBridge.getQuickControlsState();
-            await dockBridge.setSystemVolume(Math.max(0, st.volumePercent - 10));
+            const nextVol = Math.max(0, st.volumePercent - 10);
+            await dockBridge.setSystemVolume(nextVol);
+            setQuickCtrl({ ...st, volumePercent: nextVol, isMuted: nextVol === 0 });
           },
         },
         {
           id: "mute",
-          label: "Toggle Mute",
+          label: isTr ? "Sesi Kapat / Aç" : "Toggle Mute",
+          tag: quickCtrl ? (quickCtrl.isMuted ? "MUTED" : "ON") : undefined,
           action: async () => {
             const st = await dockBridge.getQuickControlsState();
-            await dockBridge.setSystemMuted(!st.isMuted);
+            const nextMuted = !st.isMuted;
+            await dockBridge.setSystemMuted(nextMuted);
+            setQuickCtrl({ ...st, isMuted: nextMuted });
           },
         },
         {
           id: "wifi",
-          label: "Toggle Wi-Fi",
+          label: "Wi-Fi",
+          tag: quickCtrl ? (quickCtrl.wifiConnected ? "ON" : "OFF") : undefined,
           action: async () => {
             const st = await dockBridge.getQuickControlsState();
-            await dockBridge.toggleSystemRadio("wifi", !st.wifiConnected);
-            setStatus(`Wi-Fi ${!st.wifiConnected ? "enabled" : "disabled"}`);
+            const nextWifi = !st.wifiConnected;
+            await dockBridge.toggleSystemRadio("wifi", nextWifi);
+            setQuickCtrl({ ...st, wifiConnected: nextWifi });
+            setStatus(`Wi-Fi ${nextWifi ? "ON" : "OFF"}`);
           },
         },
         {
           id: "bt",
-          label: "Toggle Bluetooth",
+          label: "Bluetooth",
+          tag: quickCtrl ? (quickCtrl.bluetoothEnabled ? "ON" : "OFF") : undefined,
           action: async () => {
             const st = await dockBridge.getQuickControlsState();
-            await dockBridge.toggleSystemRadio("bluetooth", !st.bluetoothEnabled);
-            setStatus(`Bluetooth ${!st.bluetoothEnabled ? "enabled" : "disabled"}`);
+            const nextBt = !st.bluetoothEnabled;
+            await dockBridge.toggleSystemRadio("bluetooth", nextBt);
+            setQuickCtrl({ ...st, bluetoothEnabled: nextBt });
+            setStatus(`Bluetooth ${nextBt ? "ON" : "OFF"}`);
           },
         },
         {
           id: "caffeine",
-          label: "Toggle Caffeine (Keep Awake)",
+          label: isTr ? "Caffeine (Uykuyu Engelle)" : "Caffeine (Keep Awake)",
+          tag: powerState ? (powerState.caffeineActive ? "ON" : "OFF") : undefined,
           action: async () => {
             const p = await dockBridge.getPowerStatus();
-            await dockBridge.setCaffeine(!p.caffeineActive, 0);
-            void dockBridge.emitSwayOsd("CAFFEINE", !p.caffeineActive ? "ON" : "OFF", null).catch(() => {});
+            const next = !p.caffeineActive;
+            await dockBridge.setCaffeine(next, 0);
+            setPowerState({ ...p, caffeineActive: next });
+            void dockBridge.emitSwayOsd("CAFFEINE", next ? "ON" : "OFF", null).catch(() => {});
           },
         },
         {
           id: "night",
-          label: "Toggle Night Light (3600K)",
+          label: isTr ? "Gece Işığı (3600K)" : "Night Light (3600K)",
+          tag: powerState ? (powerState.nightLightEnabled ? "ON" : "OFF") : undefined,
           action: async () => {
             const p = await dockBridge.getPowerStatus();
-            await dockBridge.setNightLight(!p.nightLightEnabled, 3600);
-            void dockBridge.emitSwayOsd("NIGHT", !p.nightLightEnabled ? "3600K" : "OFF", null).catch(() => {});
+            const next = !p.nightLightEnabled;
+            await dockBridge.setNightLight(next, 3600);
+            setPowerState({ ...p, nightLightEnabled: next });
+            void dockBridge.emitSwayOsd("NIGHT", next ? "3600K" : "OFF", null).catch(() => {});
           },
         },
         {
           id: "full-settings",
-          label: "Open Full Settings Window",
+          label: isTr ? "Tüm Ayarları Aç" : "Open Full Settings",
           icon: <Settings size={13} />,
           action: () => onOpenSettings("os"),
         },
       ];
-    }
-
-    if (page === "install") {
-      const list: MenuRow[] = [
+    } else if (page === "install") {
+      rawList = [
         {
           id: "install-all",
-          label: "Install All Missing Dev Stack Tools (winget)",
+          label: isTr ? "Eksik Dev Stack Araçlarını Kur (winget)" : "Install All Missing Dev Stack Tools (winget)",
           tag: "BATCH",
           icon: <Download size={13} />,
           action: async () => {
@@ -720,9 +775,7 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
             setStatus(msg);
           },
         },
-      ];
-      for (const t of devStack) {
-        list.push({
+        ...devStack.map((t) => ({
           id: t.id,
           label: t.name,
           meta: t.description,
@@ -730,44 +783,41 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           icon: <Terminal size={13} />,
           action: async () => {
             if (t.installed) {
-              setStatus(`${t.name} is already installed.`);
+              setStatus(`${t.name} ${isTr ? "zaten kurulu." : "is already installed."}`);
               return;
             }
             const msg = await dockBridge.installDevStackTool(t.id);
             setStatus(msg);
           },
-        });
-      }
-      list.push({
-        id: "windhawk",
-        label: "Install Windhawk (Native Explorer & Start XAML)",
-        meta: "winget install RamenSoftware.Windhawk",
-        tag: "XAML",
-        icon: <Cpu size={13} />,
-        action: async () => {
-          await dockBridge.installWindhawk();
-          setStatus("Launched Windhawk winget installer.");
-        },
-      });
-      return list;
-    }
-
-    if (page === "capture") {
-      return [
+        })),
         {
-          id: "snip",
-          label: "Region Screenshot",
-          meta: "ms-screenclip:",
-          icon: <Camera size={13} />,
-          action: () => {
-            void dockBridge.triggerScreenSnip().catch(() => {});
+          id: "windhawk",
+          label: "Install Windhawk (Native Explorer & Start XAML)",
+          meta: "winget install RamenSoftware.Windhawk",
+          tag: "XAML",
+          icon: <Cpu size={13} />,
+          action: async () => {
+            await dockBridge.installWindhawk();
+            setStatus("Launched Windhawk winget installer.");
+          },
+        },
+      ];
+    } else if (page === "capture") {
+      rawList = [
+        {
+          id: "agent-center",
+          label: "AI Agent Center",
+          meta: "Claude Code · Cursor · Codex · Pico AI",
+          icon: <Bot size={13} />,
+          action: async () => {
+            await dockBridge.toggleAgentCenter(true);
             onClose();
           },
         },
         {
           id: "files",
-          label: "Open Files Browser",
-          meta: "Multi-tab + Live Code/Image Inspector",
+          label: isTr ? "Dosyalar (Files)" : "Open Files Browser",
+          meta: isTr ? "Sekmeli + Canlı Kod & Görsel Önizleme" : "Multi-tab + Live Code/Image Inspector",
           icon: <LayoutGrid size={13} />,
           action: () => {
             onOpenFiles();
@@ -775,84 +825,132 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
+          id: "clipboard",
+          label: isTr ? "Pano Geçmişi" : "Clipboard History",
+          icon: <ClipboardList size={13} />,
+          action: () => onOpenPopover?.("clipboard"),
+        },
+        {
+          id: "notes",
+          label: isTr ? "Hızlı Notlar" : "Quick Notes",
+          icon: <ListTodo size={13} />,
+          action: () => onOpenPopover?.("notes"),
+        },
+        {
+          id: "vibe",
+          label: isTr ? "Deep Vibe Odak" : "Deep Vibe Focus",
+          icon: <Sparkles size={13} />,
+          action: () => onOpenPopover?.("vibe"),
+        },
+        {
+          id: "snip",
+          label: isTr ? "Ekran Görüntüsü (Bölge)" : "Region Screenshot",
+          meta: "ms-screenclip:",
+          icon: <Camera size={13} />,
+          action: async () => {
+            await dockBridge.triggerScreenSnip();
+            onClose();
+          },
+        },
+        {
           id: "settings-os",
-          label: "Open Settings (Desktop & Themes)",
+          label: isTr ? "Ayarlar (Masaüstü & Temalar)" : "Open Settings",
           icon: <Settings size={13} />,
           action: () => onOpenSettings("os"),
         },
       ];
-    }
-
-    if (page === "system") {
-      return [
+    } else if (page === "system") {
+      rawList = [
         {
           id: "dotfiles-copy",
-          label: "Copy Dotfiles JSON (veliq-dotfiles.json)",
-          meta: "Export theme + tiling + Waybar + custom themes",
+          label: isTr ? "Dotfiles JSON Kopyala (veliq-dotfiles.json)" : "Copy Dotfiles JSON (veliq-dotfiles.json)",
+          meta: isTr ? "Tema + tiling + Waybar + özel temaları dışa aktar" : "Export theme + tiling + Waybar + custom themes",
           tag: "COPY",
           icon: <Sparkles size={13} />,
           action: async () => {
             const json = await dockBridge.exportDotfilesJson();
             await navigator.clipboard.writeText(json);
             void dockBridge.emitSwayOsd("DOTFILES", "Copied JSON", null).catch(() => {});
-            setStatus("veliq-dotfiles.json copied to clipboard.");
+            setStatus(isTr ? "veliq-dotfiles.json panoya kopyalandı." : "veliq-dotfiles.json copied to clipboard.");
           },
         },
         {
           id: "lock",
-          label: "Lock Screen",
+          label: isTr ? "Ekranı Kilitle" : "Lock Screen",
           icon: <Lock size={13} />,
-          action: () => {
-            void dockBridge.runPowerAction("lock").catch(() => {});
+          action: async () => {
+            await dockBridge.runPowerAction("lock");
             onClose();
           },
         },
         {
           id: "sleep",
-          label: "Suspend / Sleep",
+          label: isTr ? "Uyku Modu" : "Suspend / Sleep",
           icon: <Moon size={13} />,
-          action: () => {
-            void dockBridge.runPowerAction("sleep").catch(() => {});
+          action: async () => {
+            await dockBridge.runPowerAction("sleep");
             onClose();
           },
         },
         {
           id: "restart",
-          label: "Restart PC",
+          label: isTr ? "Bilgisayarı Yeniden Başlat" : "Restart PC",
           danger: true,
           icon: <RotateCcw size={13} />,
-          action: () => {
-            void dockBridge.runPowerAction("restart").catch(() => {});
+          action: async () => {
+            await dockBridge.runPowerAction("restart");
             onClose();
           },
         },
         {
           id: "shutdown",
-          label: "Shut Down PC",
+          label: isTr ? "Bilgisayarı Kapat" : "Shut Down PC",
           danger: true,
           icon: <Power size={13} />,
-          action: () => {
-            void dockBridge.runPowerAction("shutdown").catch(() => {});
+          action: async () => {
+            await dockBridge.runPowerAction("shutdown");
             onClose();
           },
         },
         {
           id: "restore-win",
-          label: "Restore Windows 11 Defaults",
-          meta: "Reverts taskbar, wallpaper, corners, borders & debloat",
+          label: isTr ? "Windows 11 Varsayılanlarına Dön" : "Restore Windows 11 Defaults",
+          meta: isTr ? "Görev çubuğu, duvar kağıdı, köşe & kenarlıkları geri alır" : "Reverts taskbar, wallpaper, corners, borders & debloat",
           danger: true,
           icon: <Trash2 size={13} />,
           action: async () => {
-            const updated = await dockBridge.restoreWindowsMode();
-            onUpdateSettings(updated);
+            await dockBridge.restoreWindowsMode();
             onClose();
           },
         },
       ];
     }
 
-    return [];
-  }, [page, query, mathResult, apps, webApps, themes, devStack, settings]);
+    // Unified filter across ALL non-root submenu pages
+    if (q) {
+      return rawList.filter(
+        (r) =>
+          r.label.toLowerCase().includes(q) ||
+          (r.meta && r.meta.toLowerCase().includes(q)) ||
+          (r.tag && r.tag.toLowerCase().includes(q))
+      );
+    }
+    return rawList;
+  }, [page, query, mathResult, apps, webApps, themes, devStack, quickCtrl, powerState, settings, isTr]);
+
+  const executeRow = (row: MenuRow) => {
+    if (row.danger && confirmId !== row.id) {
+      setConfirmId(row.id);
+      setStatus(
+        isTr
+          ? `Onaylamak için tekrar Enter'a bas: ${row.label}`
+          : `Press Enter again to confirm: ${row.label}`
+      );
+      return;
+    }
+    setConfirmId(null);
+    void runSafe(row.action);
+  };
 
   useEffect(() => {
     setSelected((prev) => Math.max(0, Math.min(prev, Math.max(0, rows.length - 1))));
@@ -863,73 +961,131 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [selected, page]);
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (page === "webapps-add") {
-      if (e.key === "Escape") {
+  // Capture-phase window keydown listener so focus drops never break navigation & Escape NEVER leaks to DockPanelHost
+  const stateRef = useRef({ page, query, rows, selected, stackLen: stack.length, confirmId });
+  stateRef.current = { page, query, rows, selected, stackLen: stack.length, confirmId };
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      const cur = stateRef.current;
+      if (cur.page === "webapps-add") {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          popPage();
+        }
+        return;
+      }
+
+      if (e.key === "ArrowDown") {
         e.preventDefault();
+        e.stopImmediatePropagation();
+        setConfirmId(null);
+        setSelected((i) => (cur.rows.length ? (i + 1) % cur.rows.length : 0));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setConfirmId(null);
+        setSelected((i) => (cur.rows.length ? (i - 1 + cur.rows.length) % cur.rows.length : 0));
+      } else if (e.key === "Enter" || (e.key === "ArrowRight" && !cur.query)) {
+        const target = cur.rows[cur.selected];
+        if (target && (e.key === "Enter" || target.hasSubmenu)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          executeRow(target);
+        }
+      } else if (e.key === "Delete" && !cur.query) {
+        const target = cur.rows[cur.selected];
+        if (target?.onDelete) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          void runSafe(target.onDelete);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (cur.confirmId) {
+          setConfirmId(null);
+          setStatus(null);
+        } else if (cur.query) {
+          setQuery("");
+        } else {
+          popPage();
+        }
+      } else if ((e.key === "Backspace" || e.key === "ArrowLeft") && !cur.query && cur.stackLen > 1) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         popPage();
       }
-      return;
-    }
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSelected((i) => (rows.length ? (i + 1) % rows.length : 0));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSelected((i) => (rows.length ? (i - 1 + rows.length) % rows.length : 0));
-    } else if (e.key === "Enter" || (e.key === "ArrowRight" && !query)) {
-      const target = rows[selected];
-      if (target && (e.key === "Enter" || target.hasSubmenu)) {
-        e.preventDefault();
-        void target.action();
-      }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      if (query) setQuery("");
-      else popPage();
-    } else if ((e.key === "Backspace" || e.key === "ArrowLeft") && !query && stack.length > 1) {
-      e.preventDefault();
-      popPage();
-    }
-  };
+    };
+
+    window.addEventListener("keydown", onGlobalKeyDown, true);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown, true);
+  }, []);
 
   return (
-    <div className="om-walker" onKeyDown={onKeyDown}>
+    <div className="om-walker">
       <div className="om-walker-head">
         <span className="om-walker-crumb">
           {stack.map((p, idx) => (
             <React.Fragment key={`${p}-${idx}`}>
               {idx > 0 && <span className="om-walker-sep">/</span>}
-              <span>{p === "root" ? "◆" : p.toUpperCase()}</span>
+              <button
+                type="button"
+                className="om-crumb-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => popToIndex(idx)}
+              >
+                {p === "root" ? "◆" : p.toUpperCase()}
+              </button>
             </React.Fragment>
           ))}
         </span>
         {page !== "webapps-add" && (
           <input
             ref={inputRef}
+            autoFocus
             className="om-walker-input"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setSelected(0);
+              setConfirmId(null);
             }}
             placeholder={
               page === "root"
-                ? "Search apps, web apps, themes, or 12*48…"
-                : `Filter ${page}…`
+                ? isTr
+                  ? "Uygulama, Web App, tema ara veya 12*48 yaz…"
+                  : "Search apps, web apps, themes, or 12*48…"
+                : isTr
+                  ? `${page} içinde filtrele…`
+                  : `Filter ${page}…`
             }
             spellCheck={false}
           />
         )}
-        <span className="om-walker-kbd">{stack.length > 1 ? "← BACK" : "ESC"}</span>
+        <button
+          type="button"
+          className="om-walker-kbd"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={popPage}
+        >
+          {stack.length > 1 ? "← BACK" : "ESC"}
+        </button>
       </div>
 
       {status && <div className="om-walker-status">{status}</div>}
 
       {page === "webapps-add" ? (
-        <div className="om-webapp-form">
+        <form
+          className="om-webapp-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSaveWebApp();
+          }}
+        >
           <label>
-            <span>APP NAME</span>
+            <span>{isTr ? "UYGULAMA ADI" : "APP NAME"}</span>
             <input
               autoFocus
               value={newWebName}
@@ -947,68 +1103,77 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           </label>
           <div className="om-webapp-actions">
             <button type="button" className="om-btn" onClick={popPage}>
-              Cancel
+              {isTr ? "İptal" : "Cancel"}
             </button>
-            <button
-              type="button"
-              className="om-btn is-primary"
-              onClick={async () => {
-                try {
-                  const next = await dockBridge.saveWebApp(newWebName, newWebUrl, "Web");
-                  setWebApps(next);
-                  setNewWebName("");
-                  setNewWebUrl("https://");
-                  popPage();
-                } catch (err) {
-                  setStatus(err instanceof Error ? err.message : String(err));
-                }
-              }}
-            >
-              Save & Add
+            <button type="submit" className="om-btn is-primary">
+              {isTr ? "Kaydet ve Ekle" : "Save & Add"}
             </button>
           </div>
-        </div>
+        </form>
       ) : (
         <div className="om-walker-list" ref={listRef}>
           {rows.length === 0 ? (
-            <div className="om-walker-empty">No matches.</div>
+            <div className="om-walker-empty">{isTr ? "Eşleşme yok." : "No matches."}</div>
           ) : (
-            rows.map((row, idx) => (
-              <button
-                key={row.id}
-                type="button"
-                className={`om-row ${idx === selected ? "is-selected" : ""}${
-                  row.danger ? " is-danger" : ""
-                }`}
-                onMouseEnter={() => setSelected(idx)}
-                onClick={() => void row.action()}
-              >
-                <span className="om-row-icon">{row.icon ?? <Sparkles size={12} />}</span>
-                <span className="om-row-body">
-                  <strong>{row.label}</strong>
-                  {row.meta && <small>{row.meta}</small>}
-                </span>
-                {row.swatches && (
-                  <span className="om-swatches">
-                    {row.swatches.slice(0, 3).map((hex) => (
-                      <i key={hex} style={{ background: hex }} />
-                    ))}
+            rows.map((row, idx) => {
+              const confirming = confirmId === row.id;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  className={`om-row ${idx === selected ? "is-selected" : ""}${
+                    row.danger ? " is-danger" : ""
+                  }${confirming ? " is-confirming" : ""}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setSelected(idx)}
+                  onClick={() => executeRow(row)}
+                >
+                  <span className="om-row-icon">{row.icon ?? <Sparkles size={12} />}</span>
+                  <span className="om-row-body">
+                    <strong>{row.label}</strong>
+                    {row.meta && <small>{row.meta}</small>}
                   </span>
-                )}
-                {row.tag && <span className="om-row-tag">{row.tag}</span>}
-                {row.hasSubmenu && <ChevronRight size={13} className="om-row-arrow" />}
-              </button>
-            ))
+                  {row.swatches && (
+                    <span className="om-swatches">
+                      {row.swatches.slice(0, 3).map((hex, si) => (
+                        <i key={`${hex}-${si}`} style={{ background: hex }} />
+                      ))}
+                    </span>
+                  )}
+                  {confirming ? (
+                    <span className="om-row-tag">{isTr ? "ENTER = ONAYLA" : "CONFIRM?"}</span>
+                  ) : (
+                    row.tag && <span className="om-row-tag">{row.tag}</span>
+                  )}
+                  {row.onDelete && (
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className="om-row-del"
+                      title={isTr ? "Sil (Del)" : "Delete (Del)"}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void runSafe(row.onDelete!);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </span>
+                  )}
+                  {row.hasSubmenu && <ChevronRight size={13} className="om-row-arrow" />}
+                </button>
+              );
+            })
           )}
         </div>
       )}
 
       <div className="om-walker-foot">
-        <span>↑↓ Navigate</span>
+        <span>↑↓ Nav</span>
         <span>↵ / → Open</span>
         <span>← / Esc Back</span>
-        <span>Ctrl+Alt+T BSP</span>
-        <span>Ctrl+Alt+1..5 WS</span>
+        <span>Win+Alt+T BSP</span>
+        <span>Win+Alt+1..5 WS</span>
       </div>
     </div>
   );

@@ -37,9 +37,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.6.0 for Windows',
+    title: 'Download VELIQ v0.6.1 for Windows',
     description:
-      'Download VELIQ v0.6.0 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
+      'Download VELIQ v0.6.1 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {
@@ -51,9 +51,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/changelog': {
     path: '/changelog',
-    title: 'Changelog — VELIQ v0.6.0 Release Notes',
+    title: 'Changelog — VELIQ v0.6.1 Release Notes',
     description:
-      'Official VELIQ release notes including v0.6.0 BSP auto-tiling, native Win11 DWM borders, 1–5 workspaces, minimal 30px Waybar, Browser & Starship theme sync, Dev Stack installer, and veliq-dotfiles.json.',
+      'Official VELIQ release notes including v0.6.1 Pure Omarchy Mode, Walker keyboard menu, floating SwayOSD, sharp 0px Win11 corners, borderless Web Apps, and AltGr-safe Win+Alt tiling shortcuts.',
     breadcrumb: 'Changelog',
   },
   '/privacy': {

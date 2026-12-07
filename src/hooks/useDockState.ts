@@ -309,7 +309,8 @@ export function useDockState(scope: DockStateScope = "all") {
     if (typeof document === "undefined") return;
     const applyNow = () => {
       applyAtelierRuntimeTokens(document.documentElement, settings);
-      document.documentElement.dataset.omarchyUi = settings.minimalBarMode ? "true" : "false";
+      document.documentElement.dataset.omarchyUi =
+        settings.veliqOsMode && settings.minimalBarMode ? "true" : "false";
     };
     applyNow();
     if (settings.studioSurface !== "timeline") return;
@@ -321,6 +322,7 @@ export function useDockState(scope: DockStateScope = "all") {
     settings.reducedMotion,
     settings.elementAppearance,
     settings.language,
+    settings.veliqOsMode,
     settings.minimalBarMode,
   ]);
 

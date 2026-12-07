@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const EVENT_OBJECT_UNCLOAKED_VAL: u32 = 0x8018;
 
 static EVENT_TX: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
+static MOVESIZE_DIRTY: AtomicBool = AtomicBool::new(false);
 
 pub struct WindowTracker {
     shutdown: Arc<AtomicBool>,
@@ -76,7 +77,8 @@ impl WindowTracker {
                             }
                             TaskbarIntegrationController::enforce_taskbar_hidden_fast();
                             let changed = Self::refresh_registry(&worker_registry, exclude_pid);
-                            if changed || crate::windows::tiler::is_auto_tiling_enabled() {
+                            let moved = MOVESIZE_DIRTY.swap(false, Ordering::Relaxed);
+                            if changed || (moved && crate::windows::tiler::is_auto_tiling_enabled()) {
                                 on_update();
                             }
                             last_scan = std::time::Instant::now();
@@ -330,9 +332,12 @@ unsafe extern "system" fn win_event_proc(
         }
     }
 
-    // Instant <1ms DWM active border & sharp corner update on foreground change
+    // Instant <1ms DWM active border & sharp corner update on foreground change (filtered inside tiler)
     if event == EVENT_SYSTEM_FOREGROUND {
         crate::windows::tiler::on_foreground_hwnd_instant(hwnd.0 as isize);
+    }
+    if event == EVENT_SYSTEM_MOVESIZEEND {
+        MOVESIZE_DIRTY.store(true, Ordering::Relaxed);
     }
 
     // On fullscreen exit or foreground changes, immediately re-enforce taskbar suppression

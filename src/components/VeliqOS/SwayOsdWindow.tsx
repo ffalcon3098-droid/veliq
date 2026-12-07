@@ -1,27 +1,80 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { dockBridge } from "../../bridge/dockBridge";
-import { useDockState } from "../../hooks/useDockState";
-import type { OsdNotice } from "../../types/dock";
+import type { DockTheme, OsdNotice } from "../../types/dock";
+import { applyAtelierRuntimeTokens, applyCommunityThemeTokens } from "../../utils/atelierTheme";
 
 export const SwayOsdWindow: React.FC = () => {
-  useDockState("topbar");
   const [notice, setNotice] = useState<OsdNotice | null>(null);
+  const [theme, setTheme] = useState<DockTheme>("dark-glass");
+  const clearTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let alive = true;
-    let unlisten: (() => void) | null = null;
+
+    const applyThemeFromSettings = async () => {
+      try {
+        const s = await dockBridge.getSettings();
+        if (!alive) return;
+        setTheme(s.theme);
+        applyAtelierRuntimeTokens(document.documentElement, s);
+        if (s.activeCommunityTheme) {
+          const list = await dockBridge.listCommunityThemes();
+          if (!alive) return;
+          const match = list.find((t) => t.id === s.activeCommunityTheme) ?? null;
+          applyCommunityThemeTokens(document.documentElement, match);
+        } else {
+          applyCommunityThemeTokens(document.documentElement, null);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    void applyThemeFromSettings();
+
+    const showPayload = (payload: OsdNotice | null) => {
+      if (!alive || !payload) return;
+      setNotice(payload);
+      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = window.setTimeout(() => {
+        if (alive) setNotice(null);
+      }, 1550);
+    };
+
+    // Hydrate initial OSD event in case it fired before React finished mounting
     dockBridge
-      .onOsdNotice((payload) => {
-        if (alive) setNotice(payload);
+      .getLastSwayOsd()
+      .then((last) => {
+        if (last) showPayload(last);
+      })
+      .catch(() => {});
+
+    let unOsd: (() => void) | null = null;
+    let unSet: (() => void) | null = null;
+
+    dockBridge
+      .onOsdNotice((payload) => showPayload(payload))
+      .then((fn) => {
+        if (!alive) fn();
+        else unOsd = fn;
+      })
+      .catch(() => {});
+
+    dockBridge
+      .onSettingsUpdated(() => {
+        void applyThemeFromSettings();
       })
       .then((fn) => {
         if (!alive) fn();
-        else unlisten = fn;
+        else unSet = fn;
       })
       .catch(() => {});
+
     return () => {
       alive = false;
-      unlisten?.();
+      unOsd?.();
+      unSet?.();
+      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
     };
   }, []);
 
@@ -32,6 +85,7 @@ export const SwayOsdWindow: React.FC = () => {
 
   return (
     <div
+      data-dock-theme={theme}
       style={{
         width: "100vw",
         height: "100vh",
@@ -100,7 +154,7 @@ export const SwayOsdWindow: React.FC = () => {
             style={{
               width: "100%",
               height: 4,
-              background: "rgba(255,255,255,0.12)",
+              background: "color-mix(in srgb, var(--q-text, #e6eaf5) 16%, transparent)",
               overflow: "hidden",
             }}
           >

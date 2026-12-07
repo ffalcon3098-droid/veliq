@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.6.0',
+    version: 'v0.6.1',
     tag: 'LATEST · LIVE',
     latest: true,
+    title: 'Pure Omarchy Escape: 3-Cluster 30px Waybar, Walker Keyboard Menu, Floating SwayOSD, Sharp 0px Corners, Borderless Web Apps & Hardened Audit Fixes',
+    summary:
+      'Shipped 1-click Pure Omarchy Mode combining auto-BSP tiling, 30px edge-to-edge 3-cluster Waybar (with active window title & scroll volume), hidden bottom dock, sharp 0px Win11 DWM window corners (DWMWCP_DONOTROUND), themed DWM borders/captions/text, and global sharp matte UI across every popover and window. Added a dedicated click-through floating SwayOSD pill, keyboard-first hierarchical Omarchy Menu (Apps, Borderless --app=URL Web Apps, Style, Window, Setup, Dev Stack, Tools, System) with 2-step destructive confirmation, Monocle focus (Win+Alt+Z), live Master split resize (Win+Alt+[ / ]), and directional pane swap (Win+Alt+Shift+Arrows). Hardened the entire engine via a full Win32 & React audit: crash-safe workspace_recovery.json + panic hook, AltGr-safe & VS Code-safe dynamic Win+Alt hotkeys, per-HWND DWM syscall caching, fullscreen game protection, non-destructive Chromium Preferences restore, and 33/33 unit tests passing.',
+  },
+  {
+    version: 'v0.6.0',
+    tag: 'TILING ENGINE',
+    latest: false,
     title: 'Auto-BSP Tiling, Native Win11 DWM Borders, 1–5 Workspaces, Minimal 30px Waybar, Dev Stack & Dotfiles',
     summary:
       'Introduced a native Hyprland-style BSP auto-tiler with invisible Win11 shadow compensation, adjustable 0–32px gaps, smart floating exceptions, and instant 1–5 virtual workspaces (Ctrl+Alt+1..5 to switch, Ctrl+Alt+Shift+1..5 to move, Ctrl+Alt+T/F/S/Q/Enter and Alt+Shift+Arrows). Added zero-lag native Win11 DWM active window borders and themed titlebars (cleanly restored on exit). Shipped Minimal 30px edge-to-edge Waybar mode, Hide Bottom Dock pure-tiling option, and Top Bar SwayOSD feedback pill. Expanded system-wide theme cascade to Chrome/Brave/Edge Preferences and ~/.config/starship.toml with automatic .veliq.bak backups. Added curated winget Dev Stack installer (Starship, btop4win, Lazygit, Fastfetch, Ripgrep, fzf, Zoxide, Neovim) and 1-click shareable veliq-dotfiles.json export & import.',
