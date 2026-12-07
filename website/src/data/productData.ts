@@ -23,7 +23,7 @@ export const NAV_LINKS = [
   { label: 'Agent Center', href: '/agent-center', sub: 'Local AI & 7 coding CLI providers' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone control & QA Canvas' },
   { label: 'Docs', href: '/docs', sub: 'Shortcuts, Theme JSON & dockctl CLI' },
-  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.1 release notes' },
+  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.2 release notes' },
   { label: 'Privacy', href: '/privacy', sub: '100% local-first architecture' },
 ] as const;
 
@@ -161,21 +161,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.6.1',
-  edition: 'v0.6.1 Pure Omarchy',
+  version: '0.6.2',
+  edition: 'v0.6.2 Omarchy Suite',
   exe: {
-    label: 'VELIQ v0.6.1 for Windows (NSIS Setup)',
-    filename: 'veliq_0.6.1_x64-setup.exe',
-    size: '11.18 MB',
-    url: '/downloads/veliq_0.6.1_x64-setup.exe',
-    sha256: 'fdc308f1690aaeda1a320f704fca86cc86cf3d1d2785837c8e866d662221b78f',
+    label: 'VELIQ v0.6.2 for Windows (NSIS Setup)',
+    filename: 'veliq_0.6.2_x64-setup.exe',
+    size: '11.31 MB',
+    url: '/downloads/veliq_0.6.2_x64-setup.exe',
+    sha256: 'ff739b252813a06dcefc0d5d50536dc9bc271a1c0d194eae74615e76082656d3',
   },
   msi: {
-    label: 'VELIQ v0.6.1 for Windows (MSI Installer)',
-    filename: 'veliq_0.6.1_x64_en-US.msi',
-    size: '11.32 MB',
-    url: '/downloads/veliq_0.6.1_x64_en-US.msi',
-    sha256: '79698bf86891973f4a2898724a32a972d7d82ef94e2b0d6157c024878dab8147',
+    label: 'VELIQ v0.6.2 for Windows (MSI Installer)',
+    filename: 'veliq_0.6.2_x64_en-US.msi',
+    size: '11.44 MB',
+    url: '/downloads/veliq_0.6.2_x64_en-US.msi',
+    sha256: '2ce99415c164be1bcc96c14e59144e70e2d4b40364bf655557a3f26873079ec2',
   },
   updaterRepo:
     'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',

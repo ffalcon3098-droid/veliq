@@ -12,8 +12,8 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFOEXW,
 };
 use windows::Win32::System::Power::{
-    GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
-    ES_SYSTEM_REQUIRED, SYSTEM_POWER_STATUS,
+    GetPwrCapabilities, GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS,
+    ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -52,6 +52,7 @@ pub struct PowerStatusSnapshot {
     pub night_light_enabled: bool,
     pub night_light_kelvin: u32,
     pub charge_guard_80: bool,
+    pub hibernate_enabled: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -349,6 +350,52 @@ fn apply_gamma_to_all_monitors(enabled: bool, kelvin: u32) -> Result<(), String>
     Ok(())
 }
 
+fn detect_hibernate_enabled() -> bool {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    if unsafe { GetPwrCapabilities(&mut caps).as_bool() } {
+        return caps.HiberFilePresent.as_bool();
+    }
+    false
+}
+
+pub fn set_hibernate_enabled(enabled: bool) -> Result<PowerStatusSnapshot, String> {
+    let arg = if enabled { "on" } else { "off" };
+    let out = Command::new("powercfg.exe")
+        .args(["/hibernate", arg])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let ok = out.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    if !ok {
+        // Requires elevation on standard user accounts — request clean UAC prompt
+        let ps = format!(
+            "Start-Process -FilePath 'powercfg.exe' -ArgumentList '/hibernate','{}' -Verb RunAs -WindowStyle Hidden -Wait",
+            arg
+        );
+        let elev = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("Failed to request UAC for powercfg /hibernate: {e}"))?;
+        if !elev.success() {
+            return Err("UAC prompt was cancelled or hibernate toggle failed.".to_string());
+        }
+    }
+    Ok(get_power_status())
+}
+
+pub fn trigger_hibernate_now() -> Result<(), String> {
+    let status = Command::new("shutdown.exe")
+        .arg("/h")
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Failed to run shutdown /h: {e}"))?;
+    if !status.success() {
+        return Err("Hibernation is disabled or unsupported on this system.".to_string());
+    }
+    Ok(())
+}
+
 pub fn get_power_status() -> PowerStatusSnapshot {
     let (has_battery, percent, is_charging, ac_online, remaining_minutes) = read_basic_battery();
     spawn_wmi_battery_probe_if_stale(has_battery);
@@ -415,6 +462,7 @@ pub fn get_power_status() -> PowerStatusSnapshot {
         night_light_enabled: guard.night_light_enabled,
         night_light_kelvin: guard.night_light_kelvin,
         charge_guard_80: guard.charge_guard_80,
+        hibernate_enabled: detect_hibernate_enabled(),
     }
 }
 

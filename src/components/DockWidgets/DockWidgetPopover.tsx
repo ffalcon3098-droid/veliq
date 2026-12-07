@@ -63,6 +63,8 @@ import { IosControlCenter } from "./IosControlCenter";
 import { DownloadsStackPopover } from "./DownloadsStackPopover";
 import { SystemMonitorPopover } from "./SystemMonitorPopover";
 import { PowerBatteryPopover } from "./PowerBatteryPopover";
+import { MonitorsPopover } from "./MonitorsPopover";
+import { AudioMixerPopover } from "./AudioMixerPopover";
 import { ClipboardHistoryPopover } from "./ClipboardHistoryPopover";
 import { WorkspacesPopover } from "./WorkspacesPopover";
 import { PicoPopover } from "./PicoPopover";
@@ -303,6 +305,8 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     hub: "Vibe Widget Hub",
     controls: "Control Center",
     power: isTr ? "Güç ve Batarya" : "Power & Battery",
+    monitors: isTr ? "Ekranlar" : "Displays",
+    audio: isTr ? "Ses Mikseri" : "Audio Mixer",
     clipboard: isTr ? "Pano Geçmişi" : "Clipboard History",
     downloads: isTr ? "Hızlı Klasörler" : "Quick Folders",
     workspaces: isTr ? "Çalışma Alanları" : "Workspaces",
@@ -342,6 +346,8 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         activePopover !== "downloads" &&
         activePopover !== "workspaces" &&
         activePopover !== "system" &&
+        activePopover !== "monitors" &&
+        activePopover !== "audio" &&
         activePopover !== "power" &&
         activePopover !== "clipboard" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
@@ -1040,6 +1046,14 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
       {activePopover === "power" && (
         <PowerBatteryPopover onClose={onClose} />
+      )}
+
+      {activePopover === "monitors" && (
+        <MonitorsPopover onClose={onClose} />
+      )}
+
+      {activePopover === "audio" && (
+        <AudioMixerPopover onClose={onClose} />
       )}
 
       {activePopover === "clipboard" && (

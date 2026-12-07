@@ -5883,3 +5883,235 @@ pub fn emit_sway_osd(
 pub fn get_last_sway_osd() -> Option<serde_json::Value> {
     crate::dock::controller::get_last_sway_osd()
 }
+
+#[tauri::command]
+pub async fn list_display_monitors(
+) -> Result<Vec<crate::widgets::displays::DisplayMonitorInfo>, String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::displays::list_display_monitors)
+        .await
+        .map_err(|e| format!("Display probe failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn apply_display_mode(
+    device_name: String,
+    width: u32,
+    height: u32,
+    refresh_hz: u32,
+    orientation_deg: u32,
+    app: AppHandle,
+) -> Result<crate::widgets::displays::DisplayMonitorInfo, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = crate::widgets::displays::apply_display_mode(
+            &device_name,
+            width,
+            height,
+            refresh_hz,
+            orientation_deg,
+        )?;
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "DISPLAY",
+            format!("{}×{} @ {}Hz", res.width, res.height, res.refresh_hz),
+            None,
+        );
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Apply display mode task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn set_display_topology(mode: String, app: AppHandle) -> Result<(), String> {
+    crate::widgets::displays::set_display_topology(&mode)?;
+    let label = match mode.as_str() {
+        "internal" => "PC Screen Only",
+        "clone" => "Duplicate",
+        "extend" => "Extend",
+        "external" => "Second Screen Only",
+        _ => &mode,
+    };
+    crate::dock::controller::show_sway_osd(&app, "DISPLAY", label, None);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_hibernate_enabled(
+    enabled: bool,
+    app: AppHandle,
+) -> Result<crate::widgets::power::PowerStatusSnapshot, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = crate::widgets::power::set_hibernate_enabled(enabled)?;
+        use tauri::Emitter;
+        let _ = app_clone.emit("dock://power-updated", &snap);
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "HIBERNATE",
+            if snap.hibernate_enabled { "Enabled" } else { "Disabled" },
+            None,
+        );
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| format!("Hibernate toggle failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn hibernate_now() -> Result<(), String> {
+    crate::widgets::power::trigger_hibernate_now()
+}
+
+#[tauri::command]
+pub fn open_screensaver_window(app: AppHandle) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    if let Some(existing) = app.get_webview_window("veliq-screensaver") {
+        let _ = existing.show();
+        let _ = existing.set_fullscreen(true);
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let url = WebviewUrl::App("index.html?panel=screensaver".into());
+    let win = WebviewWindowBuilder::new(&app, "veliq-screensaver", url)
+        .title("Screensaver")
+        .decorations(false)
+        .transparent(false)
+        .always_on_top(true)
+        .fullscreen(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build()
+        .map_err(|e| format!("Failed to open screensaver window: {e}"))?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_ai_cli_tools() -> Result<Vec<crate::widgets::ai_cli::AiCliTool>, String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::ai_cli::list_ai_cli_tools)
+        .await
+        .map_err(|e| format!("AI CLI probe failed: {e}"))
+}
+
+#[tauri::command]
+pub fn install_ai_cli_tool(id: String) -> Result<String, String> {
+    crate::widgets::ai_cli::install_ai_cli_tool(&id)
+}
+
+#[tauri::command]
+pub async fn launch_ai_dev_layout(
+    project_path: String,
+    editor: String,
+    agent_id: String,
+    swarm_panes: u8,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let msg = crate::widgets::ai_cli::launch_ai_dev_layout(
+            &project_path,
+            &editor,
+            &agent_id,
+            swarm_panes,
+        )?;
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            if swarm_panes > 1 {
+                format!("SWARM ×{}", swarm_panes.clamp(1, 4))
+            } else {
+                "DEV LAYOUT".to_string()
+            },
+            format!("{} + {}", editor.to_uppercase(), agent_id.to_uppercase()),
+            None,
+        );
+        // Trigger a gentle BSP refresh once launched windows appear
+        let auto_tiling = state_arc
+            .settings
+            .read()
+            .map(|s| s.auto_tiling)
+            .unwrap_or(false);
+        if auto_tiling {
+            let st = Arc::clone(&state_arc);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(950));
+                if let Ok(guard) = st.tracker.lock() {
+                    if let Some(t) = guard.as_ref() {
+                        t.trigger_refresh();
+                    }
+                }
+            });
+        }
+        Ok(msg)
+    })
+    .await
+    .map_err(|e| format!("Dev layout launch failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn capture_fullscreen_screenshot(
+    app: AppHandle,
+) -> Result<crate::widgets::capture::CaptureResult, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = crate::widgets::capture::capture_fullscreen_screenshot()?;
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "SCREENSHOT",
+            format!("{}×{} · Copied & Saved", res.width, res.height),
+            None,
+        );
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Screenshot task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ocr_clipboard_image(
+    app: AppHandle,
+) -> Result<crate::widgets::capture::OcrResult, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = crate::widgets::capture::ocr_clipboard_image()?;
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "OCR COPIED",
+            format!("{} lines · {} chars", res.line_count, res.char_count),
+            None,
+        );
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("OCR task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn toggle_screen_recording(
+    app: AppHandle,
+) -> Result<crate::widgets::capture::RecordingStatus, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = crate::widgets::capture::toggle_screen_recording()?;
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            if st.recording { "REC ●" } else { "REC SAVED" },
+            if st.recording {
+                "Recording desktop MP4...".to_string()
+            } else {
+                format!("Saved ({}s)", st.elapsed_secs)
+            },
+            None,
+        );
+        Ok(st)
+    })
+    .await
+    .map_err(|e| format!("Screen recording task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn get_screen_recording_status() -> crate::widgets::capture::RecordingStatus {
+    crate::widgets::capture::get_screen_recording_status()
+}

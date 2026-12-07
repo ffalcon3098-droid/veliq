@@ -482,13 +482,19 @@
 /* Self-contained Workspaces, System Monitor & Power panels (zero double boxes) */
 .widget-popover[data-popover="workspaces"],
 .widget-popover[data-popover="system"],
+.widget-popover[data-popover="monitors"],
+.widget-popover[data-popover="audio"],
 .widget-popover[data-popover="power"],
 .widget-popover[data-popover="clipboard"] {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
   padding: 0 !important;
+  width: 100% !important;
   height: 100% !important;
+  max-height: none !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
   overflow: hidden !important;
 }
 

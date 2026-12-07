@@ -35,6 +35,11 @@ const SwayOsdWindow = React.lazy(() =>
     default: m.SwayOsdWindow,
   }))
 );
+const ScreensaverWindow = React.lazy(() =>
+  import("./components/VeliqOS/ScreensaverWindow").then((m) => ({
+    default: m.ScreensaverWindow,
+  }))
+);
 
 export function App() {
   const panelParam = new URLSearchParams(window.location.search).get("panel");
@@ -49,6 +54,8 @@ export function App() {
         <VeliqFilesStandalone />
       ) : panelParam === "sway-osd" ? (
         <SwayOsdWindow />
+      ) : panelParam === "screensaver" ? (
+        <ScreensaverWindow />
       ) : panelParam === "agent-center" ? (
         <AgentCenterWindow />
       ) : panelParam === "1" ? (

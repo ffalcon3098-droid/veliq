@@ -1723,6 +1723,19 @@ pub fn run() {
             commands::launch_web_app,
             commands::emit_sway_osd,
             commands::get_last_sway_osd,
+            commands::list_display_monitors,
+            commands::apply_display_mode,
+            commands::set_display_topology,
+            commands::set_hibernate_enabled,
+            commands::hibernate_now,
+            commands::open_screensaver_window,
+            commands::list_ai_cli_tools,
+            commands::install_ai_cli_tool,
+            commands::launch_ai_dev_layout,
+            commands::capture_fullscreen_screenshot,
+            commands::ocr_clipboard_image,
+            commands::toggle_screen_recording,
+            commands::get_screen_recording_status,
             commands::list_dock_plugins,
             commands::create_sample_plugin,
             commands::delete_dock_plugin,
@@ -1903,6 +1916,7 @@ pub fn run() {
                     }
                     dock::controller::close_sway_osd(app_handle);
                     widgets::power::cleanup_power_on_exit();
+                    widgets::capture::cleanup_recording_on_exit();
                     windows::tiler::restore_all_on_exit();
                     cleanup_main_runtime();
                 }
@@ -1970,6 +1984,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                     }
                 }
                 widgets::power::cleanup_power_on_exit();
+                widgets::capture::cleanup_recording_on_exit();
                 cleanup_main_runtime();
                 app.exit(0);
             }

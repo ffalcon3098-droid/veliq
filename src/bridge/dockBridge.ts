@@ -1890,4 +1890,94 @@ export const dockBridge = {
       handler(event.payload)
     );
   },
+
+  listDisplayMonitors(): Promise<import("../types/dock").DisplayMonitorInfo[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").DisplayMonitorInfo[]>("list_display_monitors");
+  },
+
+  applyDisplayMode(
+    deviceName: string,
+    width: number,
+    height: number,
+    refreshHz: number,
+    orientationDeg: number
+  ): Promise<import("../types/dock").DisplayMonitorInfo> {
+    return invoke<import("../types/dock").DisplayMonitorInfo>("apply_display_mode", {
+      deviceName,
+      width,
+      height,
+      refreshHz,
+      orientationDeg,
+    });
+  },
+
+  setDisplayTopology(
+    mode: "internal" | "clone" | "extend" | "external"
+  ): Promise<void> {
+    return invoke<void>("set_display_topology", { mode });
+  },
+
+  setHibernateEnabled(enabled: boolean): Promise<PowerStatusSnapshot> {
+    return invoke<PowerStatusSnapshot>("set_hibernate_enabled", { enabled });
+  },
+
+  hibernateNow(): Promise<void> {
+    return invoke<void>("hibernate_now");
+  },
+
+  openScreensaverWindow(): Promise<void> {
+    return invoke<void>("open_screensaver_window");
+  },
+
+  listAiCliTools(): Promise<import("../types/dock").AiCliTool[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").AiCliTool[]>("list_ai_cli_tools");
+  },
+
+  installAiCliTool(id: string): Promise<string> {
+    return invoke<string>("install_ai_cli_tool", { id });
+  },
+
+  launchAiDevLayout(
+    projectPath: string,
+    editor: "code" | "cursor" | "none",
+    agentId: string,
+    swarmPanes: number
+  ): Promise<string> {
+    return invoke<string>("launch_ai_dev_layout", {
+      projectPath,
+      editor,
+      agentId,
+      swarmPanes,
+    });
+  },
+
+  captureFullscreenScreenshot(): Promise<import("../types/dock").CaptureResult> {
+    return invoke<import("../types/dock").CaptureResult>("capture_fullscreen_screenshot");
+  },
+
+  ocrClipboardImage(): Promise<import("../types/dock").OcrResult> {
+    return invoke<import("../types/dock").OcrResult>("ocr_clipboard_image");
+  },
+
+  toggleScreenRecording(): Promise<import("../types/dock").RecordingStatus> {
+    return invoke<import("../types/dock").RecordingStatus>("toggle_screen_recording");
+  },
+
+  getScreenRecordingStatus(): Promise<import("../types/dock").RecordingStatus> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        recording: false,
+        ffmpegAvailable: false,
+        outputPath: null,
+        elapsedSecs: 0,
+      });
+    }
+    return invoke<import("../types/dock").RecordingStatus>("get_screen_recording_status");
+  },
 };

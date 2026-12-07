@@ -8,30 +8,37 @@ import {
   Cpu,
   Download,
   Globe,
+  HardDrive,
   Layers,
   LayoutGrid,
   ListTodo,
   Lock,
+  Monitor,
   Moon,
   Palette,
   Plus,
   Power,
   RotateCcw,
+  ScanText,
   Settings,
   Sliders,
   Sparkles,
   Terminal,
   Trash2,
+  Video,
+  Volume2,
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import type {
   ActivePopover,
+  AiCliTool,
   CommunityThemeManifest,
   DevStackTool,
   DockSettings,
   InstalledAppEntry,
   PowerStatusSnapshot,
   QuickControlsState,
+  RecordingStatus,
   WebAppEntry,
 } from "../../types/dock";
 import { evalQuickMath } from "../../utils/quickMath";
@@ -57,6 +64,7 @@ type MenuPage =
   | "gap"
   | "window"
   | "setup"
+  | "ai"
   | "install"
   | "capture"
   | "system";
@@ -92,8 +100,10 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
   const [webApps, setWebApps] = useState<WebAppEntry[]>([]);
   const [themes, setThemes] = useState<CommunityThemeManifest[]>([]);
   const [devStack, setDevStack] = useState<DevStackTool[]>([]);
+  const [aiTools, setAiTools] = useState<AiCliTool[]>([]);
   const [quickCtrl, setQuickCtrl] = useState<QuickControlsState | null>(null);
   const [powerState, setPowerState] = useState<PowerStatusSnapshot | null>(null);
+  const [recState, setRecState] = useState<RecordingStatus | null>(null);
   const [newWebName, setNewWebName] = useState("");
   const [newWebUrl, setNewWebUrl] = useState("https://");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -106,14 +116,19 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
     dockBridge.listWebApps().then(setWebApps).catch(() => {});
     dockBridge.listCommunityThemes().then(setThemes).catch(() => {});
     dockBridge.listDevStackTools().then(setDevStack).catch(() => {});
+    dockBridge.listAiCliTools().then(setAiTools).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (page === "setup") {
+    if (page === "setup" || page === "system") {
       dockBridge.getQuickControlsState().then(setQuickCtrl).catch(() => {});
       dockBridge.getPowerStatus().then(setPowerState).catch(() => {});
     } else if (page === "install") {
       dockBridge.listDevStackTools().then(setDevStack).catch(() => {});
+    } else if (page === "ai") {
+      dockBridge.listAiCliTools().then(setAiTools).catch(() => {});
+    } else if (page === "capture") {
+      dockBridge.getScreenRecordingStatus().then(setRecState).catch(() => {});
     }
   }, [page]);
 
@@ -285,6 +300,97 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
+          id: "cmd:audio",
+          label: isTr ? "Ses Mikseri (Uygulama Bazlı · Wiremix)" : "Audio Mixer (Per-App Volume · Mic)",
+          keys: "audio mixer volume mic wiremix ses",
+          tag: "AUDIO",
+          run: () => {
+            onOpenPopover?.("audio");
+          },
+        },
+        {
+          id: "cmd:ocr",
+          label: isTr ? "Panodaki Görselden Metin Oku (Offline WinRT OCR)" : "Extract Text from Clipboard Image (Offline OCR)",
+          keys: "ocr text extract copy scan screenshot metin oku",
+          tag: "OCR",
+          run: async () => {
+            const res = await dockBridge.ocrClipboardImage();
+            setStatus(
+              isTr
+                ? `OCR kopyalandı (${res.lineCount} satır, ${res.charCount} karakter)`
+                : `OCR copied (${res.lineCount} lines, ${res.charCount} chars)`
+            );
+          },
+        },
+        {
+          id: "cmd:screenshot-full",
+          label: isTr ? "Tam Ekran Görüntüsü (Kaydet + Panoya Kopyala)" : "Instant Fullscreen Screenshot (Save + Copy)",
+          keys: "screenshot capture snap ekran goruntusu",
+          tag: "SNAP",
+          run: async () => {
+            await dockBridge.captureFullscreenScreenshot();
+            onClose();
+          },
+        },
+        {
+          id: "cmd:record",
+          label: isTr ? "Ekran Kaydı Başlat / Durdur (MP4)" : "Toggle Screen Recording (MP4)",
+          keys: "record screen video mp4 ffmpeg kayit",
+          tag: "REC",
+          run: async () => {
+            const st = await dockBridge.toggleScreenRecording();
+            setRecState(st);
+            setStatus(
+              st.recording
+                ? isTr
+                  ? "Ekran kaydı başladı (MP4)..."
+                  : "Screen recording started (MP4)..."
+                : isTr
+                  ? `Kayıt kaydedildi: ${st.outputPath ?? ""}`
+                  : `Saved recording: ${st.outputPath ?? ""}`
+            );
+          },
+        },
+        {
+          id: "cmd:monitors",
+          label: isTr ? "Ekranlar & Yenileme Hızı (Displays)" : "Displays & Monitors (Res · Hz · Rotate)",
+          keys: "monitors display screen resolution hz refresh rotate mirror extend ekran",
+          tag: "DISPLAY",
+          run: () => {
+            onOpenPopover?.("monitors");
+          },
+        },
+        {
+          id: "cmd:screensaver",
+          label: isTr ? "Ekran Koruyucu Başlat (Screensaver)" : "Start Minimal Screensaver",
+          keys: "screensaver idle lock clock ascii ekran koruyucu",
+          tag: "SYS",
+          run: async () => {
+            await dockBridge.openScreensaverWindow();
+            onClose();
+          },
+        },
+        {
+          id: "cmd:hibernate",
+          label: isTr ? "Hazırda Beklet (Hibernate)" : "Hibernate PC",
+          keys: "hibernate sleep power disk uyku",
+          tag: "POWER",
+          run: async () => {
+            await dockBridge.hibernateNow();
+            onClose();
+          },
+        },
+        {
+          id: "cmd:tdl-claude",
+          label: "AI Dev Layout: VS Code + Claude Code (TDL)",
+          keys: "tdl ai dev layout claude swarm code",
+          tag: "AI",
+          run: async () => {
+            await dockBridge.launchAiDevLayout("", "code", "claude", 1);
+            onClose();
+          },
+        },
+        {
           id: "cmd:agents",
           label: "AI Agent Center",
           keys: "agent center pico claude cursor codex ai",
@@ -422,9 +528,17 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           action: () => pushPage("window"),
         },
         {
+          id: "ai",
+          label: isTr ? "AI Ajanları & Dev Layout" : "AI Agents & Dev Layouts",
+          meta: "Claude · Codex · Gemini · OpenCode · TDL · Swarm",
+          hasSubmenu: true,
+          icon: <Bot size={13} />,
+          action: () => pushPage("ai"),
+        },
+        {
           id: "setup",
           label: isTr ? "Sistem & Donanım" : "Setup",
-          meta: isTr ? "Ses · Wi-Fi · Bluetooth · Gece Işığı · Caffeine" : "Audio · Wi-Fi · Bluetooth · Night Light · Caffeine",
+          meta: isTr ? "Ekranlar · Güç Planı · Ses · Wi-Fi · Bluetooth · Gece Işığı" : "Displays · Power Plan · Audio · Wi-Fi · Bluetooth · Night Light",
           hasSubmenu: true,
           icon: <Sliders size={13} />,
           action: () => pushPage("setup"),
@@ -673,8 +787,127 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
       ];
+    } else if (page === "ai") {
+      rawList = [
+        {
+          id: "ai-center",
+          label: "AI Agent Center",
+          meta: isTr ? "Canlı ajan oturumları, onaylar ve sohbet" : "Live agent sessions, approvals & Pico AI",
+          tag: "PANEL",
+          icon: <Bot size={13} />,
+          action: async () => {
+            await dockBridge.toggleAgentCenter(true);
+            onClose();
+          },
+        },
+        {
+          id: "tdl-code-claude",
+          label: "Dev Layout: VS Code + Claude Code",
+          meta: isTr ? "Editör + Terminal ajanını yan yana başlat (TDL)" : "Launch Editor + Claude terminal side-by-side (TDL)",
+          tag: "TDL",
+          icon: <Sparkles size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "code", "claude", 1);
+            onClose();
+          },
+        },
+        {
+          id: "tdl-cursor-claude",
+          label: "Dev Layout: Cursor + Claude Code",
+          meta: isTr ? "Cursor + Claude terminalini yan yana başlat" : "Launch Cursor + Claude terminal side-by-side",
+          tag: "TDL",
+          icon: <Sparkles size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "cursor", "claude", 1);
+            onClose();
+          },
+        },
+        {
+          id: "tdl-code-codex",
+          label: "Dev Layout: VS Code + Codex CLI",
+          meta: isTr ? "Editör + OpenAI Codex ajanını başlat" : "Launch Editor + OpenAI Codex CLI",
+          tag: "TDL",
+          icon: <Terminal size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "code", "codex", 1);
+            onClose();
+          },
+        },
+        {
+          id: "tdl-code-gemini",
+          label: "Dev Layout: VS Code + Gemini CLI",
+          meta: isTr ? "Editör + Gemini CLI ajanını başlat" : "Launch Editor + Gemini CLI",
+          tag: "TDL",
+          icon: <Terminal size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "code", "gemini", 1);
+            onClose();
+          },
+        },
+        {
+          id: "tsl-swarm-2",
+          label: isTr ? "Agent Swarm ×2 (Bölünmüş Terminal)" : "Agent Swarm ×2 (Split Terminal)",
+          meta: isTr ? "Windows Terminal içinde 2 yan yana ajan paneli (TSL)" : "2 side-by-side agent panes in Windows Terminal (TSL)",
+          tag: "SWARM",
+          icon: <LayoutGrid size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "none", "claude", 2);
+            onClose();
+          },
+        },
+        {
+          id: "tsl-swarm-4",
+          label: isTr ? "Agent Swarm ×4 (2×2 Terminal Izgarası)" : "Agent Swarm ×4 (2×2 Terminal Grid)",
+          meta: isTr ? "2 ajan + 2 shell paneli 2×2 ızgarada aç (TSL)" : "2 agent panes + 2 shell panes in a 2×2 grid (TSL)",
+          tag: "SWARM",
+          icon: <LayoutGrid size={13} />,
+          action: async () => {
+            await dockBridge.launchAiDevLayout("", "none", "claude", 4);
+            onClose();
+          },
+        },
+        ...aiTools.map((tool) => ({
+          id: `aicli:${tool.id}`,
+          label: tool.installed
+            ? `${tool.name} (${isTr ? "Terminalde Başlat" : "Launch"})`
+            : `${isTr ? "Kur" : "Install"}: ${tool.name}`,
+          meta: tool.installed ? tool.description : tool.installHint,
+          tag: tool.installed ? "READY" : "INSTALL",
+          icon: <Download size={13} />,
+          action: async () => {
+            if (tool.installed) {
+              await dockBridge.launchAiDevLayout("", "none", tool.id, 1);
+              onClose();
+            } else {
+              const msg = await dockBridge.installAiCliTool(tool.id);
+              setStatus(msg);
+            }
+          },
+        })),
+      ];
     } else if (page === "setup") {
       rawList = [
+        {
+          id: "open-monitors",
+          label: isTr ? "Ekranlar (Çözünürlük · Hz · Döndür · Yansıt)" : "Displays & Monitors (Res · Hz · Rotate · Extend)",
+          tag: "PANEL",
+          icon: <Monitor size={13} />,
+          action: () => onOpenPopover?.("monitors"),
+        },
+        {
+          id: "open-audio-mixer",
+          label: isTr ? "Ses Mikseri (Uygulama Bazlı Ses & Mikrofon)" : "Audio Mixer (Per-App Streams & Mic)",
+          tag: "MIXER",
+          icon: <Volume2 size={13} />,
+          action: () => onOpenPopover?.("audio"),
+        },
+        {
+          id: "open-power",
+          label: isTr ? "Güç Planı & Batarya" : "Power Plan & Battery",
+          tag: powerState ? powerState.powerProfile.toUpperCase() : "POWER",
+          icon: <Power size={13} />,
+          action: () => onOpenPopover?.("power"),
+        },
         {
           id: "vol-up",
           label: isTr ? "Ses +10%" : "Volume +10%",
@@ -844,12 +1077,69 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
         },
         {
           id: "snip",
-          label: isTr ? "Ekran Görüntüsü (Bölge)" : "Region Screenshot",
+          label: isTr ? "Ekran Görüntüsü (Bölge Seç)" : "Region Screenshot (Snip)",
           meta: "ms-screenclip:",
           icon: <Camera size={13} />,
           action: async () => {
             await dockBridge.triggerScreenSnip();
             onClose();
+          },
+        },
+        {
+          id: "full-shot",
+          label: isTr ? "Tam Ekran Görüntüsü (Anında Kaydet + Kopyala)" : "Fullscreen Screenshot (Instant Save + Copy)",
+          meta: "Pictures\\VeliqCaptures",
+          tag: "PNG",
+          icon: <Camera size={13} />,
+          action: async () => {
+            await dockBridge.captureFullscreenScreenshot();
+            onClose();
+          },
+        },
+        {
+          id: "ocr-clip",
+          label: isTr ? "Panodaki Görselden Metin Çek (Lokal OCR)" : "Extract Text from Clipboard Image (Offline OCR)",
+          meta: isTr ? "Windows WinRT OCR · İnternetsiz, sonucu panoya kopyalar" : "Windows WinRT OCR · 100% offline, copies text to clipboard",
+          tag: "OCR",
+          icon: <ScanText size={13} />,
+          action: async () => {
+            const res = await dockBridge.ocrClipboardImage();
+            setStatus(
+              isTr
+                ? `OCR kopyalandı: "${res.text.slice(0, 64)}${res.text.length > 64 ? "…" : ""}"`
+                : `OCR copied: "${res.text.slice(0, 64)}${res.text.length > 64 ? "…" : ""}"`
+            );
+          },
+        },
+        {
+          id: "screen-rec",
+          label: recState?.recording
+            ? isTr
+              ? `Ekran Kaydını Durdur (${recState.elapsedSecs}s)`
+              : `Stop Screen Recording (${recState.elapsedSecs}s)`
+            : isTr
+              ? "Ekran Kaydı Başlat (MP4)"
+              : "Start Screen Recording (MP4)",
+          meta: recState?.recording
+            ? recState.outputPath ?? "Videos\\VeliqCaptures"
+            : recState && !recState.ffmpegAvailable
+              ? "FFmpeg required (winget install Gyan.FFmpeg)"
+              : "Videos\\VeliqCaptures · 30fps H.264",
+          tag: recState?.recording ? "REC ●" : "MP4",
+          danger: Boolean(recState?.recording),
+          icon: <Video size={13} />,
+          action: async () => {
+            const st = await dockBridge.toggleScreenRecording();
+            setRecState(st);
+            setStatus(
+              st.recording
+                ? isTr
+                  ? "Ekran kaydı başladı..."
+                  : "Screen recording started..."
+                : isTr
+                  ? `Kaydedildi: ${st.outputPath ?? ""}`
+                  : `Saved: ${st.outputPath ?? ""}`
+            );
           },
         },
         {
@@ -875,6 +1165,16 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
+          id: "screensaver",
+          label: isTr ? "Ekran Koruyucu (Screensaver)" : "Start Minimal Screensaver",
+          meta: isTr ? "Tema renginde tam ekran saat & ASCII dalga" : "Theme-colored fullscreen clock & ASCII wave",
+          icon: <Sparkles size={13} />,
+          action: async () => {
+            await dockBridge.openScreensaverWindow();
+            onClose();
+          },
+        },
+        {
           id: "lock",
           label: isTr ? "Ekranı Kilitle" : "Lock Screen",
           icon: <Lock size={13} />,
@@ -890,6 +1190,41 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           action: async () => {
             await dockBridge.runPowerAction("sleep");
             onClose();
+          },
+        },
+        {
+          id: "hibernate",
+          label: isTr ? "Hazırda Beklet (Hibernate)" : "Hibernate PC",
+          tag: powerState?.hibernateEnabled ? "READY" : "OFF",
+          icon: <HardDrive size={13} />,
+          action: async () => {
+            await dockBridge.hibernateNow();
+            onClose();
+          },
+        },
+        {
+          id: "hibernate-toggle",
+          label: powerState?.hibernateEnabled
+            ? isTr
+              ? "Hazırda Bekletmeyi Devre Dışı Bırak (UAC)"
+              : "Disable Hibernation File (UAC)"
+            : isTr
+              ? "Hazırda Bekletmeyi Etkinleştir (UAC)"
+              : "Enable Hibernation (UAC)",
+          meta: "powercfg /hibernate on|off",
+          icon: <HardDrive size={13} />,
+          action: async () => {
+            const next = await dockBridge.setHibernateEnabled(!powerState?.hibernateEnabled);
+            setPowerState(next);
+            setStatus(
+              next.hibernateEnabled
+                ? isTr
+                  ? "Hazırda bekletme etkinleştirildi."
+                  : "Hibernation enabled."
+                : isTr
+                  ? "Hazırda bekletme devre dışı bırakıldı."
+                  : "Hibernation disabled."
+            );
           },
         },
         {
@@ -936,7 +1271,7 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
       );
     }
     return rawList;
-  }, [page, query, mathResult, apps, webApps, themes, devStack, quickCtrl, powerState, settings, isTr]);
+  }, [page, query, mathResult, apps, webApps, themes, devStack, aiTools, quickCtrl, powerState, recState, settings, isTr]);
 
   const executeRow = (row: MenuRow) => {
     if (row.danger && confirmId !== row.id) {

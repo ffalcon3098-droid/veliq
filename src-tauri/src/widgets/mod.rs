@@ -1,8 +1,11 @@
+pub mod ai_cli;
 pub mod audio_mixer;
+pub mod capture;
 pub mod clipboard;
 pub mod clips;
 pub mod connectivity;
 pub mod debloat;
+pub mod displays;
 pub mod docker;
 pub mod eyedropper;
 pub mod files;

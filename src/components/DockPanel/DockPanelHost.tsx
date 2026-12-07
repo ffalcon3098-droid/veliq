@@ -170,7 +170,7 @@ export const DockPanelHost: React.FC = () => {
 
   return (
     <div
-      className={`panel-host-viewport${isFromTopbar ? " is-from-topbar" : ""}${activePopover === "calendar" ? " is-tray" : ""}${settingsOpen || panelState.kind === "command-palette" || panelState.kind === "cheat-sheet" || panelState.kind === "os-launcher" || panelState.kind === "veliq-files" ? " is-studio" : ""}${previewApp ? " is-preview" : ""}${isTooltip ? " is-tooltip" : ""}`}
+      className={`panel-host-viewport${isFromTopbar ? " is-from-topbar" : ""}${activePopover === "calendar" || activePopover === "system" || activePopover === "monitors" || activePopover === "audio" ? " is-tray" : ""}${settingsOpen || panelState.kind === "command-palette" || panelState.kind === "cheat-sheet" || panelState.kind === "os-launcher" || panelState.kind === "veliq-files" ? " is-studio" : ""}${previewApp ? " is-preview" : ""}${isTooltip ? " is-tooltip" : ""}`}
       data-studio-surface="nocturne"
       data-dock-theme={settings.theme}
     >

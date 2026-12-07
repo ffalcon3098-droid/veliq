@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.6.1',
+    version: 'v0.6.2',
     tag: 'LATEST · LIVE',
     latest: true,
+    title: 'Omarchy Hardware & AI Suite: Native Displays Panel, 2-Tab Task Manager, Redesigned Files & Start Menu, AI CLI/Swarm Layouts, Offline WinRT OCR, MP4 Recorder, Per-App Audio Mixer & Minimal Screensaver',
+    summary:
+      'Rebuilt the core desktop surfaces and added full Omarchy-grade Windows hardware modules: (1) Full-height 2-tab Task Manager (Processes + Performance live area charts, 60-process searchable table, fixed 368px popover clamp, selected-process End Task bar); (2) Redesigned File Explorer with unified titlebar tabs, click-to-edit Ctrl+L path bar, collapsible Inspector, and full right-click context menu; (3) Full-width Start Menu removing duplicate sidebars with segmented Apps/Themes/Desktop tabs and live calculator; (4) Native Win32 Displays Panel (resolution, 60–240Hz refresh pills, 0–270° rotation with CDS_TEST safety, PC Only/Duplicate/Extend/2nd Only topology); (5) Power & Sleep Pro with native Hibernation toggle/trigger and a theme-colored fullscreen Minimal ASCII Screensaver; (6) AI Agents & Dev Layouts (1-click install/launch for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Ollama + TDL/TSL Editor + multi-pane Terminal Swarm launcher); (7) Capture Suite (instant GDI fullscreen PNG save+copy, 100% offline Windows WinRT OCR from clipboard images, and clean FFmpeg MP4 screen recorder) plus Desktop Per-App CoreAudio Mixer.',
+  },
+  {
+    version: 'v0.6.1',
+    tag: 'PURE OMARCHY',
+    latest: false,
     title: 'Pure Omarchy Escape: 3-Cluster 30px Waybar, Walker Keyboard Menu, Floating SwayOSD, Sharp 0px Corners, Borderless Web Apps & Hardened Audit Fixes',
     summary:
       'Shipped 1-click Pure Omarchy Mode combining auto-BSP tiling, 30px edge-to-edge 3-cluster Waybar (with active window title & scroll volume), hidden bottom dock, sharp 0px Win11 DWM window corners (DWMWCP_DONOTROUND), themed DWM borders/captions/text, and global sharp matte UI across every popover and window. Added a dedicated click-through floating SwayOSD pill, keyboard-first hierarchical Omarchy Menu (Apps, Borderless --app=URL Web Apps, Style, Window, Setup, Dev Stack, Tools, System) with 2-step destructive confirmation, Monocle focus (Win+Alt+Z), live Master split resize (Win+Alt+[ / ]), and directional pane swap (Win+Alt+Shift+Arrows). Hardened the entire engine via a full Win32 & React audit: crash-safe workspace_recovery.json + panic hook, AltGr-safe & VS Code-safe dynamic Win+Alt hotkeys, per-HWND DWM syscall caching, fullscreen game protection, non-destructive Chromium Preferences restore, and 33/33 unit tests passing.',

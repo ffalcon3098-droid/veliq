@@ -5,10 +5,12 @@ import {
   Coffee,
   Flame,
   Gauge,
+  HardDrive,
   Leaf,
   Moon,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   X,
   Zap,
 } from "lucide-react";
@@ -207,6 +209,35 @@ export const PowerBatteryPopover: React.FC<PowerBatteryPopoverProps> = ({
       const next = await dockBridge.setChargeGuard(nextEnabled);
       setSnap(next);
       setErrorMsg(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleHibernateToggle = async () => {
+    const nextEnabled = !snap?.hibernateEnabled;
+    try {
+      const next = await dockBridge.setHibernateEnabled(nextEnabled);
+      setSnap(next);
+      setErrorMsg(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleHibernateNow = async () => {
+    try {
+      await dockBridge.hibernateNow();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleScreensaver = async () => {
+    try {
+      await dockBridge.openScreensaverWindow();
+      onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -463,6 +494,63 @@ export const PowerBatteryPopover: React.FC<PowerBatteryPopoverProps> = ({
               <span>3800K</span>
               <span>6500K</span>
             </div>
+          </div>
+        </section>
+
+        <section className="pwr-card">
+          <div className="pwr-toggle-head">
+            <div className="pwr-toggle-title">
+              <HardDrive size={13} />
+              <div>
+                <strong>{isTr ? "Hazırda Beklet (Hibernate)" : "System Hibernation"}</strong>
+                <small>
+                  {snap?.hibernateEnabled
+                    ? isTr
+                      ? "Etkin · Oturum diske kaydedilir"
+                      : "Enabled · Saves session to disk"
+                    : isTr
+                      ? "Devre Dışı (UAC ile aç)"
+                      : "Disabled (enable via UAC)"}
+                </small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`pwr-switch ${snap?.hibernateEnabled ? "is-on" : ""}`}
+              onClick={() => void handleHibernateToggle()}
+              aria-label="Toggle Hibernation"
+              aria-pressed={Boolean(snap?.hibernateEnabled)}
+            />
+          </div>
+          <div className="pwr-chip-row" style={{ marginTop: 6 }}>
+            <button
+              type="button"
+              className="pwr-chip"
+              onClick={() => {
+                void dockBridge.runPowerAction("sleep").catch(() => {});
+                onClose();
+              }}
+            >
+              <Moon size={11} />
+              <span>{isTr ? "Uyku" : "Sleep"}</span>
+            </button>
+            <button
+              type="button"
+              className="pwr-chip"
+              disabled={!snap?.hibernateEnabled}
+              onClick={() => void handleHibernateNow()}
+            >
+              <HardDrive size={11} />
+              <span>{isTr ? "Hazırda Beklet" : "Hibernate"}</span>
+            </button>
+            <button
+              type="button"
+              className="pwr-chip"
+              onClick={() => void handleScreensaver()}
+            >
+              <Sparkles size={11} />
+              <span>{isTr ? "Ekran Koruyucu" : "Screensaver"}</span>
+            </button>
           </div>
         </section>
 

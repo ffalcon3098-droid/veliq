@@ -734,6 +734,8 @@ export type ActivePopover =
   | "hub"
   | "controls"
   | "power"
+  | "monitors"
+  | "audio"
   | "clipboard"
   | "downloads"
   | "workspaces"
@@ -1003,6 +1005,7 @@ export interface PowerStatusSnapshot {
   nightLightEnabled: boolean;
   nightLightKelvin: number;
   chargeGuard80: boolean;
+  hibernateEnabled?: boolean;
 }
 
 export interface ClipboardEntry {
@@ -1172,4 +1175,53 @@ export interface WindhawkEngineStatus {
   notifStylerInstalled: boolean;
   lastRegPath: string | null;
   exportDir: string;
+}
+
+export interface DisplayModeOption {
+  width: number;
+  height: number;
+  refreshRates: number[];
+}
+
+export interface DisplayMonitorInfo {
+  deviceName: string;
+  friendlyName: string;
+  adapterName: string;
+  isPrimary: boolean;
+  width: number;
+  height: number;
+  refreshHz: number;
+  orientationDeg: number;
+  posX: number;
+  posY: number;
+  modes: DisplayModeOption[];
+}
+
+export interface AiCliTool {
+  id: string;
+  name: string;
+  description: string;
+  binary: string;
+  installHint: string;
+  installed: boolean;
+}
+
+export interface CaptureResult {
+  path: string;
+  width: number;
+  height: number;
+  copiedToClipboard: boolean;
+}
+
+export interface OcrResult {
+  text: string;
+  charCount: number;
+  lineCount: number;
+}
+
+export interface RecordingStatus {
+  recording: boolean;
+  ffmpegAvailable: boolean;
+  outputPath: string | null;
+  elapsedSecs: number;
 }
