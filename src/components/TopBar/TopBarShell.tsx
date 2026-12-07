@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { dockBridge } from "../../bridge/dockBridge";
 import { useDockState } from "../../hooks/useDockState";
-import type { PowerStatusSnapshot } from "../../types/dock";
+import type { OsdNotice, PowerStatusSnapshot, WorkspaceSnapshot } from "../../types/dock";
 import "./topbar.css";
 
 function formatClock(now: Date): { time: string; date: string } {
@@ -88,6 +88,7 @@ export const TopBarShell: React.FC = () => {
     pauseResumeVibe,
     extendVibeMinutes,
     openDockMenu,
+    updateSettings,
     syncContentWidth,
     initialized,
   } = useDockState("topbar");
@@ -97,10 +98,20 @@ export const TopBarShell: React.FC = () => {
   const lastWheelSwitchRef = useRef<number>(0);
   const [now, setNow] = useState(() => new Date());
   const [islandToast, setIslandToast] = useState<string | null>(null);
+  const [osdNotice, setOsdNotice] = useState<OsdNotice | null>(null);
+  const [wsSnap, setWsSnap] = useState<WorkspaceSnapshot>({
+    active: 1,
+    counts: [0, 0, 0, 0, 0],
+    autoTiling: false,
+    gapPx: 10,
+    activeBorder: true,
+    floatingCount: 0,
+  });
   const [powerStatus, setPowerStatus] = useState<PowerStatusSnapshot | null>(null);
   const prevDoneCountRef = useRef<number>(agentSnapshot.analytics.doneCount);
   const chargeGuardAlertedRef = useRef<boolean>(false);
   const toastTimerRef = useRef<number | null>(null);
+  const osdTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
     setIslandToast(msg);
@@ -176,6 +187,45 @@ export const TopBarShell: React.FC = () => {
       showToast(statusMessage.trim());
     }
   }, [statusMessage]);
+
+  useEffect(() => {
+    let alive = true;
+    dockBridge
+      .getWorkspaceSnapshot()
+      .then((snap) => {
+        if (alive) setWsSnap(snap);
+      })
+      .catch(() => {});
+    let unWs: (() => void) | null = null;
+    let unOsd: (() => void) | null = null;
+    dockBridge
+      .onWorkspacesUpdated((snap) => {
+        if (alive) setWsSnap(snap);
+      })
+      .then((fn) => {
+        if (!alive) fn();
+        else unWs = fn;
+      })
+      .catch(() => {});
+    dockBridge
+      .onOsdNotice((notice) => {
+        if (!alive) return;
+        setOsdNotice(notice);
+        if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+        osdTimerRef.current = window.setTimeout(() => setOsdNotice(null), 1800);
+      })
+      .then((fn) => {
+        if (!alive) fn();
+        else unOsd = fn;
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unWs?.();
+      unOsd?.();
+      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -274,7 +324,7 @@ export const TopBarShell: React.FC = () => {
     <div
       className={`topbar-viewport ${isLight ? "is-light" : "is-dark"}${
         settings.veliqOsMode ? " is-omarchy-waybar" : ""
-      }`}
+      }${settings.veliqOsMode && settings.minimalBarMode ? " is-minimal-waybar" : ""}`}
       data-dock-theme={settings.theme}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -379,31 +429,95 @@ export const TopBarShell: React.FC = () => {
                 <FolderOpen size={12} />
               </button>
 
-              <button
-                type="button"
-                className={`topbar-item topbar-ws-btn ${
-                  activePopover === "workspaces" ? "is-open" : ""
-                }`}
-                onClick={() =>
-                  setActivePopover(
-                    activePopover === "workspaces" ? null : "workspaces"
-                  )
-                }
-                onWheel={(e) => {
-                  const nowMs = Date.now();
-                  if (nowMs - lastWheelSwitchRef.current < 260) return;
-                  lastWheelSwitchRef.current = nowMs;
-                  void dockBridge
-                    .switchVirtualDesktop(e.deltaY > 0 ? "next" : "prev")
-                    .catch(() => {});
-                }}
-                title="Workspaces (Scroll to switch virtual desktops)"
-              >
-                <Layers size={12} />
-                {workLayout?.name && (
-                  <span className="topbar-ws-name">{workLayout.name}</span>
-                )}
-              </button>
+              {settings.veliqOsMode ? (
+                <>
+                  <div
+                    className="topbar-ws-strip"
+                    role="tablist"
+                    aria-label="Workspaces"
+                    onWheel={(e) => {
+                      const nowMs = Date.now();
+                      if (nowMs - lastWheelSwitchRef.current < 240) return;
+                      lastWheelSwitchRef.current = nowMs;
+                      const delta = e.deltaY > 0 ? 1 : -1;
+                      const nextWs = ((wsSnap.active - 1 + delta + 5) % 5) + 1;
+                      void dockBridge.switchTilerWorkspace(nextWs).catch(() => {});
+                    }}
+                  >
+                    {[1, 2, 3, 4, 5].map((n) => {
+                      const count = wsSnap.counts[n - 1] ?? 0;
+                      const isActive = wsSnap.active === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          className={`topbar-ws-pill ${isActive ? "is-active" : ""}${
+                            count > 0 ? " has-windows" : ""
+                          }`}
+                          onClick={() => void dockBridge.switchTilerWorkspace(n).catch(() => {})}
+                          title={`Workspace ${n} (${count} windows · Ctrl+Alt+${n})`}
+                        >
+                          <span>{n}</span>
+                          {count > 0 && !isActive && <i className="topbar-ws-dot" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`topbar-item topbar-bsp-pill ${
+                      settings.autoTiling ? "is-on" : ""
+                    }`}
+                    onClick={() =>
+                      void updateSettings({
+                        ...settings,
+                        autoTiling: !settings.autoTiling,
+                      })
+                    }
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void dockBridge.retileNow().catch(() => {});
+                    }}
+                    title={
+                      settings.autoTiling
+                        ? "BSP Auto-Tiling ON (Click to disable · Right-click to retile · Ctrl+Alt+T)"
+                        : "Floating Mode (Click to enable BSP Auto-Tiling · Ctrl+Alt+T)"
+                    }
+                  >
+                    <span className="topbar-mono">{settings.autoTiling ? "BSP" : "FLT"}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={`topbar-item topbar-ws-btn ${
+                    activePopover === "workspaces" ? "is-open" : ""
+                  }`}
+                  onClick={() =>
+                    setActivePopover(
+                      activePopover === "workspaces" ? null : "workspaces"
+                    )
+                  }
+                  onWheel={(e) => {
+                    const nowMs = Date.now();
+                    if (nowMs - lastWheelSwitchRef.current < 260) return;
+                    lastWheelSwitchRef.current = nowMs;
+                    void dockBridge
+                      .switchVirtualDesktop(e.deltaY > 0 ? "next" : "prev")
+                      .catch(() => {});
+                  }}
+                  title="Workspaces (Scroll to switch virtual desktops)"
+                >
+                  <Layers size={12} />
+                  {workLayout?.name && (
+                    <span className="topbar-ws-name">{workLayout.name}</span>
+                  )}
+                </button>
+              )}
 
               {showAgents && (
                 <button
@@ -503,9 +617,14 @@ export const TopBarShell: React.FC = () => {
 
             <span className="topbar-sep" aria-hidden="true" />
 
-            {/* CENTER SLOT: Clock or Active Vibe Focus */}
+            {/* CENTER SLOT: SwayOSD Pill, Active Vibe Focus, or Clock */}
             <div className="topbar-section topbar-center">
-              {vibeActive ? (
+              {osdNotice ? (
+                <div className="topbar-osd-pill" role="status">
+                  <strong>{osdNotice.label}</strong>
+                  {osdNotice.detail && <span>{osdNotice.detail}</span>}
+                </div>
+              ) : vibeActive ? (
                 <div className="topbar-vibe-inline">
                   <button
                     type="button"

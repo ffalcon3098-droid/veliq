@@ -200,16 +200,55 @@ impl AppState {
         }
     }
 
-    fn persist_and_broadcast_settings(
+    pub(crate) fn persist_and_broadcast_settings(
         self: &Arc<Self>,
         app: &AppHandle,
         sanitized: DockSettings,
         pinned_changed: bool,
     ) -> Result<DockSettings, String> {
+        let (prev_tiling, prev_gap, prev_border, prev_theme) = {
+            let guard = self.settings.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                guard.auto_tiling,
+                guard.tiling_gap_px,
+                guard.active_window_border,
+                guard.active_community_theme.clone(),
+            )
+        };
         save_settings(&self.app_data_dir, &sanitized)?;
         {
             let mut guard = self.settings.write().unwrap_or_else(|poisoned| poisoned.into_inner());
             *guard = sanitized.clone();
+        }
+        crate::windows::tiler::configure(
+            sanitized.auto_tiling,
+            sanitized.tiling_gap_px,
+            sanitized.active_window_border,
+        );
+        if sanitized.active_community_theme != prev_theme {
+            if let Some(ref tid) = sanitized.active_community_theme {
+                crate::integrations::theme_sync::apply_border_palette_for_preset(
+                    tid,
+                    &self.app_data_dir,
+                );
+            }
+        }
+        if sanitized.auto_tiling
+            && (sanitized.auto_tiling != prev_tiling
+                || sanitized.tiling_gap_px != prev_gap
+                || sanitized.active_window_border != prev_border)
+        {
+            let (wins, active) = {
+                let reg = self.registry.read().unwrap_or_else(|p| p.into_inner());
+                (reg.windows.clone(), reg.active_hwnd)
+            };
+            let ws_snap = crate::windows::tiler::reconcile_windows(&wins, active, true);
+            use tauri::Emitter;
+            let _ = app.emit("veliq://workspaces-updated", &ws_snap);
+        } else if sanitized.auto_tiling != prev_tiling || sanitized.active_window_border != prev_border {
+            let ws_snap = crate::windows::tiler::snapshot();
+            use tauri::Emitter;
+            let _ = app.emit("veliq://workspaces-updated", &ws_snap);
         }
         self.sync_dock_window(app);
         emit_settings_updated(app, &sanitized);
@@ -5160,6 +5199,8 @@ pub async fn activate_veliq_os_mode(
         terminal: true,
         editors: true,
         windhawk_bridge: updated.sync_windhawk_bridge,
+        browser: updated.sync_browser_theme,
+        starship: updated.sync_starship_prompt,
     };
 
     let preset_clone = chosen.clone();
@@ -5193,6 +5234,7 @@ pub async fn restore_windows_mode(
 ) -> Result<DockSettings, String> {
     let dir_clone = state.app_data_dir.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::windows::tiler::restore_all_on_exit();
         let _ = crate::integrations::theme_sync::restore_global_themes(&dir_clone);
         let _ = crate::widgets::debloat::restore_all_debloat_defaults(&dir_clone);
     })
@@ -5205,6 +5247,10 @@ pub async fn restore_windows_mode(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.veliq_os_mode = false;
         guard.show_desktop_hud = false;
+        guard.auto_tiling = false;
+        guard.minimal_bar_mode = false;
+        guard.hide_bottom_dock = false;
+        guard.active_window_border = false;
         guard.mode = "standard".to_string();
         guard.intercept_win_key = false;
         guard.intercept_win_e = false;
@@ -5212,6 +5258,8 @@ pub async fn restore_windows_mode(
         guard.theme = "dark-glass".to_string();
         guard.clone()
     };
+
+    crate::windows::tiler::configure(false, updated.tiling_gap_px, false);
 
     let _ = crate::settings::save_settings(&state.app_data_dir, &updated);
     crate::windows::shell_hooks::set_shell_intercept_flags(
@@ -5372,4 +5420,233 @@ pub fn apply_windhawk_live_theme(
         "Applied live Windhawk XAML theme for '{}' (Explorer + Start + Notification Center).",
         preset_id
     ))
+}
+
+#[tauri::command]
+pub fn get_workspace_snapshot() -> crate::windows::tiler::WorkspaceSnapshot {
+    crate::windows::tiler::snapshot()
+}
+
+#[tauri::command]
+pub async fn switch_tiler_workspace(
+    workspace: u8,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let wins = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            reg.windows.clone()
+        };
+        let snap = crate::windows::tiler::switch_workspace(workspace, &wins);
+        if let Ok(guard) = state_arc.tracker.lock() {
+            if let Some(t) = guard.as_ref() {
+                t.trigger_refresh();
+            }
+        }
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        let _ = app_clone.emit(
+            "veliq://osd",
+            serde_json::json!({
+                "label": format!("WS {}", snap.active),
+                "detail": format!("{} window(s)", snap.counts[(snap.active.saturating_sub(1)) as usize])
+            }),
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Switch workspace failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn move_active_to_workspace(
+    workspace: u8,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (active, wins) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.active_hwnd, reg.windows.clone())
+        };
+        let snap = if let Some(ah) = active {
+            let s = crate::windows::tiler::move_window_to_workspace(ah, workspace);
+            crate::windows::tiler::reconcile_windows(&wins, None, true);
+            s
+        } else {
+            crate::windows::tiler::snapshot()
+        };
+        if let Ok(guard) = state_arc.tracker.lock() {
+            if let Some(t) = guard.as_ref() {
+                t.trigger_refresh();
+            }
+        }
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        let _ = app_clone.emit(
+            "veliq://osd",
+            serde_json::json!({
+                "label": format!("-> WS {}", workspace.clamp(1, 5)),
+                "detail": "Moved window"
+            }),
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Move window to workspace failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn retile_now(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let snap = crate::windows::tiler::reconcile_windows(&wins, active, true);
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        snap
+    })
+    .await
+    .map_err(|e| format!("Retile failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn toggle_active_float(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let (is_float, snap) = if let Some(ah) = active {
+            crate::windows::tiler::toggle_float_window(ah, &wins)
+        } else {
+            (false, crate::windows::tiler::snapshot())
+        };
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        let _ = app_clone.emit(
+            "veliq://osd",
+            serde_json::json!({
+                "label": if is_float { "FLOAT" } else { "TILED" },
+                "detail": "Window mode"
+            }),
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Toggle float failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn swap_active_master(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let snap = if let Some(ah) = active {
+            crate::windows::tiler::swap_with_master(ah, &wins)
+        } else {
+            crate::windows::tiler::snapshot()
+        };
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        let _ = app_clone.emit(
+            "veliq://osd",
+            serde_json::json!({ "label": "MASTER", "detail": "Swapped primary pane" }),
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Swap master failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn list_dev_stack_tools() -> Vec<crate::integrations::dotfiles::DevStackTool> {
+    tauri::async_runtime::spawn_blocking(crate::integrations::dotfiles::list_dev_stack_tools)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn install_dev_stack_tool(tool_id: String) -> Result<String, String> {
+    crate::integrations::dotfiles::install_dev_stack_tool(&tool_id)
+}
+
+#[tauri::command]
+pub fn export_dotfiles_json(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    let settings = state
+        .settings
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    crate::integrations::dotfiles::export_dotfiles_json(&state.app_data_dir, &settings)
+}
+
+#[tauri::command]
+pub async fn import_dotfiles_json(
+    raw_json: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(DockSettings, usize), String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = state_arc
+            .settings
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let (next, installed_themes) = crate::integrations::dotfiles::import_dotfiles_json(
+            &state_arc.app_data_dir,
+            &raw_json,
+            &current,
+        )?;
+        let saved = state_arc.persist_and_broadcast_settings(&app_clone, next, false)?;
+        if installed_themes > 0 {
+            use tauri::Emitter;
+            let _ = app_clone.emit("veliq://themes-changed", "dotfiles-import");
+        }
+        if let Some(ref tid) = saved.active_community_theme {
+            let opts = crate::integrations::theme_sync::GlobalThemeSyncOptions {
+                windows_accent: saved.sync_windows_accent,
+                wallpaper: saved.sync_wallpaper_theme,
+                terminal: saved.sync_terminal_theme,
+                editors: saved.sync_editor_theme,
+                windhawk_bridge: saved.sync_windhawk_bridge,
+                browser: saved.sync_browser_theme,
+                starship: saved.sync_starship_prompt,
+            };
+            let _ = crate::integrations::theme_sync::sync_global_themes(
+                tid,
+                &opts,
+                &state_arc.app_data_dir,
+            );
+        }
+        Ok((saved, installed_themes))
+    })
+    .await
+    .map_err(|e| format!("Import dotfiles failed: {e}"))?
 }

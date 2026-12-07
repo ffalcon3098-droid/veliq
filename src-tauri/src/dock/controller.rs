@@ -590,7 +590,11 @@ impl MainThreadDockRuntime {
 
         if let Ok(hwnd) = window.hwnd() {
             if input.settings.veliq_os_mode {
-                let reserve_px = (44.0 * scale).round() as i32;
+                let reserve_px = if input.settings.minimal_bar_mode {
+                    (32.0 * scale).round() as i32
+                } else {
+                    (44.0 * scale).round() as i32
+                };
                 self.taskbar
                     .ensure_appbar_reserved(hwnd.0 as isize, monitor, reserve_px, "top");
             } else {
@@ -698,6 +702,21 @@ impl MainThreadDockRuntime {
         } else {
             false
         };
+
+        if input.settings.hide_bottom_dock {
+            self.hide_after.remove(label);
+            self.faded_out_labels.remove(label);
+            if let Ok(raw) = window.hwnd() {
+                self.taskbar.unregister_appbar_hwnd(raw.0 as isize);
+                unsafe {
+                    let _ = ShowWindow(HWND(raw.0 as *mut _), SW_HIDE);
+                }
+            }
+            if window.is_visible().unwrap_or(false) {
+                let _ = window.hide();
+            }
+            return;
+        }
 
         let auto_hidden = self.evaluate_auto_hide(input, monitor, label, panel_open);
         self.auto_hidden_by_label.insert(label.to_string(), auto_hidden);
@@ -2247,6 +2266,11 @@ fn topbar_phys_geometry(
     scale: f64,
 ) -> (i32, i32, u32, u32) {
     if input.settings.veliq_os_mode {
+        if input.settings.minimal_bar_mode {
+            let phys_w = monitor.width.max(320) as u32;
+            let phys_h = (30.0 * scale).round() as u32;
+            return (monitor.x, monitor.y, phys_w, phys_h);
+        }
         let margin_x = (6.0 * scale).round() as i32;
         let top_margin = (4.0 * scale).round() as i32;
         let phys_w = (monitor.width - margin_x * 2).max(320) as u32;

@@ -30,6 +30,7 @@ import type {
   AppGroup,
   CommunityThemeManifest,
   DebloatSnapshot,
+  DevStackTool,
   DockPosition,
   DockSettings as DockSettingsType,
   GlobalThemeStatus,
@@ -166,6 +167,19 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
   const [windhawk, setWindhawk] = useState<WindhawkEngineStatus | null>(null);
   const [windhawkBusy, setWindhawkBusy] = useState(false);
   const [windhawkMsg, setWindhawkMsg] = useState<string | null>(null);
+  const [devStack, setDevStack] = useState<DevStackTool[]>([]);
+  const [devStackBusy, setDevStackBusy] = useState(false);
+  const [devStackMsg, setDevStackMsg] = useState<string | null>(null);
+  const [dotfilesDraft, setDotfilesDraft] = useState("");
+  const [dotfilesImportOpen, setDotfilesImportOpen] = useState(false);
+  const [dotfilesMsg, setDotfilesMsg] = useState<string | null>(null);
+
+  const refreshDevStack = () => {
+    dockBridge
+      .listDevStackTools()
+      .then(setDevStack)
+      .catch(() => {});
+  };
 
   const refreshGlobalThemeStatus = () => {
     dockBridge
@@ -202,6 +216,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
     } else if (tab === "os") {
       refreshDebloatStatus();
       refreshWindhawkStatus();
+      refreshDevStack();
     }
   }, [tab]);
 
@@ -215,13 +230,17 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
       terminal: Boolean(targetSettings.syncTerminalTheme),
       editors: Boolean(targetSettings.syncEditorTheme),
       windhawkBridge: Boolean(targetSettings.syncWindhawkBridge),
+      browser: Boolean(targetSettings.syncBrowserTheme),
+      starship: Boolean(targetSettings.syncStarshipPrompt),
     };
     if (
       !opts.windowsAccent &&
       !opts.wallpaper &&
       !opts.terminal &&
       !opts.editors &&
-      !opts.windhawkBridge
+      !opts.windhawkBridge &&
+      !opts.browser &&
+      !opts.starship
     ) {
       return;
     }
@@ -254,6 +273,8 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
         terminal: fullSync && targetSettings.syncTerminalTheme !== false,
         editors: fullSync && targetSettings.syncEditorTheme !== false,
         windhawkBridge: fullSync && Boolean(targetSettings.syncWindhawkBridge),
+        browser: fullSync && Boolean(targetSettings.syncBrowserTheme),
+        starship: fullSync && Boolean(targetSettings.syncStarshipPrompt),
       })
       .then((rep) => {
         setThemeSyncMsg(rep.message);
@@ -1079,6 +1100,26 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     onChange={(v) => updateField("syncWindhawkBridge", v)}
                   />
                   <SwitchRow
+                    title={isTr ? "Tarayıcı Teması (Chrome · Brave · Edge)" : "Browser Theme (Chrome · Brave · Edge)"}
+                    subtitle={
+                      isTr
+                        ? "Chromium tarayıcı çerçeve rengini aktif temayla senkronlar (.veliq.bak yedekli)"
+                        : "Syncs Chromium browser frame accent with active theme (backed up to .veliq.bak)"
+                    }
+                    checked={Boolean(settings.syncBrowserTheme)}
+                    onChange={(v) => updateField("syncBrowserTheme", v)}
+                  />
+                  <SwitchRow
+                    title={isTr ? "Starship Terminal Prompt (~/.config/starship.toml)" : "Starship Prompt (~/.config/starship.toml)"}
+                    subtitle={
+                      isTr
+                        ? "Aktif temanın renkleriyle temiz tek satır Starship prompt profili üretir"
+                        : "Generates a clean single-line Starship prompt matched to the active palette"
+                    }
+                    checked={Boolean(settings.syncStarshipPrompt)}
+                    onChange={(v) => updateField("syncStarshipPrompt", v)}
+                  />
+                  <SwitchRow
                     title={
                       isTr
                         ? "Tema değiştirince otomatik senkronla"
@@ -1118,7 +1159,9 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                             !settings.syncWallpaperTheme &&
                             !settings.syncTerminalTheme &&
                             !settings.syncEditorTheme &&
-                            !settings.syncWindhawkBridge)
+                            !settings.syncWindhawkBridge &&
+                            !settings.syncBrowserTheme &&
+                            !settings.syncStarshipPrompt)
                         }
                         onClick={() => {
                           const activePreset =
@@ -1325,6 +1368,87 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     }
                     checked={Boolean(settings.interceptWinE)}
                     onChange={(v) => updateField("interceptWinE", v)}
+                  />
+                </div>
+              </section>
+
+              <section className="q-set-group">
+                <span className="q-set-group-title">
+                  {isTr
+                    ? "Pencere Yönetimi, Waybar & Saf Tiling"
+                    : "Window Tiling, Waybar & Pure Desktop"}
+                </span>
+                <div className="q-set-card">
+                  <SwitchRow
+                    title={isTr ? "Otomatik BSP Pencere Döşeme" : "Auto-BSP Window Tiling"}
+                    subtitle={
+                      isTr
+                        ? "Yeni açılan/kapanan pencereleri otomatik olarak eşit aralıklı bölünmüş ızgaraya yerleştirir (Ctrl+Alt+T)"
+                        : "Automatically arranges open/closed windows into a dwindle BSP grid (Ctrl+Alt+T)"
+                    }
+                    checked={Boolean(settings.autoTiling)}
+                    onChange={(v) => updateField("autoTiling", v)}
+                  />
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>
+                        {isTr ? "Pencere Boşluğu (Gap)" : "Tiling Gap"} ({settings.tilingGapPx ?? 10}px)
+                      </strong>
+                      <small>
+                        {isTr
+                          ? "Döşenmiş pencereler ve ekran kenarları arasındaki piksel boşluğu"
+                          : "Pixel gap between tiled panes and screen edges"}
+                      </small>
+                    </div>
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={24}
+                        step={2}
+                        value={settings.tilingGapPx ?? 10}
+                        onChange={(e) => updateField("tilingGapPx", Number(e.target.value))}
+                        style={{ width: 96 }}
+                      />
+                      <button
+                        type="button"
+                        className="q-set-btn"
+                        onClick={() => void dockBridge.retileNow().catch(() => {})}
+                      >
+                        <RefreshCw size={12} />
+                        <span>{isTr ? "Şimdi Döşe" : "Retile"}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <SwitchRow
+                    title={isTr ? "Aktif Pencere Çerçevesi (Win11 DWM)" : "Active Window Border (Win11 DWM)"}
+                    subtitle={
+                      isTr
+                        ? "Odaklı pencereye sıfır gecikmeli tema renginde 2px kenarlık çizer (çıkışta sıfırlanır)"
+                        : "Draws a zero-lag themed border around the focused window via Win11 DWM"
+                    }
+                    checked={settings.activeWindowBorder !== false}
+                    onChange={(v) => updateField("activeWindowBorder", v)}
+                  />
+                  <SwitchRow
+                    title={isTr ? "Minimal 30px Kenardan Kenara Üst Bar" : "Minimal 30px Edge-to-Edge Bar"}
+                    subtitle={
+                      isTr
+                        ? "Sıfır kenar boşluklu, monospace odaklı ince Waybar stili"
+                        : "Razor-thin edge-to-edge monochrome Waybar layout with zero outer gap"
+                    }
+                    checked={Boolean(settings.minimalBarMode)}
+                    onChange={(v) => updateField("minimalBarMode", v)}
+                  />
+                  <SwitchRow
+                    title={isTr ? "Alt Dock'u Gizle (Saf Tiling Ekranı)" : "Hide Bottom Dock (Pure Tiling Canvas)"}
+                    subtitle={
+                      isTr
+                        ? "Alt dock'u tamamen gizler ve ekranın %100'ünü döşenen pencerelere verir"
+                        : "Hides bottom dock & frees 100% vertical space for tiled windows"
+                    }
+                    checked={Boolean(settings.hideBottomDock)}
+                    onChange={(v) => updateField("hideBottomDock", v)}
                   />
                 </div>
               </section>
@@ -1545,10 +1669,250 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">
+                      <strong>{isTr ? "Çalışma Alanı Değiştir (1–5)" : "Switch Workspace (1–5)"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + 1..5</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Pencereyi Çalışma Alanına Taşı" : "Move Window to Workspace"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + Shift + 1..5</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Otomatik BSP Döşemeyi Aç/Kapat" : "Toggle Auto-BSP Tiling"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + T</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Aktif Pencereyi Yüzdür / Döşe" : "Toggle Window Floating"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + F</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Ana Pencereyle Yer Değiştir (Master)" : "Swap with Master Pane"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + S</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Yönlü Odak Geçişi" : "Directional Window Focus"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Alt + Shift + ←↑↓→</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Hızlı Terminal / Aktif Pencereyi Kapat" : "Launch Terminal / Close Window"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + Enter / Q</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
                       <strong>{isTr ? "Sonraki Monitöre Taşı" : "Move to Next Monitor"}</strong>
                     </div>
                     <span className="q-set-kbd">Ctrl + Alt + M</span>
                   </div>
+                </div>
+              </section>
+
+              <section className="q-set-group">
+                <span className="q-set-group-title">
+                  {isTr
+                    ? "Geliştirici Araç Seti (Dev Stack · winget)"
+                    : "Curated Dev Stack (winget)"}
+                </span>
+                <div className="q-set-card">
+                  <div className="q-os-meta-bar">
+                    <div className="q-set-row-copy">
+                      <strong>
+                        {isTr
+                          ? `${devStack.filter((t) => t.installed).length} / ${devStack.length} araç kurulu`
+                          : `${devStack.filter((t) => t.installed).length} / ${devStack.length} tools installed`}
+                      </strong>
+                      <small>
+                        {devStackMsg ||
+                          (isTr
+                            ? "Starship, btop4win, Lazygit, Fastfetch, Ripgrep, fzf, Zoxide ve Neovim — tek tıkla winget kurulumu"
+                            : "Starship, btop4win, Lazygit, Fastfetch, Ripgrep, fzf, Zoxide & Neovim via official winget")}
+                      </small>
+                    </div>
+                    <div style={{ display: "inline-flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="q-set-btn is-primary"
+                        disabled={devStackBusy || devStack.every((t) => t.installed)}
+                        onClick={async () => {
+                          setDevStackBusy(true);
+                          try {
+                            const msg = await dockBridge.installDevStackTool("all");
+                            setDevStackMsg(msg);
+                          } catch (err) {
+                            setDevStackMsg(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setDevStackBusy(false);
+                          }
+                        }}
+                      >
+                        <span>{isTr ? "Eksikleri Kur" : "Install Missing"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="q-set-btn"
+                        onClick={() => refreshDevStack()}
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  {devStack.map((tool) => (
+                    <div key={tool.id} className="q-set-row">
+                      <div className="q-set-row-copy">
+                        <strong>
+                          {tool.name}{" "}
+                          <span style={{ opacity: 0.52, fontWeight: 500, fontSize: 11 }}>
+                            · {tool.category}
+                          </span>
+                        </strong>
+                        <small>{tool.description}</small>
+                      </div>
+                      {tool.installed ? (
+                        <span
+                          className="q-set-kbd"
+                          style={{ color: "#34d399", borderColor: "rgba(52,211,153,0.35)" }}
+                        >
+                          ✓ {isTr ? "Kurulu" : "Installed"}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="q-set-btn"
+                          disabled={devStackBusy}
+                          onClick={async () => {
+                            setDevStackBusy(true);
+                            try {
+                              const msg = await dockBridge.installDevStackTool(tool.id);
+                              setDevStackMsg(msg);
+                            } catch (err) {
+                              setDevStackMsg(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setDevStackBusy(false);
+                            }
+                          }}
+                        >
+                          <span>{isTr ? "Kur" : "Install"}</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="q-set-group">
+                <span className="q-set-group-title">
+                  {isTr
+                    ? "Paylaşılabilir Dotfiles (veliq-dotfiles.json)"
+                    : "Shareable Dotfiles (veliq-dotfiles.json)"}
+                </span>
+                <div className="q-set-card">
+                  <div className="q-os-meta-bar">
+                    <div className="q-set-row-copy">
+                      <strong>
+                        {isTr
+                          ? "Tüm Masaüstü Kurulumunu Dışa / İçe Aktar"
+                          : "Export / Import Complete Setup"}
+                      </strong>
+                      <small>
+                        {dotfilesMsg ||
+                          (isTr
+                            ? "Tema, tiling, bar, dock, senkron ayarları ve özel temalarını tek JSON dosyasında paylaş"
+                            : "Bundles active theme, tiling, Waybar, sync options & custom themes into 1 JSON")}
+                      </small>
+                    </div>
+                    <div style={{ display: "inline-flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="q-set-btn is-primary"
+                        onClick={async () => {
+                          try {
+                            const json = await dockBridge.exportDotfilesJson();
+                            await navigator.clipboard.writeText(json);
+                            setDotfilesMsg(
+                              isTr
+                                ? "veliq-dotfiles.json panoya kopyalandı!"
+                                : "Copied veliq-dotfiles.json to clipboard!"
+                            );
+                          } catch (err) {
+                            setDotfilesMsg(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                      >
+                        <span>{isTr ? "JSON Kopyala" : "Copy Export"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="q-set-btn"
+                        onClick={() => setDotfilesImportOpen((v) => !v)}
+                      >
+                        <span>{isTr ? "İçe Aktar" : "Import JSON"}</span>
+                      </button>
+                    </div>
+                  </div>
+                  {dotfilesImportOpen && (
+                    <div style={{ padding: "8px 12px 12px", display: "grid", gap: 8 }}>
+                      <textarea
+                        rows={5}
+                        className="q-set-input"
+                        style={{
+                          width: "100%",
+                          fontFamily: "ui-monospace, monospace",
+                          fontSize: 11,
+                          resize: "vertical",
+                        }}
+                        placeholder='{"schema": "veliq-dotfiles/v1", ...}'
+                        value={dotfilesDraft}
+                        onChange={(e) => setDotfilesDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="q-set-btn"
+                          onClick={() => {
+                            setDotfilesImportOpen(false);
+                            setDotfilesDraft("");
+                          }}
+                        >
+                          <span>{isTr ? "İptal" : "Cancel"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="q-set-btn is-primary"
+                          disabled={!dotfilesDraft.trim()}
+                          onClick={async () => {
+                            try {
+                              const [nextSettings, themesCount] =
+                                await dockBridge.importDotfilesJson(dotfilesDraft);
+                              onUpdate(nextSettings);
+                              refreshCommunityThemes();
+                              setDotfilesImportOpen(false);
+                              setDotfilesDraft("");
+                              setDotfilesMsg(
+                                isTr
+                                  ? `Dotfiles uygulandı (${themesCount} özel tema yüklendi).`
+                                  : `Dotfiles applied (${themesCount} custom theme(s) installed).`
+                              );
+                            } catch (err) {
+                              setDotfilesMsg(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                        >
+                          <span>{isTr ? "Kurulumu Uygula" : "Apply Setup"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </section>
             </>

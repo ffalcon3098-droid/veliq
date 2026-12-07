@@ -1,4 +1,5 @@
 pub mod community_themes;
+pub mod dotfiles;
 pub mod github;
 pub mod local_ai;
 pub mod plugins;

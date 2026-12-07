@@ -611,3 +611,141 @@
 .topbar-metric.is-high b {
   color: #fecaca;
 }
+
+/* Hyprland 1-5 Workspaces, BSP Auto-Tiling Pill, SwayOSD & Minimal 30px Waybar */
+.topbar-ws-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.topbar-ws-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 90ms ease;
+}
+
+.topbar-ws-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.topbar-ws-pill.has-windows {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.topbar-ws-pill.is-active {
+  background: var(--q-accent, #7aa2f7);
+  color: var(--q-accent-ink, #0f111a);
+  font-weight: 700;
+}
+
+.topbar-ws-dot {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--q-accent, #7aa2f7);
+  transform: translateX(-50%);
+}
+
+.topbar-bsp-pill {
+  padding: 0 7px !important;
+  height: 22px;
+  border-radius: 6px !important;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.topbar-bsp-pill.is-on {
+  background: color-mix(in srgb, var(--q-accent, #7aa2f7) 20%, transparent);
+  border-color: color-mix(in srgb, var(--q-accent, #7aa2f7) 58%, transparent);
+  color: var(--q-accent, #7aa2f7);
+}
+
+.topbar-osd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--q-accent, #7aa2f7) 20%, rgba(16, 18, 26, 0.92));
+  border: 1px solid color-mix(in srgb, var(--q-accent, #7aa2f7) 55%, transparent);
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  animation: topbar-osd-pop 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.topbar-osd-pill strong {
+  color: var(--q-accent, #7aa2f7);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.topbar-osd-pill span {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 10.5px;
+}
+
+@keyframes topbar-osd-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Razor-Thin Edge-to-Edge 30px Pure Minimal Waybar Mode */
+.topbar-viewport.is-minimal-waybar .topbar-pill {
+  border-radius: 0 !important;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--q-accent, #7aa2f7) 28%, rgba(255, 255, 255, 0.09));
+  padding: 0 8px;
+  box-shadow: none;
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-ws-strip {
+  border-radius: 4px;
+  padding: 1px;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-ws-pill {
+  height: 18px;
+  min-width: 18px;
+  border-radius: 3px;
+  font-size: 10.5px;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-bsp-pill {
+  height: 19px;
+  border-radius: 4px !important;
+}

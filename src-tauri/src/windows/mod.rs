@@ -7,6 +7,7 @@ pub mod icon_service;
 pub mod monitors;
 pub mod shell_hooks;
 pub mod taskbar;
+pub mod tiler;
 pub mod tracking;
 pub mod wallpaper;
 

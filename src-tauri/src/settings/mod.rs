@@ -321,6 +321,24 @@ pub struct DockSettings {
     pub intercept_win_key: bool,
     #[serde(default)]
     pub intercept_win_e: bool,
+    #[serde(default)]
+    pub auto_tiling: bool,
+    #[serde(default = "default_tiling_gap")]
+    pub tiling_gap_px: u32,
+    #[serde(default = "default_true")]
+    pub active_window_border: bool,
+    #[serde(default)]
+    pub minimal_bar_mode: bool,
+    #[serde(default)]
+    pub hide_bottom_dock: bool,
+    #[serde(default)]
+    pub sync_browser_theme: bool,
+    #[serde(default)]
+    pub sync_starship_prompt: bool,
+}
+
+fn default_tiling_gap() -> u32 {
+    10
 }
 
 fn default_companion_port() -> u16 {
@@ -443,6 +461,13 @@ impl Default for DockSettings {
             veliq_os_mode: true,
             intercept_win_key: false,
             intercept_win_e: false,
+            auto_tiling: false,
+            tiling_gap_px: default_tiling_gap(),
+            active_window_border: true,
+            minimal_bar_mode: false,
+            hide_bottom_dock: false,
+            sync_browser_theme: false,
+            sync_starship_prompt: false,
         }
     }
 }
@@ -452,6 +477,7 @@ impl DockSettings {
         self.icon_size = self.icon_size.clamp(32, 64);
         self.max_width = self.max_width.clamp(360, 1800);
         self.bottom_margin = self.bottom_margin.clamp(0, 80);
+        self.tiling_gap_px = self.tiling_gap_px.clamp(0, 32);
         if !matches!(
             self.theme.as_str(),
             "pixel-arcade"

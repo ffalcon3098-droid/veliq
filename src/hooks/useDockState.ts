@@ -121,6 +121,13 @@ export const DEFAULT_SETTINGS: DockSettings = {
   veliqOsMode: true,
   interceptWinKey: false,
   interceptWinE: false,
+  autoTiling: false,
+  tilingGapPx: 10,
+  activeWindowBorder: true,
+  minimalBarMode: false,
+  hideBottomDock: false,
+  syncBrowserTheme: false,
+  syncStarshipPrompt: false,
 };
 
 const DEFAULT_PANEL: PanelState = {

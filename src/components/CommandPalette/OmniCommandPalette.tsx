@@ -259,6 +259,8 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
                 wallpaper: Boolean(next.syncWallpaperTheme),
                 terminal: Boolean(next.syncTerminalTheme),
                 editors: Boolean(next.syncEditorTheme),
+                browser: Boolean(next.syncBrowserTheme),
+                starship: Boolean(next.syncStarshipPrompt),
               })
               .catch(() => {});
           }
@@ -292,6 +294,8 @@ export const OmniCommandPalette: React.FC<OmniCommandPaletteProps> = ({
             wallpaper: hasAny ? Boolean(settings.syncWallpaperTheme) : false,
             terminal: hasAny ? Boolean(settings.syncTerminalTheme) : true,
             editors: hasAny ? Boolean(settings.syncEditorTheme) : false,
+            browser: hasAny ? Boolean(settings.syncBrowserTheme) : false,
+            starship: hasAny ? Boolean(settings.syncStarshipPrompt) : false,
           });
           setStatusNotice(report.message);
         } catch (err) {

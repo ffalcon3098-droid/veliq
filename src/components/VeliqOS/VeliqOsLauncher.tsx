@@ -209,6 +209,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
           terminal: fullSync && next.syncTerminalTheme !== false,
           editors: fullSync && next.syncEditorTheme !== false,
           windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
+          browser: fullSync && Boolean(next.syncBrowserTheme),
+          starship: fullSync && Boolean(next.syncStarshipPrompt),
         });
         setBusyMsg(
           isTr ? `${ct.name} ve duvar kağıdı güncellendi.` : `${ct.name} & wallpaper applied.`
@@ -235,6 +237,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
           terminal: fullSync && next.syncTerminalTheme !== false,
           editors: fullSync && next.syncEditorTheme !== false,
           windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
+          browser: fullSync && Boolean(next.syncBrowserTheme),
+          starship: fullSync && Boolean(next.syncStarshipPrompt),
         });
       } catch {
         // ignore
@@ -850,6 +854,69 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                   onClick={() =>
                     onUpdateSettings({
                       ...settings,
+                      autoTiling: !settings.autoTiling,
+                    })
+                  }
+                >
+                  <SlidersHorizontal size={15} />
+                  <span>
+                    {settings.autoTiling
+                      ? isTr
+                        ? "BSP Oto-Döşeme: Açık"
+                        : "BSP Auto-Tiling: On"
+                      : isTr
+                        ? "BSP Oto-Döşeme: Kapalı"
+                        : "BSP Auto-Tiling: Off"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      minimalBarMode: !settings.minimalBarMode,
+                    })
+                  }
+                >
+                  <Sparkles size={15} />
+                  <span>
+                    {settings.minimalBarMode
+                      ? isTr
+                        ? "Minimal 30px Bar: Açık"
+                        : "Minimal 30px Bar: On"
+                      : isTr
+                        ? "Minimal 30px Bar: Kapalı"
+                        : "Minimal 30px Bar: Off"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      hideBottomDock: !settings.hideBottomDock,
+                    })
+                  }
+                >
+                  <AppWindow size={15} />
+                  <span>
+                    {settings.hideBottomDock
+                      ? isTr
+                        ? "Alt Dock: Gizli (Saf Tiling)"
+                        : "Bottom Dock: Hidden"
+                      : isTr
+                        ? "Alt Dock: Görünür"
+                        : "Bottom Dock: Visible"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
                       showDesktopHud: !settings.showDesktopHud,
                     })
                   }
@@ -865,13 +932,20 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                         : "Desktop HUD: Off"}
                   </span>
                 </button>
+              </div>
+
+              <div className="vos-quick-strip" style={{ gridTemplateColumns: "1fr" }}>
                 <button
                   type="button"
                   className="vos-quick-tile"
                   onClick={() => onOpenSettings("os")}
                 >
                   <Cpu size={15} />
-                  <span>{isTr ? "Debloat & Kısayol Ayarları" : "Debloat & Tiling Settings"}</span>
+                  <span>
+                    {isTr
+                      ? "Dev Stack, Dotfiles, Debloat & Kısayol Ayarları"
+                      : "Dev Stack, Dotfiles, Debloat & Tiling Settings"}
+                  </span>
                 </button>
               </div>
 

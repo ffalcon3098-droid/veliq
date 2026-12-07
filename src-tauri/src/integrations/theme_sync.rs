@@ -25,6 +25,10 @@ pub struct GlobalThemeSyncOptions {
     pub editors: bool,
     #[serde(default)]
     pub windhawk_bridge: bool,
+    #[serde(default)]
+    pub browser: bool,
+    #[serde(default)]
+    pub starship: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2216,6 +2220,31 @@ pub fn sync_global_themes(
         }
     }
 
+    // Always synchronize live native Win11 DWM active window border palette
+    crate::windows::tiler::set_border_palette(crate::windows::tiler::BorderPalette {
+        active_rgb: parse_hex_rgb(&pal.accent),
+        inactive_rgb: parse_hex_rgb(&pal.border),
+        caption_rgb: parse_hex_rgb(&pal.bg),
+    });
+
+    if opts.browser {
+        let (b_synced, b_errs) = crate::integrations::dotfiles::sync_chromium_browser_themes(pal.dwm_rgb);
+        synced.extend(b_synced);
+        errors.extend(b_errs);
+    }
+
+    if opts.starship {
+        match crate::integrations::dotfiles::sync_starship_prompt_theme(
+            &pal.scheme_name,
+            &pal.accent,
+            &pal.secondary,
+            &pal.fg,
+        ) {
+            Ok(_) => synced.push("Starship Prompt".to_string()),
+            Err(e) => errors.push(format!("Starship: {e}")),
+        }
+    }
+
     if synced.is_empty() && !errors.is_empty() {
         return Err(errors.join(" | "));
     }
@@ -2242,6 +2271,15 @@ pub fn sync_global_themes(
         synced_apps: synced,
         message,
     })
+}
+
+pub fn apply_border_palette_for_preset(preset_id: &str, app_data_dir: &Path) {
+    let pal = resolve_palette(preset_id, app_data_dir);
+    crate::windows::tiler::set_border_palette(crate::windows::tiler::BorderPalette {
+        active_rgb: parse_hex_rgb(&pal.accent),
+        inactive_rgb: parse_hex_rgb(&pal.border),
+        caption_rgb: parse_hex_rgb(&pal.bg),
+    });
 }
 
 pub fn write_windhawk_bundle_for_preset(
@@ -2313,6 +2351,11 @@ pub fn restore_global_themes(app_data_dir: &Path) -> Result<ThemeSyncReport, Str
             let _ = std::fs::remove_file(zed_path.with_extension("json.veliq.bak"));
             restored.push("Zed".to_string());
         }
+    }
+
+    restored.extend(crate::integrations::dotfiles::restore_chromium_browser_themes());
+    if crate::integrations::dotfiles::restore_starship_prompt_theme() {
+        restored.push("Starship Prompt".to_string());
     }
 
     let _ = std::fs::remove_file(app_data_dir.join("theme_sync_state.json"));

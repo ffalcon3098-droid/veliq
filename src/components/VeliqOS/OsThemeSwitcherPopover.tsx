@@ -52,6 +52,8 @@ export const OsThemeSwitcherPopover: React.FC<OsThemeSwitcherPopoverProps> = ({
         terminal: fullSync && next.syncTerminalTheme !== false,
         editors: fullSync && next.syncEditorTheme !== false,
         windhawkBridge: fullSync && Boolean(next.syncWindhawkBridge),
+        browser: fullSync && Boolean(next.syncBrowserTheme),
+        starship: fullSync && Boolean(next.syncStarshipPrompt),
       });
     } catch {
       // ignore

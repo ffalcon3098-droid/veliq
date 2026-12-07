@@ -185,6 +185,37 @@ export interface DockSettings {
   veliqOsMode?: boolean;
   interceptWinKey?: boolean;
   interceptWinE?: boolean;
+  autoTiling?: boolean;
+  tilingGapPx?: number;
+  activeWindowBorder?: boolean;
+  minimalBarMode?: boolean;
+  hideBottomDock?: boolean;
+  syncBrowserTheme?: boolean;
+  syncStarshipPrompt?: boolean;
+}
+
+export interface WorkspaceSnapshot {
+  active: number;
+  counts: number[];
+  autoTiling: boolean;
+  gapPx: number;
+  activeBorder: boolean;
+  floatingCount: number;
+}
+
+export interface DevStackTool {
+  id: string;
+  name: string;
+  wingetId: string;
+  binary: string;
+  category: string;
+  description: string;
+  installed: boolean;
+}
+
+export interface OsdNotice {
+  label: string;
+  detail?: string;
 }
 
 export type WorkspaceKitId = "builder" | "industrial" | "gaming" | "hybrid";

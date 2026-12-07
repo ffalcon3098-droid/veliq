@@ -1514,6 +1514,8 @@ export const dockBridge = {
       terminal: boolean;
       editors: boolean;
       windhawkBridge?: boolean;
+      browser?: boolean;
+      starship?: boolean;
     }
   ): Promise<{ presetId: string; schemeName: string; syncedApps: string[]; message: string }> {
     return invoke("sync_global_themes", {
@@ -1524,6 +1526,8 @@ export const dockBridge = {
         terminal: options.terminal,
         editors: options.editors,
         windhawkBridge: Boolean(options.windhawkBridge),
+        browser: Boolean(options.browser),
+        starship: Boolean(options.starship),
       },
     });
   },
@@ -1755,5 +1759,75 @@ export const dockBridge = {
 
   applyWindhawkLiveTheme(presetId: string): Promise<string> {
     return invoke<string>("apply_windhawk_live_theme", { presetId });
+  },
+
+  getWorkspaceSnapshot(): Promise<import("../types/dock").WorkspaceSnapshot> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve({
+        active: 1,
+        counts: [0, 0, 0, 0, 0],
+        autoTiling: false,
+        gapPx: 10,
+        activeBorder: true,
+        floatingCount: 0,
+      });
+    }
+    return invoke<import("../types/dock").WorkspaceSnapshot>("get_workspace_snapshot");
+  },
+
+  switchTilerWorkspace(workspace: number): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("switch_tiler_workspace", { workspace });
+  },
+
+  moveActiveToWorkspace(workspace: number): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("move_active_to_workspace", { workspace });
+  },
+
+  retileNow(): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("retile_now");
+  },
+
+  toggleActiveFloat(): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("toggle_active_float");
+  },
+
+  swapActiveMaster(): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("swap_active_master");
+  },
+
+  listDevStackTools(): Promise<import("../types/dock").DevStackTool[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").DevStackTool[]>("list_dev_stack_tools");
+  },
+
+  installDevStackTool(toolId: string): Promise<string> {
+    return invoke<string>("install_dev_stack_tool", { toolId });
+  },
+
+  exportDotfilesJson(): Promise<string> {
+    return invoke<string>("export_dotfiles_json");
+  },
+
+  importDotfilesJson(rawJson: string): Promise<[DockSettings, number]> {
+    return invoke<[DockSettings, number]>("import_dotfiles_json", { rawJson });
+  },
+
+  onWorkspacesUpdated(
+    handler: (snap: import("../types/dock").WorkspaceSnapshot) => void
+  ): Promise<UnlistenFn> {
+    return listen<import("../types/dock").WorkspaceSnapshot>(
+      "veliq://workspaces-updated",
+      (event) => handler(event.payload)
+    );
+  },
+
+  onOsdNotice(
+    handler: (notice: import("../types/dock").OsdNotice) => void
+  ): Promise<UnlistenFn> {
+    return listen<import("../types/dock").OsdNotice>("veliq://osd", (event) =>
+      handler(event.payload)
+    );
   },
 };
