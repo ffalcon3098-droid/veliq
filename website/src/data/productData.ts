@@ -23,7 +23,7 @@ export const NAV_LINKS = [
   { label: 'Agent Center', href: '/agent-center', sub: 'Local AI & 7 coding CLI providers' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone control & QA Canvas' },
   { label: 'Docs', href: '/docs', sub: 'Shortcuts, Theme JSON & dockctl CLI' },
-  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.5.0 release notes' },
+  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.0 release notes' },
   { label: 'Privacy', href: '/privacy', sub: '100% local-first architecture' },
 ] as const;
 
@@ -86,9 +86,9 @@ export const CORE_CAPABILITIES: CapabilityCard[] = [
   },
   {
     Icon: Layers3,
-    title: 'Window Tiling, Debloat & Windhawk XAML',
-    desc: 'Global Ctrl+Alt+Arrow window tiling, reversible HKCU privacy & developer tweaks, and optional Windhawk XAML styling for native Windows 11 File Explorer & Start Menu interiors.',
-    tags: ['Ctrl+Alt+Arrows', 'Reversible HKCU', 'Windhawk Ready'],
+    title: 'BSP Auto-Tiling, 1–5 Workspaces & Win11 DWM Borders',
+    desc: 'Automatic dwindle BSP window tiling with adjustable 0–32px gaps, zero-lag native Win11 DWM themed active borders & titlebars, instant 1–5 workspaces, minimal 30px Waybar + Hide Dock mode, curated winget Dev Stack, and 1-click veliq-dotfiles.json sharing.',
+    tags: ['Auto-BSP', '1–5 Workspaces', 'DWM Borders', 'veliq-dotfiles.json'],
   },
 ];
 
@@ -121,13 +121,13 @@ export const TRUST_PILLARS: { Icon: LucideIcon; title: string; detail: string; m
 
 export const SHORTCUT_GROUPS = [
   {
-    title: 'Desktop & Launcher',
+    title: 'Tiling, Workspaces & Launcher',
     items: [
-      ['Win (when enabled)', 'Open Start Menu + Live Calculator'],
+      ['Ctrl + Alt + 1..5', 'Switch instant Workspace 1–5 (Shift to move window)'],
+      ['Ctrl + Alt + T / F / S', 'Toggle Auto-BSP Tiling / Float window / Swap Master'],
+      ['Alt + Shift + ←↑↓→', 'Directional window focus across tiled panes'],
+      ['Ctrl + Alt + Enter / Q', 'Launch Terminal / Close active window'],
       ['Alt + Space', 'Open Spotlight Command Palette'],
-      ['Ctrl + Alt + ← / →', 'Tile active window Left / Right half'],
-      ['Ctrl + Alt + ↑ / ↓', 'Tile active window Top / Bottom half'],
-      ['Ctrl + Alt + M', 'Maximize / restore active window'],
     ],
   },
   {
@@ -161,21 +161,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.5.1',
-  edition: 'v0.5.1 Studio',
+  version: '0.6.0',
+  edition: 'v0.6.0 Tiling & Dotfiles',
   exe: {
-    label: 'VELIQ v0.5.1 for Windows (NSIS Setup)',
-    filename: 'veliq_0.5.1_x64-setup.exe',
-    size: '11.00 MB',
-    url: '/downloads/veliq_0.5.1_x64-setup.exe',
-    sha256: '953d68c28f9fd4a0f527c46f48608ad3ea32a87ba33f264bcfd70f37dc12759f',
+    label: 'VELIQ v0.6.0 for Windows (NSIS Setup)',
+    filename: 'veliq_0.6.0_x64-setup.exe',
+    size: '11.08 MB',
+    url: '/downloads/veliq_0.6.0_x64-setup.exe',
+    sha256: '57b60c256ac265ef7b7f421c633f07b96877ac9c07086d2bf3b229b9b3852ee0',
   },
   msi: {
-    label: 'VELIQ v0.5.1 for Windows (MSI Installer)',
-    filename: 'veliq_0.5.1_x64_en-US.msi',
-    size: '11.13 MB',
-    url: '/downloads/veliq_0.5.1_x64_en-US.msi',
-    sha256: '1c332fda862f51c5baa0254500ffe0bd7f14e5176a541fd40facda9ec4fb1586',
+    label: 'VELIQ v0.6.0 for Windows (MSI Installer)',
+    filename: 'veliq_0.6.0_x64_en-US.msi',
+    size: '11.21 MB',
+    url: '/downloads/veliq_0.6.0_x64_en-US.msi',
+    sha256: 'c11c0b358bd197a401de5d50bedd7b33715a158e022fa5d9be585ac26dac7bcc',
   },
   updaterRepo:
     'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',

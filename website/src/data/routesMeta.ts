@@ -16,9 +16,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/features': {
     path: '/features',
-    title: 'Features — Themes, Live Files, Task Manager & Desktop Shell | VELIQ',
+    title: 'Features — BSP Tiling, Workspaces, Themes & Desktop Shell | VELIQ',
     description:
-      'Explore VELIQ v0.5: 10 curated themes with 2.5K auto-wallpapers, Visual Community Theme Studio, Multi-Tab Files with Live Inspector, Activity Monitor, and AI Agent Center.',
+      'Explore VELIQ v0.6: BSP auto-tiling, Win11 DWM active borders, 1–5 workspaces, minimal 30px Waybar, 10 curated themes with 2.5K auto-wallpapers, Dev Stack installer, and shareable dotfiles.',
     breadcrumb: 'Features',
   },
   '/agent-center': {
@@ -37,9 +37,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.5.1 for Windows',
+    title: 'Download VELIQ v0.6.0 for Windows',
     description:
-      'Download VELIQ v0.5.1 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
+      'Download VELIQ v0.6.0 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {
@@ -51,9 +51,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/changelog': {
     path: '/changelog',
-    title: 'Changelog — VELIQ v0.5.0 Release Notes',
+    title: 'Changelog — VELIQ v0.6.0 Release Notes',
     description:
-      'Official VELIQ release notes including v0.5.0 Visual Theme Studio, 10 curated themes with 2.5K auto-wallpapers, Live Files Inspector, and Activity Monitor.',
+      'Official VELIQ release notes including v0.6.0 BSP auto-tiling, native Win11 DWM borders, 1–5 workspaces, minimal 30px Waybar, Browser & Starship theme sync, Dev Stack installer, and veliq-dotfiles.json.',
     breadcrumb: 'Changelog',
   },
   '/privacy': {

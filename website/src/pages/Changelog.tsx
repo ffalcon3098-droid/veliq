@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.5.1',
+    version: 'v0.6.0',
     tag: 'LATEST · LIVE',
     latest: true,
+    title: 'Auto-BSP Tiling, Native Win11 DWM Borders, 1–5 Workspaces, Minimal 30px Waybar, Dev Stack & Dotfiles',
+    summary:
+      'Introduced a native Hyprland-style BSP auto-tiler with invisible Win11 shadow compensation, adjustable 0–32px gaps, smart floating exceptions, and instant 1–5 virtual workspaces (Ctrl+Alt+1..5 to switch, Ctrl+Alt+Shift+1..5 to move, Ctrl+Alt+T/F/S/Q/Enter and Alt+Shift+Arrows). Added zero-lag native Win11 DWM active window borders and themed titlebars (cleanly restored on exit). Shipped Minimal 30px edge-to-edge Waybar mode, Hide Bottom Dock pure-tiling option, and Top Bar SwayOSD feedback pill. Expanded system-wide theme cascade to Chrome/Brave/Edge Preferences and ~/.config/starship.toml with automatic .veliq.bak backups. Added curated winget Dev Stack installer (Starship, btop4win, Lazygit, Fastfetch, Ripgrep, fzf, Zoxide, Neovim) and 1-click shareable veliq-dotfiles.json export & import.',
+  },
+  {
+    version: 'v0.5.1',
+    tag: 'OUT-OF-THE-BOX',
+    latest: false,
     title: 'Instant Out-of-the-Box Full Desktop Experience (Tokyo Night + 2.5K Wallpaper + Waybar + HUD)',
     summary:
       'Fresh installs now launch straight into VELIQ’s unified full-width AppBar Waybar, Tokyo Night palette, automatic 2560×1440 aurora wallpaper, Windows 11 DWM accent sync, and Desktop HUD out of the box—while backing up your original Windows wallpaper & colors first so Restore Windows remains 1-click reversible.',

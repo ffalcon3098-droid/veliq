@@ -1,6 +1,6 @@
 [package]
 name = "veliq"
-version = "0.5.1"
+version = "0.6.0"
 description = "veliq"
 authors = ["veliq"]
 edition = "2021"
