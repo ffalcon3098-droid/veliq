@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetMessageW, PeekMessageW, PostThreadMessageW,
     TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
     EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, MSG, OBJID_WINDOW, PM_NOREMOVE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, MSG,
+    OBJID_WINDOW, PM_NOREMOVE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT,
 };
 
 const EVENT_OBJECT_UNCLOAKED_VAL: u32 = 0x8018;
@@ -63,14 +63,20 @@ impl WindowTracker {
                     };
                     match rx.recv_timeout(wait_timeout) {
                         Ok(()) => {
-                            // Coalesce rapid bursts of WinEvents (140ms debounce window)
-                            thread::sleep(Duration::from_millis(140));
+                            // Fast 45ms debounce in BSP auto-tiling mode; 140ms otherwise.
+                            let debounce_ms = if crate::windows::tiler::is_auto_tiling_enabled() {
+                                45
+                            } else {
+                                140
+                            };
+                            thread::sleep(Duration::from_millis(debounce_ms));
                             while rx.try_recv().is_ok() {}
                             if worker_shutdown.load(Ordering::Relaxed) {
                                 break;
                             }
                             TaskbarIntegrationController::enforce_taskbar_hidden_fast();
-                            if Self::refresh_registry(&worker_registry, exclude_pid) {
+                            let changed = Self::refresh_registry(&worker_registry, exclude_pid);
+                            if changed || crate::windows::tiler::is_auto_tiling_enabled() {
                                 on_update();
                             }
                             last_scan = std::time::Instant::now();
@@ -246,6 +252,15 @@ fn run_win_event_loop(
                 0,
                 flags,
             ),
+            SetWinEventHook(
+                EVENT_SYSTEM_MOVESIZEEND,
+                EVENT_SYSTEM_MOVESIZEEND,
+                None,
+                Some(win_event_proc),
+                0,
+                0,
+                flags,
+            ),
         ];
 
         let valid_count = hooks.iter().filter(|h| !h.is_invalid()).count();
@@ -313,6 +328,11 @@ unsafe extern "system" fn win_event_proc(
                 return;
             }
         }
+    }
+
+    // Instant <1ms DWM active border & sharp corner update on foreground change
+    if event == EVENT_SYSTEM_FOREGROUND {
+        crate::windows::tiler::on_foreground_hwnd_instant(hwnd.0 as isize);
     }
 
     // On fullscreen exit or foreground changes, immediately re-enforce taskbar suppression

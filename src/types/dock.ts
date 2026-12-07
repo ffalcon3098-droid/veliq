@@ -188,6 +188,7 @@ export interface DockSettings {
   autoTiling?: boolean;
   tilingGapPx?: number;
   activeWindowBorder?: boolean;
+  sharpWindowCorners?: boolean;
   minimalBarMode?: boolean;
   hideBottomDock?: boolean;
   syncBrowserTheme?: boolean;
@@ -200,7 +201,11 @@ export interface WorkspaceSnapshot {
   autoTiling: boolean;
   gapPx: number;
   activeBorder: boolean;
+  sharpCorners: boolean;
+  masterRatioPct: number;
+  monocle: boolean;
   floatingCount: number;
+  activeTitle: string;
 }
 
 export interface DevStackTool {
@@ -213,9 +218,18 @@ export interface DevStackTool {
   installed: boolean;
 }
 
+export interface WebAppEntry {
+  id: string;
+  name: string;
+  url: string;
+  category: string;
+  builtIn: boolean;
+}
+
 export interface OsdNotice {
   label: string;
   detail?: string;
+  percent?: number | null;
 }
 
 export type WorkspaceKitId = "builder" | "industrial" | "gaming" | "hybrid";

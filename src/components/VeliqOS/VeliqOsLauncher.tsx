@@ -822,6 +822,26 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                     type="button"
                     className="vos-icon-btn is-primary"
                     disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const updated = await dockBridge.activatePureOmarchyPreset(
+                          settings.activeCommunityTheme || "tokyo-night"
+                        );
+                        onUpdateSettings(updated);
+                        onClose();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Sparkles size={13} />
+                    <span>{isTr ? "Pure Omarchy (Windows'tan Kurtul)" : "Pure Omarchy Mode"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="vos-icon-btn"
+                    disabled={busy}
                     onClick={() => void handleActivateVeliqOs()}
                   >
                     <ShieldCheck size={13} />

@@ -747,5 +747,45 @@
 
 .topbar-viewport.is-minimal-waybar .topbar-bsp-pill {
   height: 19px;
-  border-radius: 4px !important;
+  border-radius: 2px !important;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-pill {
+  background: var(--q-surface-bg, #12141c) !important;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-pill::after {
+  display: none;
+}
+
+.topbar-viewport.is-minimal-waybar .topbar-item,
+.topbar-viewport.is-minimal-waybar .topbar-clock {
+  border-radius: 2px !important;
+  height: 20px;
+}
+
+.topbar-active-title {
+  font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.topbar-mono-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px !important;
+  font-family: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.topbar-mono-div {
+  opacity: 0.35;
 }

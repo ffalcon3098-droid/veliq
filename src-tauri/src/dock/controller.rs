@@ -966,7 +966,13 @@ impl MainThreadDockRuntime {
         );
         let (logical_w, logical_h): (f64, f64) = match input.panel_state.kind.as_str() {
             "settings" => (max_panel.min(860.0), max_panel_h.min(620.0)),
-            "os-launcher" => (max_panel.min(820.0), max_panel_h.min(584.0)),
+            "os-launcher" => {
+                if input.settings.minimal_bar_mode {
+                    (max_panel.min(540.0), max_panel_h.min(520.0))
+                } else {
+                    (max_panel.min(820.0), max_panel_h.min(584.0))
+                }
+            }
             "veliq-files" => (max_panel.min(980.0), max_panel_h.min(660.0)),
             "command-palette" => (max_panel.min(580.0), max_panel_h.min(460.0)),
             "cheat-sheet" => (max_panel.min(720.0), max_panel_h.min(470.0)),
@@ -1853,6 +1859,117 @@ fn create_desktop_hud_window(app: &AppHandle, monitor: &MonitorInfo) -> Option<W
             None
         }
     }
+}
+
+static SWAY_OSD_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Displays a dedicated click-through floating SwayOSD pill at bottom-center of the active monitor.
+/// Never steals focus and auto-hides smoothly after 1.5s.
+pub fn show_sway_osd(
+    app: &AppHandle,
+    label: impl Into<String>,
+    detail: impl Into<String>,
+    percent: Option<u32>,
+) {
+    let label = label.into();
+    let detail = detail.into();
+    let payload = serde_json::json!({
+        "label": label,
+        "detail": detail,
+        "percent": percent,
+    });
+    let _ = app.emit("veliq://osd", &payload);
+
+    let gen = SWAY_OSD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app_main = app.clone();
+    let payload_for_show = payload.clone();
+    let _ = app.run_on_main_thread(move || {
+        let monitors = crate::windows::monitors::get_monitors();
+        let Some(mon) = monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first()) else {
+            return;
+        };
+        let scale = mon.scale_factor.max(1.0);
+        let phys_w = (268.0 * scale).round() as u32;
+        let phys_h = (52.0 * scale).round() as u32;
+        let target_x = mon.work_x + (mon.work_width - phys_w as i32) / 2;
+        let target_y = mon.work_y + mon.work_height - phys_h as i32 - (44.0 * scale).round() as i32;
+
+        let win = match app_main.get_webview_window("sway-osd") {
+            Some(existing) => existing,
+            None => match WebviewWindowBuilder::new(
+                &app_main,
+                "sway-osd",
+                WebviewUrl::App("index.html?panel=sway-osd".into()),
+            )
+            .title("VELIQ OSD")
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false)
+            .visible(false)
+            .inner_size(268.0, 52.0)
+            .build()
+            {
+                Ok(w) => {
+                    if let Ok(raw) = w.hwnd() {
+                        configure_transparent_dwm_window(raw.0 as isize, true);
+                    }
+                    w
+                }
+                Err(_) => return,
+            },
+        };
+
+        if let Ok(raw) = win.hwnd() {
+            let hwnd = HWND(raw.0 as *mut _);
+            unsafe {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                let next_ex = ex
+                    | (windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0
+                        | WS_EX_TRANSPARENT.0
+                        | WS_EX_NOACTIVATE.0
+                        | WS_EX_TOOLWINDOW.0) as i32;
+                if next_ex != ex {
+                    let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex);
+                }
+            }
+            set_webview_bounds_clean(&win, raw.0 as isize, target_x, target_y, phys_w, phys_h);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+        let _ = win.emit("veliq://osd", &payload_for_show);
+    });
+
+    let app_hide = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        if SWAY_OSD_GEN.load(Ordering::SeqCst) == gen {
+            let app_hide_main = app_hide.clone();
+            let _ = app_hide.run_on_main_thread(move || {
+                if let Some(win) = app_hide_main.get_webview_window("sway-osd") {
+                    if let Ok(raw) = win.hwnd() {
+                        unsafe {
+                            let _ = ShowWindow(HWND(raw.0 as *mut _), SW_HIDE);
+                        }
+                    }
+                    let _ = win.hide();
+                }
+            });
+        }
+    });
 }
 
 fn orbit_anchor_px(

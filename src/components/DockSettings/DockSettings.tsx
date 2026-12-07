@@ -1291,6 +1291,33 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         onClick={async () => {
                           setDebloatBusy(true);
                           try {
+                            const updated = await dockBridge.activatePureOmarchyPreset(
+                              settings.activeCommunityTheme ||
+                                detectActiveThemePreset(settings) ||
+                                "tokyo-night"
+                            );
+                            onUpdate(updated);
+                            refreshDebloatStatus();
+                            setDebloatMsg(
+                              isTr
+                                ? "Pure Omarchy modu uygulandı (BSP + 30px Bar + Keskin Köşeler + Alt Dock Gizli)."
+                                : "Pure Omarchy mode activated (BSP + 30px Bar + Sharp Corners + Dock Hidden)."
+                            );
+                          } finally {
+                            setDebloatBusy(false);
+                          }
+                        }}
+                      >
+                        <Sparkles size={12} />
+                        <span>{isTr ? "Pure Omarchy" : "Pure Omarchy"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="q-set-btn"
+                        disabled={debloatBusy}
+                        onClick={async () => {
+                          setDebloatBusy(true);
+                          try {
                             const updated = await dockBridge.activateVeliqOsMode({
                               themeId:
                                 settings.activeCommunityTheme ||
@@ -1312,7 +1339,7 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                         }}
                       >
                         <ShieldCheck size={12} />
-                        <span>{isTr ? "Aktif Et" : "Activate"}</span>
+                        <span>{isTr ? "Dock + Bar" : "Dock + Bar"}</span>
                       </button>
                       <button
                         type="button"
@@ -1421,14 +1448,24 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                     </div>
                   </div>
                   <SwitchRow
-                    title={isTr ? "Aktif Pencere Çerçevesi (Win11 DWM)" : "Active Window Border (Win11 DWM)"}
+                    title={isTr ? "Aktif Pencere Çerçevesi & Başlık Çubuğu (Win11 DWM)" : "Active Window Border & Caption Theme (Win11 DWM)"}
                     subtitle={
                       isTr
-                        ? "Odaklı pencereye sıfır gecikmeli tema renginde 2px kenarlık çizer (çıkışta sıfırlanır)"
-                        : "Draws a zero-lag themed border around the focused window via Win11 DWM"
+                        ? "Odaklı pencereye sıfır gecikmeli tema renginde kenarlık ve mat koyu başlık çubuğu çizer"
+                        : "Draws zero-lag themed border, dark caption & text on all Win11 windows"
                     }
                     checked={settings.activeWindowBorder !== false}
                     onChange={(v) => updateField("activeWindowBorder", v)}
+                  />
+                  <SwitchRow
+                    title={isTr ? "Keskin 0px Pencere Köşeleri (Hyprland Stili)" : "Sharp 0px Window Corners (Hyprland Style)"}
+                    subtitle={
+                      isTr
+                        ? "Windows 11 yuvarlak pencere köşelerini kaldırıp jilet gibi düz köşelere çevirir (DWMWCP_DONOTROUND)"
+                        : "Disables Windows 11 rounded corners across windows (cleanly restored on exit)"
+                    }
+                    checked={Boolean(settings.sharpWindowCorners)}
+                    onChange={(v) => updateField("sharpWindowCorners", v)}
                   />
                   <SwitchRow
                     title={isTr ? "Minimal 30px Kenardan Kenara Üst Bar" : "Minimal 30px Edge-to-Edge Bar"}
@@ -1708,6 +1745,24 @@ export const DockSettings: React.FC<DockSettingsProps> = ({
                       <strong>{isTr ? "Hızlı Terminal / Aktif Pencereyi Kapat" : "Launch Terminal / Close Window"}</strong>
                     </div>
                     <span className="q-set-kbd">Ctrl + Alt + Enter / Q</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Monocle Tam-Panel Odak Aç/Kapat" : "Toggle Monocle Full-Canvas Focus"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + Z</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Ana Panel Bölme Oranını Ayarla" : "Resize Master Split Ratio (±5%)"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + [ / ]</span>
+                  </div>
+                  <div className="q-set-row">
+                    <div className="q-set-row-copy">
+                      <strong>{isTr ? "Yönlü Pencere Takası (BSP)" : "Directional Pane Swap"}</strong>
+                    </div>
+                    <span className="q-set-kbd">Ctrl + Alt + Shift + ←↑↓→</span>
                   </div>
                   <div className="q-set-row">
                     <div className="q-set-row-copy">

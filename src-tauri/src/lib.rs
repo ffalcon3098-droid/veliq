@@ -199,11 +199,12 @@ pub fn run() {
             if loaded_settings.mode != "replacement" {
                 windows::taskbar::restore_taskbar_from_crash_if_needed();
             }
-            // Configure native BSP Auto-Tiler, Win11 DWM Active Border & initial palette
+            // Configure native BSP Auto-Tiler, Win11 DWM Active Border, Sharp Corners & initial palette
             windows::tiler::configure(
                 loaded_settings.auto_tiling,
                 loaded_settings.tiling_gap_px,
                 loaded_settings.active_window_border,
+                loaded_settings.sharp_window_corners,
             );
             if let Some(ref tid) = loaded_settings.active_community_theme {
                 integrations::theme_sync::apply_border_palette_for_preset(tid, &app_data_dir);
@@ -1122,6 +1123,14 @@ pub fn run() {
                         let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 27, MOD_ALT | MOD_SHIFT, 0x27); // Focus Right
                         let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 28, MOD_ALT | MOD_SHIFT, 0x26); // Focus Up
                         let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 29, MOD_ALT | MOD_SHIFT, 0x28); // Focus Down
+                        // Monocle, Master Split Resize ([ / ]), Directional Swap (Ctrl+Alt+Shift+Arrows)
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 30, MOD_CONTROL | MOD_ALT, 0x5A); // Z -> Monocle
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 31, MOD_CONTROL | MOD_ALT, 0xDB); // [ -> Shrink master
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 32, MOD_CONTROL | MOD_ALT, 0xDD); // ] -> Grow master
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 33, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x25); // Swap Left
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 34, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x27); // Swap Right
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 35, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x26); // Swap Up
+                        let _ = RegisterHotKey(HWND(std::ptr::null_mut()), 36, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x28); // Swap Down
                         let mut msg = MSG::default();
                         while !hk_stop.load(Ordering::Relaxed)
                             && GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0).0 > 0
@@ -1250,12 +1259,11 @@ pub fn run() {
                                                 }
                                             }
                                             let _ = hk_app.emit("veliq://workspaces-updated", &snap);
-                                            let _ = hk_app.emit(
-                                                "veliq://osd",
-                                                serde_json::json!({
-                                                    "label": format!("WS {}", snap.active),
-                                                    "detail": format!("{} window(s)", snap.counts[(snap.active.saturating_sub(1)) as usize])
-                                                }),
+                                            dock::controller::show_sway_osd(
+                                                &hk_app,
+                                                format!("WS {}", snap.active),
+                                                format!("{} window(s)", snap.counts[(snap.active.saturating_sub(1)) as usize]),
+                                                None,
                                             );
                                         }
                                     }
@@ -1280,12 +1288,11 @@ pub fn run() {
                                                     }
                                                 }
                                                 let _ = hk_app.emit("veliq://workspaces-updated", &snap);
-                                                let _ = hk_app.emit(
-                                                    "veliq://osd",
-                                                    serde_json::json!({
-                                                        "label": format!("-> WS {ws}"),
-                                                        "detail": "Moved window"
-                                                    }),
+                                                dock::controller::show_sway_osd(
+                                                    &hk_app,
+                                                    format!("-> WS {ws}"),
+                                                    "Moved window",
+                                                    None,
                                                 );
                                             }
                                         }
@@ -1300,10 +1307,7 @@ pub fn run() {
                                             let launched = std::process::Command::new("wt.exe").spawn().is_ok()
                                                 || std::process::Command::new("powershell.exe").spawn().is_ok();
                                             if launched {
-                                                let _ = hk_app.emit(
-                                                    "veliq://osd",
-                                                    serde_json::json!({ "label": "TERMINAL", "detail": "Launched" }),
-                                                );
+                                                dock::controller::show_sway_osd(&hk_app, "TERMINAL", "Launched", None);
                                             }
                                         }
                                     }
@@ -1339,12 +1343,11 @@ pub fn run() {
                                             next.auto_tiling = !next.auto_tiling;
                                             let on = next.auto_tiling;
                                             let _ = hk_state.persist_and_broadcast_settings(&hk_app, next, false);
-                                            let _ = hk_app.emit(
-                                                "veliq://osd",
-                                                serde_json::json!({
-                                                    "label": if on { "BSP ON" } else { "FLOAT" },
-                                                    "detail": if on { "Auto-tiling active" } else { "Manual window layout" }
-                                                }),
+                                            dock::controller::show_sway_osd(
+                                                &hk_app,
+                                                if on { "BSP ON" } else { "FLOAT" },
+                                                if on { "Auto-tiling active" } else { "Manual window layout" },
+                                                None,
                                             );
                                         }
                                     }
@@ -1362,12 +1365,11 @@ pub fn run() {
                                             if let Some(ah) = active {
                                                 let (is_float, snap) = crate::windows::tiler::toggle_float_window(ah, &wins);
                                                 let _ = hk_app.emit("veliq://workspaces-updated", &snap);
-                                                let _ = hk_app.emit(
-                                                    "veliq://osd",
-                                                    serde_json::json!({
-                                                        "label": if is_float { "FLOAT" } else { "TILED" },
-                                                        "detail": "Active window"
-                                                    }),
+                                                dock::controller::show_sway_osd(
+                                                    &hk_app,
+                                                    if is_float { "FLOAT" } else { "TILED" },
+                                                    "Active window",
+                                                    None,
                                                 );
                                             }
                                         }
@@ -1386,10 +1388,7 @@ pub fn run() {
                                             if let Some(ah) = active {
                                                 let snap = crate::windows::tiler::swap_with_master(ah, &wins);
                                                 let _ = hk_app.emit("veliq://workspaces-updated", &snap);
-                                                let _ = hk_app.emit(
-                                                    "veliq://osd",
-                                                    serde_json::json!({ "label": "MASTER", "detail": "Swapped primary pane" }),
-                                                );
+                                                dock::controller::show_sway_osd(&hk_app, "MASTER", "Swapped primary pane", None);
                                             }
                                         }
                                     }
@@ -1415,11 +1414,85 @@ pub fn run() {
                                             }
                                         }
                                     }
+                                    WPARAM(30) => {
+                                        let enabled = hk_state
+                                            .settings
+                                            .read()
+                                            .map(|s| s.global_tiling_hotkeys)
+                                            .unwrap_or(true);
+                                        if enabled {
+                                            let (active, wins) = {
+                                                let reg = hk_state.registry.read().unwrap_or_else(|p| p.into_inner());
+                                                (reg.active_hwnd, reg.windows.clone())
+                                            };
+                                            if let Some(ah) = active {
+                                                let (on, snap) = crate::windows::tiler::toggle_monocle(ah, &wins);
+                                                let _ = hk_app.emit("veliq://workspaces-updated", &snap);
+                                                dock::controller::show_sway_osd(
+                                                    &hk_app,
+                                                    if on { "MONOCLE" } else { "BSP GRID" },
+                                                    if on { "Full canvas focus" } else { "Restored panes" },
+                                                    None,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    WPARAM(31) | WPARAM(32) => {
+                                        let enabled = hk_state
+                                            .settings
+                                            .read()
+                                            .map(|s| s.global_tiling_hotkeys)
+                                            .unwrap_or(true);
+                                        if enabled {
+                                            let delta = if msg.wParam == WPARAM(31) { -0.05 } else { 0.05 };
+                                            let wins = {
+                                                let reg = hk_state.registry.read().unwrap_or_else(|p| p.into_inner());
+                                                reg.windows.clone()
+                                            };
+                                            let (pct, snap) = crate::windows::tiler::adjust_master_ratio(delta, &wins);
+                                            let _ = hk_app.emit("veliq://workspaces-updated", &snap);
+                                            dock::controller::show_sway_osd(
+                                                &hk_app,
+                                                "SPLIT",
+                                                format!("Master {pct}%"),
+                                                Some(pct),
+                                            );
+                                        }
+                                    }
+                                    WPARAM(33..=36) => {
+                                        let enabled = hk_state
+                                            .settings
+                                            .read()
+                                            .map(|s| s.global_tiling_hotkeys)
+                                            .unwrap_or(true);
+                                        if enabled {
+                                            let dir = match msg.wParam {
+                                                WPARAM(33) => "left",
+                                                WPARAM(34) => "right",
+                                                WPARAM(35) => "up",
+                                                _ => "down",
+                                            };
+                                            let (active, wins) = {
+                                                let reg = hk_state.registry.read().unwrap_or_else(|p| p.into_inner());
+                                                (reg.active_hwnd, reg.windows.clone())
+                                            };
+                                            if let Some(ah) = active {
+                                                let snap = crate::windows::tiler::swap_direction(dir, ah, &wins);
+                                                let _ = hk_app.emit("veliq://workspaces-updated", &snap);
+                                                dock::controller::show_sway_osd(
+                                                    &hk_app,
+                                                    "SWAP",
+                                                    dir.to_uppercase(),
+                                                    None,
+                                                );
+                                            }
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
                         }
-                        for id in 1..=29 {
+                        for id in 1..=36 {
                             let _ = UnregisterHotKey(HWND(std::ptr::null_mut()), id);
                         }
                     }
@@ -1644,6 +1717,15 @@ pub fn run() {
             commands::install_dev_stack_tool,
             commands::export_dotfiles_json,
             commands::import_dotfiles_json,
+            commands::toggle_active_monocle,
+            commands::adjust_tiler_ratio,
+            commands::swap_tiler_direction,
+            commands::activate_pure_omarchy_preset,
+            commands::list_web_apps,
+            commands::save_web_app,
+            commands::delete_web_app,
+            commands::launch_web_app,
+            commands::emit_sway_osd,
             commands::list_dock_plugins,
             commands::create_sample_plugin,
             commands::delete_dock_plugin,

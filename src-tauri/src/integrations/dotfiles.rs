@@ -33,6 +33,8 @@ pub struct VeliqDotfilesBundle {
     pub auto_tiling: bool,
     pub tiling_gap_px: u32,
     pub active_window_border: bool,
+    #[serde(default)]
+    pub sharp_window_corners: bool,
     pub show_desktop_hud: bool,
     pub sync_wallpaper_theme: bool,
     pub sync_windows_accent: bool,
@@ -371,6 +373,7 @@ pub fn export_dotfiles_json(app_data_dir: &Path, settings: &DockSettings) -> Res
         auto_tiling: settings.auto_tiling,
         tiling_gap_px: settings.tiling_gap_px,
         active_window_border: settings.active_window_border,
+        sharp_window_corners: settings.sharp_window_corners,
         show_desktop_hud: settings.show_desktop_hud,
         sync_wallpaper_theme: settings.sync_wallpaper_theme,
         sync_windows_accent: settings.sync_windows_accent,
@@ -408,6 +411,7 @@ pub fn import_dotfiles_json(
     next.auto_tiling = bundle.auto_tiling;
     next.tiling_gap_px = bundle.tiling_gap_px.clamp(0, 32);
     next.active_window_border = bundle.active_window_border;
+    next.sharp_window_corners = bundle.sharp_window_corners;
     next.show_desktop_hud = bundle.show_desktop_hud;
     next.sync_wallpaper_theme = bundle.sync_wallpaper_theme;
     next.sync_windows_accent = bundle.sync_windows_accent;
@@ -419,4 +423,186 @@ pub fn import_dotfiles_json(
         next.active_community_theme = Some(tid);
     }
     Ok((next.sanitized(), installed_themes))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebAppEntry {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub category: String,
+    #[serde(default)]
+    pub built_in: bool,
+}
+
+fn web_apps_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("web_apps.json")
+}
+
+fn default_web_apps() -> Vec<WebAppEntry> {
+    vec![
+        WebAppEntry {
+            id: "chatgpt".into(),
+            name: "ChatGPT".into(),
+            url: "https://chatgpt.com".into(),
+            category: "AI".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "claude".into(),
+            name: "Claude".into(),
+            url: "https://claude.ai".into(),
+            category: "AI".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "github".into(),
+            name: "GitHub".into(),
+            url: "https://github.com".into(),
+            category: "Dev".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "youtube".into(),
+            name: "YouTube".into(),
+            url: "https://youtube.com".into(),
+            category: "Media".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "whatsapp".into(),
+            name: "WhatsApp".into(),
+            url: "https://web.whatsapp.com".into(),
+            category: "Chat".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "x".into(),
+            name: "X".into(),
+            url: "https://x.com".into(),
+            category: "Social".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "spotify".into(),
+            name: "Spotify".into(),
+            url: "https://open.spotify.com".into(),
+            category: "Media".into(),
+            built_in: true,
+        },
+        WebAppEntry {
+            id: "gmail".into(),
+            name: "Gmail".into(),
+            url: "https://mail.google.com".into(),
+            category: "Mail".into(),
+            built_in: true,
+        },
+    ]
+}
+
+pub fn list_web_apps(app_data_dir: &Path) -> Vec<WebAppEntry> {
+    let mut list = default_web_apps();
+    if let Ok(raw) = std::fs::read_to_string(web_apps_path(app_data_dir)) {
+        if let Ok(custom) = serde_json::from_str::<Vec<WebAppEntry>>(&raw) {
+            for item in custom {
+                if !list.iter().any(|x| x.id == item.id) {
+                    list.push(item);
+                }
+            }
+        }
+    }
+    list
+}
+
+pub fn save_web_app(
+    app_data_dir: &Path,
+    name: &str,
+    url: &str,
+    category: &str,
+) -> Result<Vec<WebAppEntry>, String> {
+    let clean_name: String = name.trim().chars().take(48).collect();
+    let clean_url = url.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Web app name cannot be empty.".into());
+    }
+    if !(clean_url.starts_with("https://") || clean_url.starts_with("http://localhost"))
+        || clean_url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("URL must start with https:// (or http://localhost) without spaces.".into());
+    }
+    let id: String = clean_name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let clean_cat: String = if category.trim().is_empty() {
+        "Web".into()
+    } else {
+        category.trim().chars().take(24).collect()
+    };
+
+    let p = web_apps_path(app_data_dir);
+    let mut custom: Vec<WebAppEntry> = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    custom.retain(|x| x.id != id);
+    custom.push(WebAppEntry {
+        id,
+        name: clean_name,
+        url: clean_url,
+        category: clean_cat,
+        built_in: false,
+    });
+    let _ = std::fs::create_dir_all(app_data_dir);
+    let serialized = serde_json::to_string_pretty(&custom).map_err(|e| e.to_string())?;
+    std::fs::write(&p, serialized).map_err(|e| e.to_string())?;
+    Ok(list_web_apps(app_data_dir))
+}
+
+pub fn delete_web_app(app_data_dir: &Path, id: &str) -> Result<Vec<WebAppEntry>, String> {
+    let p = web_apps_path(app_data_dir);
+    let mut custom: Vec<WebAppEntry> = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    custom.retain(|x| x.id != id);
+    let serialized = serde_json::to_string_pretty(&custom).map_err(|e| e.to_string())?;
+    let _ = std::fs::write(&p, serialized);
+    Ok(list_web_apps(app_data_dir))
+}
+
+fn find_chromium_app_exe() -> Option<PathBuf> {
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let pf = std::env::var("PROGRAMFILES").unwrap_or_else(|_| r"C:\Program Files".into());
+    let pf86 = std::env::var("PROGRAMFILES(X86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+    let candidates = [
+        PathBuf::from(&pf).join(r"Google\Chrome\Application\chrome.exe"),
+        PathBuf::from(&pf86).join(r"Google\Chrome\Application\chrome.exe"),
+        PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"),
+        PathBuf::from(&pf).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        PathBuf::from(&local).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        PathBuf::from(&pf86).join(r"Microsoft\Edge\Application\msedge.exe"),
+        PathBuf::from(&pf).join(r"Microsoft\Edge\Application\msedge.exe"),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Launches a URL as a chromeless borderless Omarchy Web App (`--app=URL`) that tiles cleanly.
+pub fn launch_web_app(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://localhost"))
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Invalid web app URL.".into());
+    }
+    let Some(browser) = find_chromium_app_exe() else {
+        return Err("No Chromium browser (Chrome, Brave, or Edge) found for --app mode.".into());
+    };
+    std::process::Command::new(browser)
+        .arg(format!("--app={trimmed}"))
+        .spawn()
+        .map_err(|e| format!("Failed to launch web app: {e}"))?;
+    Ok(())
 }

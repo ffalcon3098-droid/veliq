@@ -30,6 +30,11 @@ const VeliqFilesStandalone = React.lazy(() =>
     default: m.VeliqFilesStandalone,
   }))
 );
+const SwayOsdWindow = React.lazy(() =>
+  import("./components/VeliqOS/SwayOsdWindow").then((m) => ({
+    default: m.SwayOsdWindow,
+  }))
+);
 
 export function App() {
   const panelParam = new URLSearchParams(window.location.search).get("panel");
@@ -42,6 +47,8 @@ export function App() {
         <DesktopHudWindow />
       ) : panelParam === "veliq-files" ? (
         <VeliqFilesStandalone />
+      ) : panelParam === "sway-osd" ? (
+        <SwayOsdWindow />
       ) : panelParam === "agent-center" ? (
         <AgentCenterWindow />
       ) : panelParam === "1" ? (

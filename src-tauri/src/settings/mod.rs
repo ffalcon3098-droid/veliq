@@ -328,6 +328,8 @@ pub struct DockSettings {
     #[serde(default = "default_true")]
     pub active_window_border: bool,
     #[serde(default)]
+    pub sharp_window_corners: bool,
+    #[serde(default)]
     pub minimal_bar_mode: bool,
     #[serde(default)]
     pub hide_bottom_dock: bool,
@@ -464,6 +466,7 @@ impl Default for DockSettings {
             auto_tiling: false,
             tiling_gap_px: default_tiling_gap(),
             active_window_border: true,
+            sharp_window_corners: false,
             minimal_bar_mode: false,
             hide_bottom_dock: false,
             sync_browser_theme: false,

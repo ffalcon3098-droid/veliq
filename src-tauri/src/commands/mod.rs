@@ -206,12 +206,13 @@ impl AppState {
         sanitized: DockSettings,
         pinned_changed: bool,
     ) -> Result<DockSettings, String> {
-        let (prev_tiling, prev_gap, prev_border, prev_theme) = {
+        let (prev_tiling, prev_gap, prev_border, prev_sharp, prev_theme) = {
             let guard = self.settings.read().unwrap_or_else(|poisoned| poisoned.into_inner());
             (
                 guard.auto_tiling,
                 guard.tiling_gap_px,
                 guard.active_window_border,
+                guard.sharp_window_corners,
                 guard.active_community_theme.clone(),
             )
         };
@@ -224,6 +225,7 @@ impl AppState {
             sanitized.auto_tiling,
             sanitized.tiling_gap_px,
             sanitized.active_window_border,
+            sanitized.sharp_window_corners,
         );
         if sanitized.active_community_theme != prev_theme {
             if let Some(ref tid) = sanitized.active_community_theme {
@@ -236,7 +238,8 @@ impl AppState {
         if sanitized.auto_tiling
             && (sanitized.auto_tiling != prev_tiling
                 || sanitized.tiling_gap_px != prev_gap
-                || sanitized.active_window_border != prev_border)
+                || sanitized.active_window_border != prev_border
+                || sanitized.sharp_window_corners != prev_sharp)
         {
             let (wins, active) = {
                 let reg = self.registry.read().unwrap_or_else(|p| p.into_inner());
@@ -245,7 +248,10 @@ impl AppState {
             let ws_snap = crate::windows::tiler::reconcile_windows(&wins, active, true);
             use tauri::Emitter;
             let _ = app.emit("veliq://workspaces-updated", &ws_snap);
-        } else if sanitized.auto_tiling != prev_tiling || sanitized.active_window_border != prev_border {
+        } else if sanitized.auto_tiling != prev_tiling
+            || sanitized.active_window_border != prev_border
+            || sanitized.sharp_window_corners != prev_sharp
+        {
             let ws_snap = crate::windows::tiler::snapshot();
             use tauri::Emitter;
             let _ = app.emit("veliq://workspaces-updated", &ws_snap);
@@ -932,6 +938,7 @@ pub async fn set_system_volume(
             guard.clone()
         };
         emit_widgets_updated(&app, &snap);
+        crate::dock::controller::show_sway_osd(&app, "VOL", format!("{next}%"), Some(next as u32));
         Ok::<u8, String>(next)
     })
     .await
@@ -956,6 +963,12 @@ pub async fn set_system_muted(
             guard.clone()
         };
         emit_widgets_updated(&app, &snap);
+        crate::dock::controller::show_sway_osd(
+            &app,
+            if next { "MUTED" } else { "AUDIO" },
+            if next { "Sound off" } else { "Sound on" },
+            if next { Some(0) } else { Some(snap.system.volume_percent as u32) },
+        );
         Ok::<bool, String>(next)
     })
     .await
@@ -980,6 +993,12 @@ pub async fn set_display_brightness(
             guard.clone()
         };
         emit_widgets_updated(&app, &snap);
+        crate::dock::controller::show_sway_osd(
+            &app,
+            "BRIGHT",
+            format!("{next}%"),
+            Some(next as u32),
+        );
         Ok::<u8, String>(next)
     })
     .await
@@ -5251,6 +5270,7 @@ pub async fn restore_windows_mode(
         guard.minimal_bar_mode = false;
         guard.hide_bottom_dock = false;
         guard.active_window_border = false;
+        guard.sharp_window_corners = false;
         guard.mode = "standard".to_string();
         guard.intercept_win_key = false;
         guard.intercept_win_e = false;
@@ -5259,7 +5279,7 @@ pub async fn restore_windows_mode(
         guard.clone()
     };
 
-    crate::windows::tiler::configure(false, updated.tiling_gap_px, false);
+    crate::windows::tiler::configure(false, updated.tiling_gap_px, false, false);
 
     let _ = crate::settings::save_settings(&state.app_data_dir, &updated);
     crate::windows::shell_hooks::set_shell_intercept_flags(
@@ -5448,12 +5468,11 @@ pub async fn switch_tiler_workspace(
         }
         use tauri::Emitter;
         let _ = app_clone.emit("veliq://workspaces-updated", &snap);
-        let _ = app_clone.emit(
-            "veliq://osd",
-            serde_json::json!({
-                "label": format!("WS {}", snap.active),
-                "detail": format!("{} window(s)", snap.counts[(snap.active.saturating_sub(1)) as usize])
-            }),
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            format!("WS {}", snap.active),
+            format!("{} window(s)", snap.counts[(snap.active.saturating_sub(1)) as usize]),
+            None,
         );
         snap
     })
@@ -5488,12 +5507,11 @@ pub async fn move_active_to_workspace(
         }
         use tauri::Emitter;
         let _ = app_clone.emit("veliq://workspaces-updated", &snap);
-        let _ = app_clone.emit(
-            "veliq://osd",
-            serde_json::json!({
-                "label": format!("-> WS {}", workspace.clamp(1, 5)),
-                "detail": "Moved window"
-            }),
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            format!("-> WS {}", workspace.clamp(1, 5)),
+            "Moved window",
+            None,
         );
         snap
     })
@@ -5541,12 +5559,11 @@ pub async fn toggle_active_float(
         };
         use tauri::Emitter;
         let _ = app_clone.emit("veliq://workspaces-updated", &snap);
-        let _ = app_clone.emit(
-            "veliq://osd",
-            serde_json::json!({
-                "label": if is_float { "FLOAT" } else { "TILED" },
-                "detail": "Window mode"
-            }),
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            if is_float { "FLOAT" } else { "TILED" },
+            "Active window",
+            None,
         );
         snap
     })
@@ -5573,10 +5590,7 @@ pub async fn swap_active_master(
         };
         use tauri::Emitter;
         let _ = app_clone.emit("veliq://workspaces-updated", &snap);
-        let _ = app_clone.emit(
-            "veliq://osd",
-            serde_json::json!({ "label": "MASTER", "detail": "Swapped primary pane" }),
-        );
+        crate::dock::controller::show_sway_osd(&app_clone, "MASTER", "Swapped primary pane", None);
         snap
     })
     .await
@@ -5649,4 +5663,222 @@ pub async fn import_dotfiles_json(
     })
     .await
     .map_err(|e| format!("Import dotfiles failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn toggle_active_monocle(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let (on, snap) = if let Some(ah) = active {
+            crate::windows::tiler::toggle_monocle(ah, &wins)
+        } else {
+            (false, crate::windows::tiler::snapshot())
+        };
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            if on { "MONOCLE" } else { "BSP GRID" },
+            if on { "Full tiled canvas" } else { "Restored panes" },
+            None,
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Toggle monocle failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn adjust_tiler_ratio(
+    delta: f32,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let wins = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            reg.windows.clone()
+        };
+        let (pct, snap) = crate::windows::tiler::adjust_master_ratio(delta, &wins);
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "SPLIT",
+            format!("Master {pct}%"),
+            Some(pct),
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Adjust ratio failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn swap_tiler_direction(
+    direction: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::windows::tiler::WorkspaceSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let snap = if let Some(ah) = active {
+            crate::windows::tiler::swap_direction(&direction, ah, &wins)
+        } else {
+            crate::windows::tiler::snapshot()
+        };
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &snap);
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "SWAP",
+            direction.to_uppercase(),
+            None,
+        );
+        snap
+    })
+    .await
+    .map_err(|e| format!("Swap direction failed: {e}"))
+}
+
+/// 1-click Pure Omarchy Desktop Escape: 30px minimal Waybar, hidden bottom dock,
+/// auto-BSP tiling, sharp 0px Win11 DWM corners, themed borders/captions, Win-key Walker menu,
+/// hidden desktop icons, dev debloat, and full theme cascade.
+#[tauri::command]
+pub async fn activate_pure_omarchy_preset(
+    theme_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DockSettings, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut next = state_arc
+            .settings
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let chosen = theme_id
+            .or_else(|| next.active_community_theme.clone())
+            .unwrap_or_else(|| "tokyo-night".to_string());
+
+        next.veliq_os_mode = true;
+        next.minimal_bar_mode = true;
+        next.hide_bottom_dock = true;
+        next.auto_tiling = true;
+        next.tiling_gap_px = 8;
+        next.active_window_border = true;
+        next.sharp_window_corners = true;
+        next.show_top_bar = true;
+        next.show_desktop_hud = false;
+        next.mode = "replacement".to_string();
+        next.studio_surface = "nocturne".to_string();
+        next.global_tiling_hotkeys = true;
+        next.intercept_win_key = true;
+        next.sync_windows_accent = true;
+        next.sync_wallpaper_theme = true;
+        next.sync_terminal_theme = true;
+        next.sync_editor_theme = true;
+        next.sync_browser_theme = true;
+        next.sync_starship_prompt = true;
+        next.auto_sync_global_theme = true;
+        next.active_community_theme = Some(chosen.clone());
+
+        let saved = state_arc.persist_and_broadcast_settings(&app_clone, next.sanitized(), false)?;
+        crate::windows::shell_hooks::set_shell_intercept_flags(
+            saved.intercept_win_key,
+            saved.intercept_win_e,
+        );
+
+        let dir = state_arc.app_data_dir.clone();
+        let opts = crate::integrations::theme_sync::GlobalThemeSyncOptions {
+            windows_accent: true,
+            wallpaper: true,
+            terminal: true,
+            editors: true,
+            windhawk_bridge: saved.sync_windhawk_bridge,
+            browser: true,
+            starship: true,
+        };
+        let _ = crate::integrations::theme_sync::sync_global_themes(&chosen, &opts, &dir);
+        let _ = crate::widgets::debloat::apply_dev_debloat_profile(&dir);
+        let _ = crate::widgets::debloat::set_debloat_tweak(&dir, "hide_desktop_icons", true);
+
+        let (wins, active) = {
+            let reg = state_arc.registry.read().unwrap_or_else(|p| p.into_inner());
+            (reg.windows.clone(), reg.active_hwnd)
+        };
+        let ws_snap = crate::windows::tiler::reconcile_windows(&wins, active, true);
+        use tauri::Emitter;
+        let _ = app_clone.emit("veliq://workspaces-updated", &ws_snap);
+        crate::dock::controller::show_sway_osd(
+            &app_clone,
+            "PURE MODE",
+            "BSP · 30px Bar · Sharp Corners",
+            None,
+        );
+        Ok(saved)
+    })
+    .await
+    .map_err(|e| format!("Pure Omarchy activation failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn list_web_apps(
+    state: State<'_, Arc<AppState>>,
+) -> Vec<crate::integrations::dotfiles::WebAppEntry> {
+    crate::integrations::dotfiles::list_web_apps(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub fn save_web_app(
+    name: String,
+    url: String,
+    category: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::integrations::dotfiles::WebAppEntry>, String> {
+    crate::integrations::dotfiles::save_web_app(&state.app_data_dir, &name, &url, &category)
+}
+
+#[tauri::command]
+pub fn delete_web_app(
+    id: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::integrations::dotfiles::WebAppEntry>, String> {
+    crate::integrations::dotfiles::delete_web_app(&state.app_data_dir, &id)
+}
+
+#[tauri::command]
+pub fn launch_web_app(url: String) -> Result<(), String> {
+    crate::integrations::dotfiles::launch_web_app(&url)
+}
+
+#[tauri::command]
+pub fn emit_sway_osd(
+    label: String,
+    detail: Option<String>,
+    percent: Option<u32>,
+    app: AppHandle,
+) {
+    crate::dock::controller::show_sway_osd(
+        &app,
+        label,
+        detail.unwrap_or_default(),
+        percent,
+    );
 }

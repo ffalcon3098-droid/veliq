@@ -1769,7 +1769,11 @@ export const dockBridge = {
         autoTiling: false,
         gapPx: 10,
         activeBorder: true,
+        sharpCorners: false,
+        masterRatioPct: 55,
+        monocle: false,
         floatingCount: 0,
+        activeTitle: "",
       });
     }
     return invoke<import("../types/dock").WorkspaceSnapshot>("get_workspace_snapshot");
@@ -1793,6 +1797,49 @@ export const dockBridge = {
 
   swapActiveMaster(): Promise<import("../types/dock").WorkspaceSnapshot> {
     return invoke<import("../types/dock").WorkspaceSnapshot>("swap_active_master");
+  },
+
+  toggleActiveMonocle(): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("toggle_active_monocle");
+  },
+
+  adjustTilerRatio(delta: number): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("adjust_tiler_ratio", { delta });
+  },
+
+  swapTilerDirection(direction: "left" | "right" | "up" | "down"): Promise<import("../types/dock").WorkspaceSnapshot> {
+    return invoke<import("../types/dock").WorkspaceSnapshot>("swap_tiler_direction", { direction });
+  },
+
+  activatePureOmarchyPreset(themeId?: string | null): Promise<DockSettings> {
+    return invoke<DockSettings>("activate_pure_omarchy_preset", { themeId: themeId ?? null });
+  },
+
+  listWebApps(): Promise<import("../types/dock").WebAppEntry[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").WebAppEntry[]>("list_web_apps");
+  },
+
+  saveWebApp(name: string, url: string, category: string): Promise<import("../types/dock").WebAppEntry[]> {
+    return invoke<import("../types/dock").WebAppEntry[]>("save_web_app", { name, url, category });
+  },
+
+  deleteWebApp(id: string): Promise<import("../types/dock").WebAppEntry[]> {
+    return invoke<import("../types/dock").WebAppEntry[]>("delete_web_app", { id });
+  },
+
+  launchWebApp(url: string): Promise<void> {
+    return invoke<void>("launch_web_app", { url });
+  },
+
+  emitSwayOsd(label: string, detail?: string | null, percent?: number | null): Promise<void> {
+    return invoke<void>("emit_sway_osd", {
+      label,
+      detail: detail ?? null,
+      percent: percent ?? null,
+    });
   },
 
   listDevStackTools(): Promise<import("../types/dock").DevStackTool[]> {

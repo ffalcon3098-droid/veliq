@@ -19,6 +19,11 @@ const VeliqOsLauncher = React.lazy(() =>
     default: m.VeliqOsLauncher,
   }))
 );
+const OmarchyMenu = React.lazy(() =>
+  import("../VeliqOS/OmarchyMenu").then((m) => ({
+    default: m.OmarchyMenu,
+  }))
+);
 const VeliqFilesWindow = React.lazy(() =>
   import("../VeliqOS/VeliqFilesWindow").then((m) => ({
     default: m.VeliqFilesWindow,
@@ -224,28 +229,45 @@ export const DockPanelHost: React.FC = () => {
 
       {panelState.kind === "os-launcher" && (
         <Suspense fallback={null}>
-          <VeliqOsLauncher
-            settings={settings}
-            runningApps={snapshot.apps}
-            onActivateRunningApp={(group) => {
-              void activateAppGroup(group);
-              closePanel();
-            }}
-            onUpdateSettings={(next) => {
-              void updateSettings(next);
-            }}
-            onOpenFiles={() => {
-              closePanel();
-              void dockBridge.openVeliqFilesWindow().catch(() => {});
-            }}
-            onOpenSettings={(cat) => {
-              void setSettingsOpen(true, cat);
-            }}
-            onOpenLegacyWindowsStart={() => {
-              void openWindowsStart();
-            }}
-            onClose={closePanel}
-          />
+          {settings.minimalBarMode ? (
+            <OmarchyMenu
+              settings={settings}
+              onUpdateSettings={(next) => {
+                void updateSettings(next);
+              }}
+              onOpenFiles={() => {
+                closePanel();
+                void dockBridge.openVeliqFilesWindow().catch(() => {});
+              }}
+              onOpenSettings={(cat) => {
+                void setSettingsOpen(true, cat);
+              }}
+              onClose={closePanel}
+            />
+          ) : (
+            <VeliqOsLauncher
+              settings={settings}
+              runningApps={snapshot.apps}
+              onActivateRunningApp={(group) => {
+                void activateAppGroup(group);
+                closePanel();
+              }}
+              onUpdateSettings={(next) => {
+                void updateSettings(next);
+              }}
+              onOpenFiles={() => {
+                closePanel();
+                void dockBridge.openVeliqFilesWindow().catch(() => {});
+              }}
+              onOpenSettings={(cat) => {
+                void setSettingsOpen(true, cat);
+              }}
+              onOpenLegacyWindowsStart={() => {
+                void openWindowsStart();
+              }}
+              onClose={closePanel}
+            />
+          )}
         </Suspense>
       )}
 

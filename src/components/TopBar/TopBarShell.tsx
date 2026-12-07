@@ -105,7 +105,11 @@ export const TopBarShell: React.FC = () => {
     autoTiling: false,
     gapPx: 10,
     activeBorder: true,
+    sharpCorners: false,
+    masterRatioPct: 55,
+    monocle: false,
     floatingCount: 0,
+    activeTitle: "",
   });
   const [powerStatus, setPowerStatus] = useState<PowerStatusSnapshot | null>(null);
   const prevDoneCountRef = useRef<number>(agentSnapshot.analytics.doneCount);
@@ -403,6 +407,185 @@ export const TopBarShell: React.FC = () => {
               <X size={11} />
             </button>
           </div>
+        ) : settings.veliqOsMode && settings.minimalBarMode ? (
+          <>
+            {/* PURE 3-CLUSTER OMARCHY WAYBAR — Left: Menu + 1..5 Workspaces + BSP/MON + Active Window */}
+            <div className="topbar-section topbar-left">
+              <button
+                type="button"
+                className="topbar-item topbar-os-btn"
+                onClick={() => void dockBridge.openPanel("os-launcher", null).catch(() => {})}
+                title="Menu (Win)"
+                style={{ color: "var(--q-accent)", fontWeight: 700 }}
+              >
+                <span>◆</span>
+              </button>
+
+              <div
+                className="topbar-ws-strip"
+                role="tablist"
+                aria-label="Workspaces"
+                onWheel={(e) => {
+                  const nowMs = Date.now();
+                  if (nowMs - lastWheelSwitchRef.current < 240) return;
+                  lastWheelSwitchRef.current = nowMs;
+                  const delta = e.deltaY > 0 ? 1 : -1;
+                  const nextWs = ((wsSnap.active - 1 + delta + 5) % 5) + 1;
+                  void dockBridge.switchTilerWorkspace(nextWs).catch(() => {});
+                }}
+              >
+                {[1, 2, 3, 4, 5].map((n) => {
+                  const count = wsSnap.counts[n - 1] ?? 0;
+                  const isActive = wsSnap.active === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`topbar-ws-pill ${isActive ? "is-active" : ""}${
+                        count > 0 ? " has-windows" : ""
+                      }`}
+                      onClick={() => void dockBridge.switchTilerWorkspace(n).catch(() => {})}
+                      title={`Workspace ${n} (${count} · Ctrl+Alt+${n})`}
+                    >
+                      <span>{n}</span>
+                      {count > 0 && !isActive && <i className="topbar-ws-dot" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-bsp-pill ${
+                  settings.autoTiling ? "is-on" : ""
+                }`}
+                onClick={() =>
+                  void updateSettings({
+                    ...settings,
+                    autoTiling: !settings.autoTiling,
+                  })
+                }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void dockBridge.retileNow().catch(() => {});
+                }}
+                title={
+                  settings.autoTiling
+                    ? `BSP ${wsSnap.masterRatioPct}% (Click off · Right-click retile · Ctrl+Alt+T)`
+                    : "Floating (Click to enable BSP Auto-Tiling · Ctrl+Alt+T)"
+                }
+              >
+                <span className="topbar-mono">
+                  {wsSnap.monocle ? "MON" : settings.autoTiling ? "BSP" : "FLT"}
+                </span>
+              </button>
+
+              {wsSnap.activeTitle && (
+                <span className="topbar-active-title" title={wsSnap.activeTitle}>
+                  {wsSnap.activeTitle}
+                </span>
+              )}
+            </div>
+
+            {/* Center: Crisp Monospace Clock */}
+            <div className="topbar-section topbar-center">
+              <button
+                type="button"
+                className={`topbar-clock ${
+                  activePopover === "calendar" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(
+                    activePopover === "calendar" ? null : "calendar"
+                  )
+                }
+                title="Calendar"
+              >
+                <span className="topbar-clock-time">{time}</span>
+                <span className="topbar-clock-dot" aria-hidden="true" />
+                <span className="topbar-clock-date">{date}</span>
+              </button>
+            </div>
+
+            {/* Right: Minimal Monochrome Telemetry + Scroll Volume + Power */}
+            <div className="topbar-section topbar-right">
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "system" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "system" ? null : "system")
+                }
+                title="Activity Monitor (CPU · RAM)"
+              >
+                <span>CPU {Math.round(telemetry.system.cpuPercent)}%</span>
+                <span className="topbar-mono-div">·</span>
+                <span>RAM {Math.round(telemetry.system.ramPercent)}%</span>
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "controls" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(
+                    activePopover === "controls" ? null : "controls"
+                  )
+                }
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 5 : -5;
+                  const nextVol = Math.max(
+                    0,
+                    Math.min(100, Math.round((telemetry.system.volumePercent ?? 50) + delta))
+                  );
+                  void dockBridge.setSystemVolume(nextVol).catch(() => {});
+                }}
+                title="Audio & Network (Scroll to adjust volume)"
+              >
+                {telemetry.system.wifiConnected ? (
+                  <Wifi size={11} />
+                ) : (
+                  <WifiOff size={11} className="tb-muted" />
+                )}
+                {telemetry.system.isMuted ? (
+                  <VolumeX size={11} className="tb-muted" />
+                ) : (
+                  <Volume2 size={11} />
+                )}
+                <span>{telemetry.system.isMuted ? "MUTE" : `${telemetry.system.volumePercent}%`}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "power" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "power" ? null : "power")
+                }
+                title="Power & Display"
+              >
+                {telemetry.system.isLaptop && telemetry.system.batteryPercent !== null ? (
+                  <>
+                    {telemetry.system.isCharging ? (
+                      <BatteryCharging size={11} />
+                    ) : (
+                      <Battery size={11} />
+                    )}
+                    <span>{Math.round(telemetry.system.batteryPercent)}%</span>
+                  </>
+                ) : (
+                  <Zap size={11} />
+                )}
+              </button>
+            </div>
+          </>
         ) : (
           <>
             {/* LEFT SLOT: VELIQ OS Launcher + Files + Workspaces + Contextual live items */}

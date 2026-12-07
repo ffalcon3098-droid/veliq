@@ -2220,11 +2220,12 @@ pub fn sync_global_themes(
         }
     }
 
-    // Always synchronize live native Win11 DWM active window border palette
+    // Always synchronize live native Win11 DWM active window border + caption + text palette
     crate::windows::tiler::set_border_palette(crate::windows::tiler::BorderPalette {
         active_rgb: parse_hex_rgb(&pal.accent),
         inactive_rgb: parse_hex_rgb(&pal.border),
         caption_rgb: parse_hex_rgb(&pal.bg),
+        text_rgb: parse_hex_rgb(&pal.fg),
     });
 
     if opts.browser {
@@ -2279,6 +2280,7 @@ pub fn apply_border_palette_for_preset(preset_id: &str, app_data_dir: &Path) {
         active_rgb: parse_hex_rgb(&pal.accent),
         inactive_rgb: parse_hex_rgb(&pal.border),
         caption_rgb: parse_hex_rgb(&pal.bg),
+        text_rgb: parse_hex_rgb(&pal.fg),
     });
 }
 
