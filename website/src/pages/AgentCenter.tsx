@@ -62,7 +62,7 @@ export function AgentCenter() {
                 style={{
                   padding: 14,
                   borderRadius: 12,
-                  background: 'rgba(255,255,255,0.03)',
+                  background: 'var(--paper)',
                   border: '1px solid var(--v-border)',
                   display: 'flex',
                   flexDirection: 'column',

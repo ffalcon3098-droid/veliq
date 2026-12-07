@@ -39,10 +39,14 @@ export function SiteLink({
 export function Brand() {
   return (
     <SiteLink href="/" className="v-brand" aria-label="VELIQ home">
-      <span className="v-brand-mark" aria-hidden="true">
-        ◆
-      </span>
-      <span>veliq</span>
+      <img
+        className="v-brand-img"
+        src="/veliq-wordmark.png"
+        alt="VELIQ"
+        width="102"
+        height="22"
+        decoding="async"
+      />
       <span className="v-brand-ver">v0.5</span>
     </SiteLink>
   );
