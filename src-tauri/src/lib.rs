@@ -165,6 +165,29 @@ pub fn run() {
             }
             if first_install {
                 let _ = settings::save_settings(&app_data_dir, &loaded_settings);
+                // First-run polish: generate and apply the default Tokyo Night 2.5K wallpaper &
+                // Windows accent in the background (backing up user's original wallpaper & DWM first).
+                let first_dir = app_data_dir.clone();
+                let first_theme = loaded_settings
+                    .active_community_theme
+                    .clone()
+                    .unwrap_or_else(|| "tokyo-night".to_string());
+                let _ = std::thread::Builder::new()
+                    .name("veliq-first-install-theme".into())
+                    .spawn(move || {
+                        let opts = integrations::theme_sync::GlobalThemeSyncOptions {
+                            windows_accent: true,
+                            wallpaper: true,
+                            terminal: false,
+                            editors: false,
+                            windhawk_bridge: false,
+                        };
+                        let _ = integrations::theme_sync::sync_global_themes(
+                            &first_theme,
+                            &opts,
+                            &first_dir,
+                        );
+                    });
             }
             let _ = settings::sync_windows_autostart_with_options(
                 loaded_settings.start_with_windows,

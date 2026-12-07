@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.5.0',
+    version: 'v0.5.1',
     tag: 'LATEST · LIVE',
     latest: true,
+    title: 'Instant Out-of-the-Box Full Desktop Experience (Tokyo Night + 2.5K Wallpaper + Waybar + HUD)',
+    summary:
+      'Fresh installs now launch straight into VELIQ’s unified full-width AppBar Waybar, Tokyo Night palette, automatic 2560×1440 aurora wallpaper, Windows 11 DWM accent sync, and Desktop HUD out of the box—while backing up your original Windows wallpaper & colors first so Restore Windows remains 1-click reversible.',
+  },
+  {
+    version: 'v0.5.0',
+    tag: 'STUDIO RELEASE',
+    latest: false,
     title: '10 Curated Themes, Automatic 2.5K Wallpapers, Visual Theme Studio, Live Files Inspector & Activity Monitor',
     summary:
       'Expanded the built-in palette to 10 curated themes (adding Everforest Deep, Rosé Pine Moon, Kanagawa Wave, Dracula Nocturne, Solarized Dune, and Sakura Ink) with bespoke 2560×1440 procedural wallpapers that switch automatically on click. Launched the Visual Community Theme Studio with live color pickers, 1-click Remix, 7 automatic wallpaper styles, and friendly 6-line .json theme sharing. Upgraded Files with sortable Name/Type/Size/Date columns, Grid View image thumbnails, HD/SVG Live Inspector with Lightbox zoom, and syntax-highlighted code previews. Rebuilt Task Manager as a full Activity Monitor with uptime/threads strip, Pause/Live mode, inline heat bars, and safe 2-step End Task. Added Running Now pills and an instant math calculator to the Start Menu. Completed a full security & stability audit across Rust backend and React frontend (fixing JSONC UTF-8 preservation, Win32 ShellExecuteW launches, native SetSuspendState sleep, Win+L hook safety, and async non-blocking file operations).',

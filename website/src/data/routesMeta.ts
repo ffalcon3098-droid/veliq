@@ -37,9 +37,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.5.0 for Windows',
+    title: 'Download VELIQ v0.5.1 for Windows',
     description:
-      'Download VELIQ v0.5.0 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
+      'Download VELIQ v0.5.1 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {

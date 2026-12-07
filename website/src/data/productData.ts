@@ -161,21 +161,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.5.0',
-  edition: 'v0.5 Studio',
+  version: '0.5.1',
+  edition: 'v0.5.1 Studio',
   exe: {
-    label: 'VELIQ v0.5.0 for Windows (NSIS Setup)',
-    filename: 'veliq_0.5.0_x64-setup.exe',
-    size: '10.99 MB',
-    url: '/downloads/veliq_0.5.0_x64-setup.exe',
-    sha256: 'aff788bcdfcef3a621e21dcf1084d75ee2d5f690145f8a902680d7f839c66a45',
+    label: 'VELIQ v0.5.1 for Windows (NSIS Setup)',
+    filename: 'veliq_0.5.1_x64-setup.exe',
+    size: '11.00 MB',
+    url: '/downloads/veliq_0.5.1_x64-setup.exe',
+    sha256: '953d68c28f9fd4a0f527c46f48608ad3ea32a87ba33f264bcfd70f37dc12759f',
   },
   msi: {
-    label: 'VELIQ v0.5.0 for Windows (MSI Installer)',
-    filename: 'veliq_0.5.0_x64_en-US.msi',
-    size: '11.12 MB',
-    url: '/downloads/veliq_0.5.0_x64_en-US.msi',
-    sha256: '463a84b9979a719f597bcb2e88eb38424493518aaf4ad486fc320406d3d33ebf',
+    label: 'VELIQ v0.5.1 for Windows (MSI Installer)',
+    filename: 'veliq_0.5.1_x64_en-US.msi',
+    size: '11.13 MB',
+    url: '/downloads/veliq_0.5.1_x64_en-US.msi',
+    sha256: '1c332fda862f51c5baa0254500ffe0bd7f14e5176a541fd40facda9ec4fb1586',
   },
   updaterRepo:
     'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',
