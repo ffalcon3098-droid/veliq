@@ -65,6 +65,7 @@ import { SystemMonitorPopover } from "./SystemMonitorPopover";
 import { PowerBatteryPopover } from "./PowerBatteryPopover";
 import { MonitorsPopover } from "./MonitorsPopover";
 import { AudioMixerPopover } from "./AudioMixerPopover";
+import { SystemTrayPopover } from "./SystemTrayPopover";
 import { ClipboardHistoryPopover } from "./ClipboardHistoryPopover";
 import { WorkspacesPopover } from "./WorkspacesPopover";
 import { PicoPopover } from "./PicoPopover";
@@ -307,6 +308,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
     power: isTr ? "Güç ve Batarya" : "Power & Battery",
     monitors: isTr ? "Ekranlar" : "Displays",
     audio: isTr ? "Ses Mikseri" : "Audio Mixer",
+    tray: isTr ? "Sistem Tepsisi" : "System Tray",
     clipboard: isTr ? "Pano Geçmişi" : "Clipboard History",
     downloads: isTr ? "Hızlı Klasörler" : "Quick Folders",
     workspaces: isTr ? "Çalışma Alanları" : "Workspaces",
@@ -348,6 +350,7 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
         activePopover !== "system" &&
         activePopover !== "monitors" &&
         activePopover !== "audio" &&
+        activePopover !== "tray" &&
         activePopover !== "power" &&
         activePopover !== "clipboard" && <div className="settings-header">
         <span className="settings-title">{titleMap[activePopover]}</span>
@@ -1054,6 +1057,10 @@ export const DockWidgetPopover: React.FC<DockWidgetPopoverProps> = ({
 
       {activePopover === "audio" && (
         <AudioMixerPopover onClose={onClose} />
+      )}
+
+      {activePopover === "tray" && (
+        <SystemTrayPopover onClose={onClose} />
       )}
 
       {activePopover === "clipboard" && (

@@ -6115,3 +6115,21 @@ pub async fn toggle_screen_recording(
 pub fn get_screen_recording_status() -> crate::widgets::capture::RecordingStatus {
     crate::widgets::capture::get_screen_recording_status()
 }
+
+#[tauri::command]
+pub async fn list_system_tray_apps(
+) -> Result<Vec<crate::widgets::tray::TrayAppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::tray::list_system_tray_apps)
+        .await
+        .map_err(|e| format!("System tray probe failed: {e}"))
+}
+
+#[tauri::command]
+pub fn activate_tray_app(exe_path: String, hwnd: Option<u64>) -> Result<(), String> {
+    crate::widgets::tray::activate_tray_app(&exe_path, hwnd)
+}
+
+#[tauri::command]
+pub fn open_windows_tray_overflow() {
+    crate::widgets::tray::open_windows_tray_overflow();
+}

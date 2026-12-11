@@ -300,6 +300,15 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
           },
         },
         {
+          id: "cmd:tray",
+          label: isTr ? "Sistem Tepsisi & Gizli İkonlar (System Tray)" : "System Tray & Windows Hidden Icons",
+          keys: "tray system tray hidden icons overflow tepsi",
+          tag: "TRAY",
+          run: () => {
+            onOpenPopover?.("tray");
+          },
+        },
+        {
           id: "cmd:audio",
           label: isTr ? "Ses Mikseri (Uygulama Bazlı · Wiremix)" : "Audio Mixer (Per-App Volume · Mic)",
           keys: "audio mixer volume mic wiremix ses",
@@ -887,6 +896,13 @@ export const OmarchyMenu: React.FC<OmarchyMenuProps> = ({
       ];
     } else if (page === "setup") {
       rawList = [
+        {
+          id: "open-tray",
+          label: isTr ? "Sistem Tepsisi (Arka Plan & Gizli İkonlar)" : "System Tray (Background & Hidden Icons)",
+          tag: "TRAY",
+          icon: <AppWindow size={13} />,
+          action: () => onOpenPopover?.("tray"),
+        },
         {
           id: "open-monitors",
           label: isTr ? "Ekranlar (Çözünürlük · Hz · Döndür · Yansıt)" : "Displays & Monitors (Res · Hz · Rotate · Extend)",

@@ -736,6 +736,7 @@ export type ActivePopover =
   | "power"
   | "monitors"
   | "audio"
+  | "tray"
   | "clipboard"
   | "downloads"
   | "workspaces"
@@ -1224,4 +1225,17 @@ export interface RecordingStatus {
   ffmpegAvailable: boolean;
   outputPath: string | null;
   elapsedSecs: number;
+}
+
+export interface TrayAppEntry {
+  id: string;
+  name: string;
+  tooltip: string;
+  exeName: string;
+  exePath: string;
+  pid: number;
+  hwnd: number | null;
+  iconDataUrl: string | null;
+  isPromoted: boolean;
+  killable: boolean;
 }

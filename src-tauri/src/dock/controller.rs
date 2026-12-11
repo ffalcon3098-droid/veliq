@@ -1034,6 +1034,9 @@ impl MainThreadDockRuntime {
             "popover" if input.panel_state.popover_id.as_deref() == Some("audio") => {
                 (438.0, max_panel_h.min(520.0))
             }
+            "popover" if input.panel_state.popover_id.as_deref() == Some("tray") => {
+                (396.0, max_panel_h.min(486.0))
+            }
             "popover" if input.panel_state.popover_id.as_deref() == Some("media") => {
                 (344.0, max_panel_h.min(316.0))
             }

@@ -20,6 +20,7 @@ pub mod ports;
 pub mod power;
 pub mod snippets;
 pub mod system;
+pub mod tray;
 
 use crate::integrations::github::GitHubSnapshot;
 use crate::integrations::weather::WeatherSnapshot;

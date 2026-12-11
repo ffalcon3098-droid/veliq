@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AppWindow,
+  Bot,
+  Camera,
   Check,
   Cpu,
+  Download,
   FolderOpen,
   LayoutDashboard,
   Lock,
@@ -14,12 +17,14 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  ScanText,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Terminal,
+  Video,
   Volume2,
   X,
 } from "lucide-react";
@@ -30,10 +35,12 @@ import {
   detectActiveThemePreset,
 } from "../../themes/themePresets";
 import type {
+  AiCliTool,
   AppGroup,
   CommunityThemeManifest,
   DockSettings,
   InstalledAppEntry,
+  RecordingStatus,
   WindhawkEngineStatus,
 } from "../../types/dock";
 import { ThemeStudioPanel, getThemeWallpaperPreviewCss } from "./ThemeStudioPanel";
@@ -51,7 +58,7 @@ interface VeliqOsLauncherProps {
   onClose: () => void;
 }
 
-type LauncherTab = "apps" | "themes" | "os";
+type LauncherTab = "apps" | "ai" | "themes" | "os";
 
 export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   settings,
@@ -68,6 +75,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("all");
   const [apps, setApps] = useState<InstalledAppEntry[]>([]);
+  const [aiTools, setAiTools] = useState<AiCliTool[]>([]);
+  const [recState, setRecState] = useState<RecordingStatus | null>(null);
   const [communityThemes, setCommunityThemes] = useState<CommunityThemeManifest[]>([]);
   const [windhawk, setWindhawk] = useState<WindhawkEngineStatus | null>(null);
   const [focusedIdx, setFocusedIdx] = useState(0);
@@ -88,6 +97,8 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
   useEffect(() => {
     searchRef.current?.focus();
     dockBridge.listInstalledApps().then(setApps).catch(() => {});
+    dockBridge.listAiCliTools().then(setAiTools).catch(() => {});
+    dockBridge.getScreenRecordingStatus().then(setRecState).catch(() => {});
     dockBridge.listCommunityThemes().then(setCommunityThemes).catch(() => {});
     dockBridge.getWindhawkStatus().then(setWindhawk).catch(() => {});
   }, []);
@@ -338,6 +349,20 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === "ai"}
+            className={`vos-seg-tab ${tab === "ai" ? "is-active" : ""}`}
+            onClick={() => {
+              setTab("ai");
+              dockBridge.listAiCliTools().then(setAiTools).catch(() => {});
+              dockBridge.getScreenRecordingStatus().then(setRecState).catch(() => {});
+            }}
+          >
+            <Bot size={13} />
+            <span>{isTr ? "AI & Araçlar" : "AI & Tools"}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === "themes"}
             className={`vos-seg-tab ${tab === "themes" ? "is-active" : ""}`}
             onClick={() => setTab("themes")}
@@ -535,6 +560,207 @@ export const VeliqOsLauncher: React.FC<VeliqOsLauncherProps> = ({
                 </section>
               </>
             )}
+          </>
+        )}
+
+        {tab === "ai" && (
+          <>
+            <section className="vos-block">
+              <div className="vos-section-label">
+                <span>{isTr ? "Donanım, Yakalama & Ekran" : "Hardware, Capture & Displays"}</span>
+              </div>
+              <div className="vos-quick-strip" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() => void dockBridge.openPanel("popover", "monitors").catch(() => {})}
+                >
+                  <Monitor size={15} />
+                  <span>{isTr ? "Ekranlar (Hz · Döndür)" : "Displays (Hz · Rotate)"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() => void dockBridge.openPanel("popover", "audio").catch(() => {})}
+                >
+                  <Volume2 size={15} />
+                  <span>{isTr ? "Ses Mikseri (Uygulama)" : "Audio Mixer (Per-App)"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() => void dockBridge.openPanel("popover", "power").catch(() => {})}
+                >
+                  <Power size={15} />
+                  <span>{isTr ? "Güç & Hibernate" : "Power & Hibernate"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={async () => {
+                    try {
+                      const res = await dockBridge.captureFullscreenScreenshot();
+                      setBusyMsg(
+                        isTr
+                          ? `Ekran görüntüsü kaydedildi ve panoya kopyalandı (${res.width}×${res.height})`
+                          : `Saved & copied screenshot (${res.width}×${res.height})`
+                      );
+                    } catch (err) {
+                      setBusyMsg(err instanceof Error ? err.message : String(err));
+                    }
+                  }}
+                >
+                  <Camera size={15} />
+                  <span>{isTr ? "Tam Ekran Görüntüsü" : "Full Screenshot"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={async () => {
+                    setBusyMsg(isTr ? "Panodaki görsel okunuyor (WinRT OCR)..." : "Running offline WinRT OCR...");
+                    try {
+                      const res = await dockBridge.ocrClipboardImage();
+                      setBusyMsg(
+                        isTr
+                          ? `OCR kopyalandı (${res.lineCount} satır): "${res.text.slice(0, 60)}"`
+                          : `OCR copied (${res.lineCount} lines): "${res.text.slice(0, 60)}"`
+                      );
+                    } catch (err) {
+                      setBusyMsg(err instanceof Error ? err.message : String(err));
+                    }
+                  }}
+                >
+                  <ScanText size={15} />
+                  <span>{isTr ? "Panodan Metin Oku (OCR)" : "Clipboard OCR"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={async () => {
+                    try {
+                      const st = await dockBridge.toggleScreenRecording();
+                      setRecState(st);
+                      setBusyMsg(
+                        st.recording
+                          ? isTr
+                            ? "MP4 ekran kaydı başladı..."
+                            : "MP4 screen recording started..."
+                          : isTr
+                            ? `Kayıt kaydedildi: ${st.outputPath ?? ""}`
+                            : `Saved recording: ${st.outputPath ?? ""}`
+                      );
+                    } catch (err) {
+                      setBusyMsg(err instanceof Error ? err.message : String(err));
+                    }
+                  }}
+                >
+                  <Video size={15} />
+                  <span>
+                    {recState?.recording
+                      ? isTr
+                        ? "Kaydı Durdur (REC ●)"
+                        : "Stop Recording (REC ●)"
+                      : isTr
+                        ? "Ekran Kaydı (MP4)"
+                        : "Record Screen (MP4)"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() => {
+                    void dockBridge.openScreensaverWindow().catch(() => {});
+                    onClose();
+                  }}
+                >
+                  <Sparkles size={15} />
+                  <span>{isTr ? "Ekran Koruyucu" : "Screensaver"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vos-quick-tile"
+                  onClick={() => {
+                    void dockBridge.toggleAgentCenter(true).catch(() => {});
+                    onClose();
+                  }}
+                >
+                  <Bot size={15} />
+                  <span>AI Agent Center</span>
+                </button>
+              </div>
+            </section>
+
+            <section className="vos-block">
+              <div className="vos-section-label">
+                <span>{isTr ? "AI Dev Layout & Swarm Başlatıcı (TDL / TSL)" : "AI Dev Layouts & Terminal Swarms (TDL / TSL)"}</span>
+              </div>
+              <div className="vos-quick-strip" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+                {(
+                  [
+                    ["VS Code + Claude", "code", "claude", 1],
+                    ["Cursor + Claude", "cursor", "claude", 1],
+                    ["VS Code + Codex", "code", "codex", 1],
+                    ["VS Code + Gemini", "code", "gemini", 1],
+                    ["Swarm ×2 Terminal", "none", "claude", 2],
+                    ["Swarm ×4 (2×2 Grid)", "none", "claude", 4],
+                  ] as const
+                ).map(([label, ed, ag, panes]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="vos-quick-tile"
+                    onClick={async () => {
+                      try {
+                        await dockBridge.launchAiDevLayout("", ed, ag, panes);
+                        onClose();
+                      } catch (err) {
+                        setBusyMsg(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                  >
+                    <Terminal size={14} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="vos-block">
+              <div className="vos-section-label">
+                <span>{isTr ? "AI Kodlama CLI Araçları (Tek Tık Kur / Başlat)" : "AI Coding CLIs (1-Click Install / Launch)"}</span>
+                <span>{aiTools.filter((t) => t.installed).length}/{aiTools.length}</span>
+              </div>
+              <div className="vos-app-grid-3">
+                {aiTools.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    className="vos-app-row"
+                    onClick={async () => {
+                      try {
+                        if (tool.installed) {
+                          await dockBridge.launchAiDevLayout("", "none", tool.id, 1);
+                          onClose();
+                        } else {
+                          const msg = await dockBridge.installAiCliTool(tool.id);
+                          setBusyMsg(msg);
+                        }
+                      } catch (err) {
+                        setBusyMsg(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                  >
+                    <span className="vos-app-badge">
+                      {tool.installed ? <Check size={13} /> : <Download size={13} />}
+                    </span>
+                    <span className="vos-app-copy">
+                      <strong>{tool.name}</strong>
+                      <small>{tool.installed ? (isTr ? "HAZIR · BAŞLAT" : "READY · LAUNCH") : isTr ? "KUR" : "INSTALL"}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
           </>
         )}
 

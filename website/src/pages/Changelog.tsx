@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.6.2',
+    version: 'v0.6.3',
     tag: 'LATEST · LIVE',
     latest: true,
+    title: 'Native Windows System Tray (^ Hidden Icons), Top Bar Displays & Audio Mixer Buttons, Start Menu AI & Tools Tab & Task Manager Column Fix',
+    summary:
+      'Added native Windows System Tray support directly in the Top Bar (^ button in both Normal & 30px Minimal Waybar): left-click opens the live System Tray popover listing active background tray apps (Discord, Steam, NVIDIA, Tailscale, OBS, etc.) with real extracted icons, click-to-focus/restore, and 2-step quit; right-click (or the top button) summons the real Windows 11 Hidden Icons Overflow flyout (Win+B) for native tray context menus. Surfaced 1-click Displays and Per-App Audio Mixer icons directly on the Top Bar, added a dedicated AI & Tools tab to the Start Menu (AI CLI 1-click install/launch, TDL/Swarm layouts, Offline WinRT OCR, Screenshot, MP4 Recorder, Screensaver), and fixed a CSS grid-column shift bug in Task Manager process rows so names, CPU%, RAM, and End Task align pixel-perfectly.',
+  },
+  {
+    version: 'v0.6.2',
+    tag: 'OMARCHY SUITE',
+    latest: false,
     title: 'Omarchy Hardware & AI Suite: Native Displays Panel, 2-Tab Task Manager, Redesigned Files & Start Menu, AI CLI/Swarm Layouts, Offline WinRT OCR, MP4 Recorder, Per-App Audio Mixer & Minimal Screensaver',
     summary:
       'Rebuilt the core desktop surfaces and added full Omarchy-grade Windows hardware modules: (1) Full-height 2-tab Task Manager (Processes + Performance live area charts, 60-process searchable table, fixed 368px popover clamp, selected-process End Task bar); (2) Redesigned File Explorer with unified titlebar tabs, click-to-edit Ctrl+L path bar, collapsible Inspector, and full right-click context menu; (3) Full-width Start Menu removing duplicate sidebars with segmented Apps/Themes/Desktop tabs and live calculator; (4) Native Win32 Displays Panel (resolution, 60–240Hz refresh pills, 0–270° rotation with CDS_TEST safety, PC Only/Duplicate/Extend/2nd Only topology); (5) Power & Sleep Pro with native Hibernation toggle/trigger and a theme-colored fullscreen Minimal ASCII Screensaver; (6) AI Agents & Dev Layouts (1-click install/launch for Claude Code, Codex, Gemini CLI, OpenCode, Aider, Ollama + TDL/TSL Editor + multi-pane Terminal Swarm launcher); (7) Capture Suite (instant GDI fullscreen PNG save+copy, 100% offline Windows WinRT OCR from clipboard images, and clean FFmpeg MP4 screen recorder) plus Desktop Per-App CoreAudio Mixer.',

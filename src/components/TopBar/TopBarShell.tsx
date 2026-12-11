@@ -4,6 +4,7 @@ import {
   BatteryCharging,
   Bot,
   Check,
+  ChevronUp,
   ClipboardList,
   Cloud,
   CloudRain,
@@ -12,6 +13,7 @@ import {
   FolderOpen,
   Layers,
   ListTodo,
+  Monitor,
   Moon,
   Palette,
   Pause,
@@ -585,6 +587,49 @@ export const TopBarShell: React.FC = () => {
               <button
                 type="button"
                 className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "tray" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "tray" ? null : "tray")
+                }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  void dockBridge.openWindowsTrayOverflow().catch(() => {});
+                }}
+                title="System Tray (Left-click: VELIQ Tray · Right-click: Windows Hidden Icons)"
+              >
+                <ChevronUp size={12} />
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "monitors" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "monitors" ? null : "monitors")
+                }
+                title="Displays (Resolution · Hz · Rotate · Extend)"
+              >
+                <Monitor size={11} />
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
+                  activePopover === "audio" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "audio" ? null : "audio")
+                }
+                title="Per-App Audio Mixer"
+              >
+                <SlidersHorizontal size={11} />
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item topbar-mono-cluster ${
                   activePopover === "power" ? "is-open" : ""
                 }`}
                 onClick={() =>
@@ -1025,6 +1070,49 @@ export const TopBarShell: React.FC = () => {
                   <Coffee size={12} className="tb-accent-amber" />
                 </button>
               )}
+
+              <button
+                type="button"
+                className={`topbar-item ${
+                  activePopover === "tray" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "tray" ? null : "tray")
+                }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  void dockBridge.openWindowsTrayOverflow().catch(() => {});
+                }}
+                title="System Tray (Left-click: Active Tray Apps · Right-click: Windows Hidden Icons)"
+              >
+                <ChevronUp size={13} />
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item ${
+                  activePopover === "monitors" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "monitors" ? null : "monitors")
+                }
+                title="Displays & Monitors (Res · Hz · Rotate · Extend)"
+              >
+                <Monitor size={12} />
+              </button>
+
+              <button
+                type="button"
+                className={`topbar-item ${
+                  activePopover === "audio" ? "is-open" : ""
+                }`}
+                onClick={() =>
+                  setActivePopover(activePopover === "audio" ? null : "audio")
+                }
+                title="Audio Mixer (Per-App Volume · Mic)"
+              >
+                <SlidersHorizontal size={12} />
+              </button>
 
               <button
                 type="button"

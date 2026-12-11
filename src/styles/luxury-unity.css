@@ -484,6 +484,7 @@
 .widget-popover[data-popover="system"],
 .widget-popover[data-popover="monitors"],
 .widget-popover[data-popover="audio"],
+.widget-popover[data-popover="tray"],
 .widget-popover[data-popover="power"],
 .widget-popover[data-popover="clipboard"] {
   background: transparent !important;

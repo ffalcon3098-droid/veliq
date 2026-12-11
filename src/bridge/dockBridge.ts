@@ -1980,4 +1980,19 @@ export const dockBridge = {
     }
     return invoke<import("../types/dock").RecordingStatus>("get_screen_recording_status");
   },
+
+  listSystemTrayApps(): Promise<import("../types/dock").TrayAppEntry[]> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return Promise.resolve([]);
+    }
+    return invoke<import("../types/dock").TrayAppEntry[]>("list_system_tray_apps");
+  },
+
+  activateTrayApp(exePath: string, hwnd?: number | null): Promise<void> {
+    return invoke<void>("activate_tray_app", { exePath, hwnd: hwnd ?? null });
+  },
+
+  openWindowsTrayOverflow(): Promise<void> {
+    return invoke<void>("open_windows_tray_overflow");
+  },
 };

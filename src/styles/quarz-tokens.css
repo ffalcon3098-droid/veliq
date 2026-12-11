@@ -105,7 +105,7 @@
 
 /* --- Floating Tooltips, Popovers, Settings & Agent Center bound to tokens - */
 .panel-host-viewport[data-dock-theme] .dock-floating-tooltip,
-.panel-host-viewport[data-dock-theme] .widget-popover:not([data-popover="calendar"]):not([data-popover="downloads"]):not([data-popover="workspaces"]):not([data-popover="system"]):not([data-popover="monitors"]):not([data-popover="audio"]):not([data-popover="power"]):not([data-popover="clipboard"]),
+.panel-host-viewport[data-dock-theme] .widget-popover:not([data-popover="calendar"]):not([data-popover="downloads"]):not([data-popover="workspaces"]):not([data-popover="system"]):not([data-popover="monitors"]):not([data-popover="audio"]):not([data-popover="tray"]):not([data-popover="power"]):not([data-popover="clipboard"]),
 .panel-host-viewport[data-dock-theme] .dock-context-menu,
 .panel-host-viewport[data-dock-theme] .dock-bar-menu,
 .panel-host-viewport[data-dock-theme] .dock-folder-popover,

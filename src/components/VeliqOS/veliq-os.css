@@ -2267,6 +2267,7 @@
   font-size: 11.5px;
   font-weight: 600;
   color: var(--q-text);
+  white-space: nowrap;
 }
 
 .sm-proc-row-pro .sm-proc-kill {
@@ -2301,16 +2302,17 @@
 }
 
 .sm-row-heat {
-  position: absolute;
+  position: absolute !important;
   left: 0;
   top: 0;
   bottom: 0;
+  z-index: 0 !important;
   background: color-mix(in srgb, var(--q-accent) 9%, transparent);
   pointer-events: none;
   transition: width 320ms ease;
 }
 
-.sm-proc-row-pro > * {
+.sm-proc-row-pro > :not(.sm-row-heat) {
   position: relative;
   z-index: 1;
 }
@@ -2339,8 +2341,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 36px;
-  padding-top: 9px;
+  min-height: 40px;
+  padding: 8px 0 2px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
 }
@@ -2348,7 +2350,8 @@
 .sm-footer-sel {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  line-height: 1.3;
   min-width: 0;
 }
 
@@ -3516,4 +3519,154 @@
   border-radius: 999px;
   background: #34d399;
   box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+}
+
+
+/* ============================================================================
+   SYSTEM TRAY POPOVER (Active Background Tray Apps + Win+B Native Overflow)
+   ============================================================================ */
+.tray-shell {
+  gap: 10px !important;
+}
+
+.tray-count-pill {
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--q-text-muted);
+}
+
+.tray-native-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--q-accent) 34%, transparent);
+  background: color-mix(in srgb, var(--q-accent) 10%, rgba(255, 255, 255, 0.02));
+  color: var(--q-text);
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tray-native-btn:hover {
+  background: color-mix(in srgb, var(--q-accent) 18%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(in srgb, var(--q-accent) 56%, transparent);
+}
+
+.tray-native-btn svg {
+  color: var(--q-accent);
+  flex-shrink: 0;
+}
+
+.tray-native-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tray-native-copy strong {
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.tray-native-copy small {
+  font-size: 10px;
+  color: var(--q-text-dim);
+}
+
+.tray-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.tray-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.024);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.tray-row:hover {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.tray-icon-box {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tray-icon-box em {
+  font-style: normal;
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--q-accent);
+}
+
+.tray-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tray-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-meta small {
+  font-family: var(--q-font-mono);
+  font-size: 9.5px;
+  color: var(--q-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-row .sm-proc-kill {
+  opacity: 0.35;
+}
+
+.tray-row:hover .sm-proc-kill,
+.tray-row .sm-proc-kill.is-confirm {
+  opacity: 1 !important;
+}
+
+.tray-footer-hint {
+  font-size: 10px;
+  color: var(--q-text-dim);
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
 }
