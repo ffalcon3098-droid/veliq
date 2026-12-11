@@ -15,7 +15,7 @@ import {
   TRUST_PILLARS,
 } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
-import { LiveDesktopStage } from '../components/LiveDesktopStage';
+import { RealDemoShowcase } from '../components/RealDemoShowcase';
 import { LiveDownloadCounter } from '../components/LiveDownloadCounter';
 import { SiteLink } from '../components/SiteLink';
 import { ThemePlayground } from '../components/ThemePlayground';
@@ -89,8 +89,8 @@ export function Home() {
             </span>
           </div>
 
-          {/* Interactive Windows Desktop Stage */}
-          <LiveDesktopStage />
+          {/* Real Windows 11 Capture + Interactive Sandbox */}
+          <RealDemoShowcase />
         </div>
       </section>
 

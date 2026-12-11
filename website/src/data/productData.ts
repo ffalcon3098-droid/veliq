@@ -23,7 +23,7 @@ export const NAV_LINKS = [
   { label: 'Agent Center', href: '/agent-center', sub: 'Local AI & 7 coding CLI providers' },
   { label: 'Companion', href: '/companion', sub: 'HTTPS/WSS phone control & QA Canvas' },
   { label: 'Docs', href: '/docs', sub: 'Shortcuts, Theme JSON & dockctl CLI' },
-  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.3 release notes' },
+  { label: 'Changelog', href: '/changelog', sub: 'VELIQ v0.6.4 release notes' },
   { label: 'Privacy', href: '/privacy', sub: '100% local-first architecture' },
 ] as const;
 
@@ -161,21 +161,21 @@ export const DOCKCTL_EXAMPLES = [
 ] as const;
 
 export const DOWNLOAD_ARTIFACTS = {
-  version: '0.6.3',
-  edition: 'v0.6.3 System Tray & Polish',
+  version: '0.6.4',
+  edition: 'v0.6.4 Stability Hotfix + Real Demo',
   exe: {
-    label: 'VELIQ v0.6.3 for Windows (NSIS Setup)',
-    filename: 'veliq_0.6.3_x64-setup.exe',
-    size: '11.25 MB',
-    url: '/downloads/veliq_0.6.3_x64-setup.exe',
-    sha256: '17bb1432d1c433de23ac88518bdbd8cb09b913f4e771ccc2f6c976d62394228a',
+    label: 'VELIQ v0.6.4 for Windows (NSIS Setup)',
+    filename: 'veliq_0.6.4_x64-setup.exe',
+    size: '11.36 MB',
+    url: '/downloads/veliq_0.6.4_x64-setup.exe',
+    sha256: 'c087a2495117abfaefec2e3b2883c318c8801e7ce88835af542b392971b73a5c',
   },
   msi: {
-    label: 'VELIQ v0.6.3 for Windows (MSI Installer)',
-    filename: 'veliq_0.6.3_x64_en-US.msi',
-    size: '11.38 MB',
-    url: '/downloads/veliq_0.6.3_x64_en-US.msi',
-    sha256: '8d2422423e905aaa15270476f6701c7f6216141676a2600cb7f017a11375f458',
+    label: 'VELIQ v0.6.4 for Windows (MSI Installer)',
+    filename: 'veliq_0.6.4_x64_en-US.msi',
+    size: '11.50 MB',
+    url: '/downloads/veliq_0.6.4_x64_en-US.msi',
+    sha256: 'df2ff4e4a9e318d440b63265aeb0df2d43323154a1134684c98a806af2bb94e6',
   },
   updaterRepo:
     'https://github.com/ffalcon3098-droid/veliq-releases/releases/latest/download/latest.json',

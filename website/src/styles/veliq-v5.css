@@ -1511,3 +1511,98 @@ input {
     display: none;
   }
 }
+
+
+/* Real Windows 11 60 FPS Hero Video Showcase */
+.v-showcase-wrap {
+  margin-top: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.v-showcase-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--rule-strong);
+  box-shadow: 0 6px 20px rgba(41, 38, 56, 0.06);
+}
+
+.v-showcase-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--v-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.v-showcase-tab:hover {
+  color: var(--ink);
+}
+
+.v-showcase-tab.is-active {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+.v-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.v-real-video-frame {
+  width: 100%;
+  max-width: 1080px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #080a10;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 28px 72px rgba(15, 17, 28, 0.28), 0 0 0 1px rgba(41, 38, 56, 0.14);
+}
+
+.v-real-video-el {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #080a10;
+}
+
+.v-real-video-caption {
+  padding: 11px 16px;
+  background: #0d1018;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #b8c2d9;
+  font-family: var(--v-font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+.v-real-video-caption strong {
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .v-showcase-switcher {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 16px;
+  }
+}

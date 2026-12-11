@@ -37,9 +37,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/download': {
     path: '/download',
-    title: 'Download VELIQ v0.6.3 for Windows',
+    title: 'Download VELIQ v0.6.4 for Windows',
     description:
-      'Download VELIQ v0.6.3 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
+      'Download VELIQ v0.6.4 for Windows 10 & 11 (.exe, .msi, or 1-line PowerShell install) with SHA-256 verification and signed Minisign auto-updates.',
     breadcrumb: 'Download',
   },
   '/docs': {
@@ -51,9 +51,9 @@ export const ROUTES_META: Record<string, RouteMeta> = {
   },
   '/changelog': {
     path: '/changelog',
-    title: 'Changelog — VELIQ v0.6.3 Release Notes',
+    title: 'Changelog — VELIQ v0.6.4 Release Notes',
     description:
-      'Official VELIQ release notes including v0.6.3 System Tray (^ Hidden Icons & active background apps), Top Bar Displays & Audio Mixer buttons, Start Menu AI & Tools tab, and Task Manager column alignment fix.',
+      'Official VELIQ release notes including v0.6.4 Screensaver & AI Tools deadlock fix, v0.6.3 Native System Tray (^ Hidden Icons), Displays, Per-App Audio Mixer, and 2-Tab Task Manager.',
     breadcrumb: 'Changelog',
   },
   '/privacy': {

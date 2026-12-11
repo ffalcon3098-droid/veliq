@@ -5923,17 +5923,22 @@ pub async fn apply_display_mode(
 }
 
 #[tauri::command]
-pub fn set_display_topology(mode: String, app: AppHandle) -> Result<(), String> {
-    crate::widgets::displays::set_display_topology(&mode)?;
-    let label = match mode.as_str() {
-        "internal" => "PC Screen Only",
-        "clone" => "Duplicate",
-        "extend" => "Extend",
-        "external" => "Second Screen Only",
-        _ => &mode,
-    };
-    crate::dock::controller::show_sway_osd(&app, "DISPLAY", label, None);
-    Ok(())
+pub async fn set_display_topology(mode: String, app: AppHandle) -> Result<(), String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::widgets::displays::set_display_topology(&mode)?;
+        let label = match mode.as_str() {
+            "internal" => "PC Screen Only",
+            "clone" => "Duplicate",
+            "extend" => "Extend",
+            "external" => "Second Screen Only",
+            _ => &mode,
+        };
+        crate::dock::controller::show_sway_osd(&app_clone, "DISPLAY", label, None);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Display topology task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -5959,12 +5964,18 @@ pub async fn set_hibernate_enabled(
 }
 
 #[tauri::command]
-pub fn hibernate_now() -> Result<(), String> {
-    crate::widgets::power::trigger_hibernate_now()
+pub async fn hibernate_now() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::power::trigger_hibernate_now)
+        .await
+        .map_err(|e| format!("Hibernate task failed: {e}"))?
 }
+
+static SCREENSAVER_CREATING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
 pub fn open_screensaver_window(app: AppHandle) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     if let Some(existing) = app.get_webview_window("veliq-screensaver") {
         let _ = existing.show();
@@ -5972,18 +5983,40 @@ pub fn open_screensaver_window(app: AppHandle) -> Result<(), String> {
         let _ = existing.set_focus();
         return Ok(());
     }
-    let url = WebviewUrl::App("index.html?panel=screensaver".into());
-    let win = WebviewWindowBuilder::new(&app, "veliq-screensaver", url)
-        .title("Screensaver")
-        .decorations(false)
-        .transparent(false)
-        .always_on_top(true)
-        .fullscreen(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .build()
-        .map_err(|e| format!("Failed to open screensaver window: {e}"))?;
-    let _ = win.set_focus();
+    // CRITICAL (Windows Tauri v2): WebviewWindowBuilder::build() MUST run on a
+    // background thread — calling it synchronously inside a sync #[tauri::command]
+    // deadlocks the Win32/WebView2 UI message pump (Application Hang 1002).
+    if SCREENSAVER_CREATING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        let url = WebviewUrl::App("index.html?panel=screensaver".into());
+        let built = WebviewWindowBuilder::new(&app_bg, "veliq-screensaver", url)
+            .title("Screensaver")
+            .decorations(false)
+            .transparent(false)
+            .background_color(tauri::window::Color(5, 7, 11, 255))
+            .always_on_top(true)
+            .fullscreen(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .build();
+        SCREENSAVER_CREATING.store(false, Ordering::SeqCst);
+        match built {
+            Ok(win) => {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed to create veliq-screensaver window");
+            }
+        }
+    });
     Ok(())
 }
 
@@ -5995,8 +6028,10 @@ pub async fn list_ai_cli_tools() -> Result<Vec<crate::widgets::ai_cli::AiCliTool
 }
 
 #[tauri::command]
-pub fn install_ai_cli_tool(id: String) -> Result<String, String> {
-    crate::widgets::ai_cli::install_ai_cli_tool(&id)
+pub async fn install_ai_cli_tool(id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::widgets::ai_cli::install_ai_cli_tool(&id))
+        .await
+        .map_err(|e| format!("AI CLI install launch failed: {e}"))?
 }
 
 #[tauri::command]
@@ -6112,8 +6147,10 @@ pub async fn toggle_screen_recording(
 }
 
 #[tauri::command]
-pub fn get_screen_recording_status() -> crate::widgets::capture::RecordingStatus {
-    crate::widgets::capture::get_screen_recording_status()
+pub async fn get_screen_recording_status() -> Result<crate::widgets::capture::RecordingStatus, String> {
+    tauri::async_runtime::spawn_blocking(crate::widgets::capture::get_screen_recording_status)
+        .await
+        .map_err(|e| format!("Recording status probe failed: {e}"))
 }
 
 #[tauri::command]

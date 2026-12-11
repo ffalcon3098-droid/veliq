@@ -5,9 +5,17 @@ import { PageHero, SiteLink } from '../components/SiteLink';
 
 const RELEASES = [
   {
-    version: 'v0.6.3',
-    tag: 'LATEST · LIVE',
+    version: 'v0.6.4',
+    tag: 'LATEST · HOTFIX',
     latest: true,
+    title: 'Critical Stability Hotfix: Fixed Screensaver & AI & Tools Main-Thread Deadlock (Application Hang 1002)',
+    summary:
+      'Resolved a Windows Tauri v2 UI-thread deadlock where launching the Minimal ASCII Screensaver from Start Menu → AI & Tools synchronously invoked WebviewWindowBuilder::build() on the Win32 message pump, freezing VELIQ (Application Hang Event 1002). Moved veliq-screensaver creation onto a dedicated background thread with an atomic creation guard and dark native background fill (eliminating any white flash), and converted get_screen_recording_status, install_ai_cli_tool, set_display_topology, and hibernate_now to non-blocking async spawn_blocking commands so every single tile in AI & Tools responds instantaneously without ever blocking the UI.',
+  },
+  {
+    version: 'v0.6.3',
+    tag: 'SYSTEM TRAY',
+    latest: false,
     title: 'Native Windows System Tray (^ Hidden Icons), Top Bar Displays & Audio Mixer Buttons, Start Menu AI & Tools Tab & Task Manager Column Fix',
     summary:
       'Added native Windows System Tray support directly in the Top Bar (^ button in both Normal & 30px Minimal Waybar): left-click opens the live System Tray popover listing active background tray apps (Discord, Steam, NVIDIA, Tailscale, OBS, etc.) with real extracted icons, click-to-focus/restore, and 2-step quit; right-click (or the top button) summons the real Windows 11 Hidden Icons Overflow flyout (Win+B) for native tray context menus. Surfaced 1-click Displays and Per-App Audio Mixer icons directly on the Top Bar, added a dedicated AI & Tools tab to the Start Menu (AI CLI 1-click install/launch, TDL/Swarm layouts, Offline WinRT OCR, Screenshot, MP4 Recorder, Screensaver), and fixed a CSS grid-column shift bug in Task Manager process rows so names, CPU%, RAM, and End Task align pixel-perfectly.',

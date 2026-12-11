@@ -21,7 +21,13 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/veliq-dock.png" alt="veliq Split Islands Dock on Windows 11" width="96%" />
+  <a href="https://veliq.online">
+    <img src="website/public/veliq-demo-poster.jpg" alt="VELIQ v0.6.4 Real Windows 11 Capture — Top Bar, Live 2.5K Themes, Task Manager, Displays, System Tray & Files Inspector" width="96%" />
+  </a>
+  <br />
+  <sub>
+    <strong>Real Windows 11 60 FPS Showcase:</strong> Watch live on <a href="https://veliq.online">veliq.online</a> or open <a href="docs/assets/veliq-v0.6.4-demo.mp4"><code>docs/assets/veliq-v0.6.4-demo.mp4</code></a>
+  </sub>
 </p>
 
 ## Why veliq.?
