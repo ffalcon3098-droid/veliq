@@ -47,7 +47,7 @@ export function Brand() {
         height="22"
         decoding="async"
       />
-      <span className="v-brand-ver">v0.5</span>
+      <span className="v-brand-ver">v0.6.4</span>
     </SiteLink>
   );
 }

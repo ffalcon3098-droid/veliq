@@ -99,7 +99,7 @@ export function Footer() {
             <SiteLink href="/features">Features</SiteLink>
             <SiteLink href="/agent-center">Agent Center</SiteLink>
             <SiteLink href="/companion">LAN Companion</SiteLink>
-            <SiteLink href="/download">Download v0.5.0</SiteLink>
+            <SiteLink href="/download">Download v0.6.4</SiteLink>
           </div>
 
           <div className="v-footer-col">

@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowDownToLine, ArrowRight } from 'lucide-react';
 import { CORE_CAPABILITIES, EXTRA_MODULES, SHORTCUT_GROUPS } from '../data/productData';
 import { Shell } from '../components/LayoutShell';
+import { Reveal, SpotlightCard } from '../components/MotionPrimitives';
 import { PageHero, SiteLink } from '../components/SiteLink';
 import { ThemePlayground } from '../components/ThemePlayground';
 
@@ -21,21 +22,23 @@ export function Features() {
       <section className="v-section" style={{ paddingTop: 12 }}>
         <div className="v-container">
           <div className="v-bento-grid">
-            {CORE_CAPABILITIES.map(({ Icon, title, desc, tags, span2 }) => (
-              <article key={title} className={`v-card ${span2 ? 'is-span-2' : ''}`}>
-                <span className="v-card-icon">
-                  <Icon size={18} aria-hidden="true" />
-                </span>
-                <h3>{title}</h3>
-                <p>{desc}</p>
-                <div className="v-tag-row">
-                  {tags.map((t) => (
-                    <span key={t} className="v-tag">
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </article>
+            {CORE_CAPABILITIES.map(({ Icon, title, desc, tags, span2 }, idx) => (
+              <Reveal key={title} delay={(idx % 3) * 65} className={span2 ? 'v-span-2-wrap' : ''}>
+                <SpotlightCard className={span2 ? 'is-span-2' : ''}>
+                  <span className="v-card-icon">
+                    <Icon size={18} aria-hidden="true" />
+                  </span>
+                  <h3>{title}</h3>
+                  <p>{desc}</p>
+                  <div className="v-tag-row">
+                    {tags.map((t) => (
+                      <span key={t} className="v-tag">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </SpotlightCard>
+              </Reveal>
             ))}
           </div>
         </div>
@@ -86,7 +89,7 @@ export function Features() {
 
           <div className="v-cta-band" style={{ marginTop: 48 }}>
             <div>
-              <h2>Ready to try VELIQ v0.5?</h2>
+              <h2>Ready to try VELIQ v0.6.4?</h2>
               <p>Free, signed, and 1-click reversible on Windows 10 &amp; 11.</p>
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
